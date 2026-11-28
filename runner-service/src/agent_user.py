@@ -17,11 +17,13 @@ Backend-specific credentials (e.g. Claude OAuth tokens) are stored per owner
 """
 
 import os
+import stat
 import re
 import asyncio
 import shutil
 import hashlib
 import time
+from pathlib import Path
 from typing import Optional
 
 from config import DATA_DIR, logger
@@ -44,6 +46,22 @@ _AGENT_UID_RANGE = _AGENT_UID_MAX - _AGENT_UID_BASE
 # installs missing SDK packages on demand. Matches `groupadd -g` in the
 # Dockerfile; just below _AGENT_UID_BASE so it never collides with an agent GID.
 TOOLCHAIN_GID = 19999
+
+
+def amd_device_groups(dev: Path = Path("/dev")) -> list[int]:
+    """Collect the actual host GIDs of the AMD devices injected into this pool."""
+    if os.environ.get("AMD_VISIBLE_DEVICES") != "all":
+        return []
+    groups = set()
+    for device in [dev / "kfd", *(dev / "dri").glob("renderD[0-9]*")]:
+        try:
+            info = device.lstat()
+        except FileNotFoundError:
+            continue
+        if (stat.S_ISCHR(info.st_mode) and info.st_uid == 0
+                and 0 < info.st_gid < _AGENT_UID_BASE):
+            groups.add(info.st_gid)
+    return sorted(groups)
 
 
 def _allocate_agent_uid(agent_id: str) -> int:

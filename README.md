@@ -209,6 +209,13 @@ joins the Swarm. It runs with the base runner image, permissions, networks and
 resource reservations. The named hostname supplies its placement constraint.
 Configure QA separately in `.env.qa` when it needs different allocations.
 
+To share an AMD GPU, list the selected pairs in both `RUNNER_NODE_POOLS` and
+`RUNNER_AMD_GPU_POOLS` (for example, `codex@server-y,claudecode@server-y`).
+The host needs the Swarm label `gpu=amd` and the AMD container runtime as its
+Docker default. Each selected runner requests the GPU and selects Vulkan
+device 0 for GGML. Agents can use FFmpeg and ffprobe on every runner. On an
+AMD pool, FFmpeg can also use VA-API with the host's `/dev/dri/renderD*` device.
+
 Select **Swarm node** on a task when creating it or in its details.
 **Automatic** uses the existing runner. Two tasks using the same CLI can run
 at once on different nodes when two agents are available. Repeated starts

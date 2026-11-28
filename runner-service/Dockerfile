@@ -281,6 +281,16 @@ RUN CLAUDE_CODE_VERSION="$(jq -er '.version | select(type == "string" and length
     && claude --version \
     && rm /tmp/claude-code-latest.json
 
+# Video tools for all agents, including VA-API and Vulkan on AMD pools.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ffmpeg mesa-va-drivers mesa-vulkan-drivers libvulkan1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && gosu 20001:20001 sh -ec 'clip=$(mktemp --suffix=.mp4); \
+        ffmpeg -nostdin -loglevel error -y -f lavfi -i color=s=64x64:r=5 \
+            -frames:v 5 -c:v libx264 -threads 1 -pix_fmt yuv420p "$clip"; \
+        test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name \
+            -of csv=p=0 "$clip")" = h264; rm "$clip"'
+
 # Copy server code (modular Python files) and entrypoint
 COPY runner-service/src/*.py .
 COPY runner-service/src/backends/*.py ./backends/

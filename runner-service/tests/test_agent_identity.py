@@ -1,9 +1,11 @@
 """Agent launches never honor legacy root grants or degrade to the server UID."""
 import asyncio
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +18,7 @@ from agent_user import TOOLCHAIN_GID, _ensure_passwd_entry
 from backends.claude_token_store import get_subprocess_kwargs
 from backends.codex import CodexBackend
 from backends.hermes import HermesBackend
+from command_security import sanitize_env
 
 
 @pytest.mark.parametrize("backend_class", [ClaudeCodeBackend, CodexBackend, HermesBackend])
@@ -74,6 +77,43 @@ def test_privilege_drop_sets_groups_before_uid(monkeypatch):
         monkeypatch.setattr(os, name, lambda value, name=name: calls.append((name, value)))
     get_subprocess_kwargs({"uid": 20001, "gid": 20001})["preexec_fn"]()
     assert calls == [("setgroups", [20001, TOOLCHAIN_GID]), ("setgid", 20001), ("setuid", 20001)]
+
+
+def test_amd_pool_keeps_device_groups_and_selectors_for_the_agent(tmp_path, monkeypatch):
+    dri = tmp_path / "dri"
+    dri.mkdir()
+    devices = {
+        "kfd": (stat.S_IFCHR, 0, 992),
+        "renderD128": (stat.S_IFCHR, 0, 992),
+        "renderD129": (stat.S_IFCHR, 0, 44),
+        "renderD130": (stat.S_IFCHR, 0, 0),
+        "renderD131": (stat.S_IFLNK, 0, 10),
+        "renderD132": (stat.S_IFCHR, 20001, 20),
+        "renderD133": (stat.S_IFCHR, 0, 20002),
+    }
+    for name in devices:
+        ((tmp_path if name == "kfd" else dri) / name).touch()
+
+    def device_stat(path):
+        mode, uid, gid = devices[path.name]
+        return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid)
+
+    monkeypatch.setattr(Path, "lstat", device_stat)
+    monkeypatch.delenv("AMD_VISIBLE_DEVICES", raising=False)
+    assert agent_user.amd_device_groups(tmp_path) == []
+    monkeypatch.setenv("AMD_VISIBLE_DEVICES", "all")
+    assert agent_user.amd_device_groups(tmp_path) == [44, 992]
+    monkeypatch.setenv("GGML_VK_VISIBLE_DEVICES", "0")
+    env = sanitize_env(os.environ)
+    assert (env["AMD_VISIBLE_DEVICES"], env["GGML_VK_VISIBLE_DEVICES"]) == ("all", "0")
+
+    monkeypatch.setattr(agent_user, "amd_device_groups", lambda: [44, 992])
+    monkeypatch.setattr(os, "getuid", lambda: 0)
+    calls = []
+    for name in ("setgroups", "setgid", "setuid"):
+        monkeypatch.setattr(os, name, lambda value, name=name: calls.append((name, value)))
+    get_subprocess_kwargs({"uid": 20001, "gid": 20001})["preexec_fn"]()
+    assert calls == [("setgroups", [20001, TOOLCHAIN_GID, 44, 992]), ("setgid", 20001), ("setuid", 20001)]
 
 
 def test_passwd_entry_added_once(tmp_path):

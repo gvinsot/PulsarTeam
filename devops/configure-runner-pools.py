@@ -8,10 +8,15 @@ from pathlib import Path
 import yaml
 
 
-def configure(compose, entries):
+def configure(compose, entries, amd_gpu_pools=""):
     services = compose["services"]
-    for pair in entries.split(","):
-        runner, sep, node = pair.strip().partition("@")
+    pairs = [entry.strip() for entry in entries.split(",")]
+    gpu_pairs = {entry.strip() for entry in amd_gpu_pools.split(",") if entry.strip()}
+    missing = gpu_pairs.difference(pairs)
+    if missing:
+        raise ValueError(f"AMD GPU pools must be configured runner pools: {', '.join(sorted(missing))}")
+    for pair in pairs:
+        runner, sep, node = pair.partition("@")
         if not sep or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?", node):
             raise ValueError(f"Invalid runner pool {pair!r}. Expected runner@hostname")
         base = services.get(f"{runner}-service", {})
@@ -38,6 +43,9 @@ def configure(compose, entries):
         # For an explicitly allocated pool the operator picks the host. The
         # base runner's hostname / GPU scheduling policy applies to Automatic.
         deploy["placement"]["constraints"] = [f"node.hostname == {node}"]
+        if pair in gpu_pairs:
+            deploy["placement"]["constraints"].append("node.labels.gpu == amd")
+            pool["environment"].extend(["AMD_VISIBLE_DEVICES=all", "GGML_VK_VISIBLE_DEVICES=0"])
         deploy.setdefault("labels", []).append(f"io.pulsarteam.runner-node={node}")
         services[name] = pool
     return compose
@@ -45,5 +53,6 @@ def configure(compose, entries):
 
 if __name__ == "__main__":
     source, destination = map(Path, sys.argv[1:])
-    result = configure(yaml.safe_load(source.read_text()), os.environ["RUNNER_NODE_POOLS"])
+    result = configure(yaml.safe_load(source.read_text()), os.environ["RUNNER_NODE_POOLS"],
+                       os.environ.get("RUNNER_AMD_GPU_POOLS", ""))
     destination.write_text(yaml.safe_dump(result, sort_keys=False, width=4096))

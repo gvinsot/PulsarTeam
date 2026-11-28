@@ -28,6 +28,26 @@ class RunnerPoolsTest(unittest.TestCase):
             self.assertEqual(base["networks"]["backend"]["aliases"], [f"{runner}-service"])
             self.assertEqual(base["x-platforms"], "linux/amd64,linux/arm64")
 
+    def test_only_selected_pools_receive_the_amd_gpu(self):
+        source = yaml.safe_load((ROOT / "docker-compose.swarm.yml").read_text())
+        services = configure(source, "codex@server-y,claudecode@server-y,codex@server-z",
+                             "codex@server-y, claudecode@server-y")["services"]
+        for name in ["codex-on-server-y", "claudecode-on-server-y", "codex-on-server-z",
+                     "codex-service", "claudecode-service"]:
+            selected = name.endswith("-on-server-y")
+            pool = services[name]
+            for env in ["AMD_VISIBLE_DEVICES=all", "GGML_VK_VISIBLE_DEVICES=0"]:
+                self.assertEqual(env in pool["environment"], selected)
+            constraints = pool["deploy"]["placement"]["constraints"]
+            self.assertEqual("node.labels.gpu == amd" in constraints, selected)
+            if selected:
+                self.assertIn("node.hostname == server-y", constraints)
+
+    def test_unknown_gpu_pool_is_rejected(self):
+        source = yaml.safe_load((ROOT / "docker-compose.swarm.yml").read_text())
+        with self.assertRaisesRegex(ValueError, "codex@server-y"):
+            configure(source, "codex@server-z", "codex@server-y")
+
     def test_invalid_pairs_abort_rendering(self):
         for entries in ["team-api@server-b", "codex@bad/name", "codex@host,codex@host"]:
             with self.subTest(entries=entries), self.assertRaises(ValueError):
