@@ -70,7 +70,7 @@ Dans le journal initial d’Instagram, inscris `12-vache` parmi les clips déjà
 
 Pour préparer le lot suivant, utilise les captures de `game/media/social/` dans le dépôt MatterWorld. Ajoute les textes français et anglais dans `website/videos.toml`. Lance `python -I website/tools/build_videos.py --prepare <id>` puis `python -I website/tools/build_videos.py --check` et `python -I website/tests/check_site.py`. Le déploiement du site rend les nouveaux clips disponibles aux deux réseaux.
 
-## Planifier la production des prochains clips
+## Planifier les prochains clips et guides
 
 Copie [le profil éditorial MatterWorld](examples/matterworld-campaign.json) pour un nouveau projet. Remplace les identifiants du projet et du board, le dépôt, le titre et les instructions de capture. Choisis une colonne dont l’entrée déclenche l’agent éditorial. Cet agent a besoin du dépôt et des outils de production de médias du projet.
 
@@ -81,4 +81,11 @@ node api/scripts/schedule-video-content.mjs --dry-run docs/examples/matterworld-
 node api/scripts/schedule-video-content.mjs docs/examples/matterworld-campaign.json
 ```
 
-La première mission démarre sept jours après la création de la règle. Une mission en cours suspend la suivante. Relance la commande pour appliquer un nouveau profil à la règle existante. Le profil MatterWorld demande quatre extraits par semaine et confie la promotion du site à l’utilisateur.
+La première mission démarre sept jours après la création de la règle. Une mission en cours suspend la suivante. Relance la commande pour appliquer un nouveau profil à la règle existante. Le profil MatterWorld demande quatre extraits par semaine. L’utilisateur déclenche la promotion du site en production.
+
+La même mission traite une question de joueur en français et en anglais. Fais ce travail même si le poste de capture est indisponible.
+
+1. Consulte les guides existants et les changements de la preview. Vérifie la réponse dans le jeu, sa documentation ou ses tests. Note la source sur la carte du board.
+2. Si tu peux améliorer la réponse, modifie `website/guides/<slug>.toml` ou crée un guide sur un sujet distinct. Explique les étapes et le résultat attendu. Si les guides répondent déjà à la question, consigne ce constat sur la carte.
+3. Depuis le dépôt MatterWorld, lance `python -I website/tools/build_guides.py`, puis `python -I website/tools/build_guides.py --check` et `python -I website/tests/check_site.py`.
+4. Contrôle les deux versions du guide, leurs liens depuis `/guides/` et `/en/guides/`, et l’extrait à l’accueil dans chaque langue. Enregistre les deux URL de QA sur la carte.
