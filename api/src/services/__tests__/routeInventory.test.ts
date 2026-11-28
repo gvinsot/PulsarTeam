@@ -439,6 +439,13 @@ const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   // ── /api/boards ───────────────────────────────────────────────────
   'GET /api/boards': ['authenticateToken'],
   'GET /api/boards/unseen-task-counts': ['authenticateToken'],
+  'GET /api/boards/:id/social': ['authenticateToken', 'authorizeBoardAccess(read)'],
+  'PUT /api/boards/:id/social/:provider': ['authenticateToken', 'authorizeBoardAccess(admin)'],
+  'DELETE /api/boards/:id/social/:provider': ['authenticateToken', 'authorizeBoardAccess(admin)'],
+  'POST /api/boards/:id/social/:provider/resolve': [
+    'authenticateToken',
+    'authorizeBoardAccess(admin)',
+  ],
   'POST /api/boards/:id/tasks/:taskId/viewed': ['authenticateToken', 'authorizeBoardAccess(read)'],
   'POST /api/boards/:id/tasks/viewed-all': ['authenticateToken', 'authorizeBoardAccess(read)'],
   'POST /api/boards/:id/tasks': ['authenticateToken', 'authorizeBoardAccess(edit)'],

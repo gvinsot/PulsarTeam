@@ -8,6 +8,7 @@
   "main": "dist/index.js",
   "type": "module",
   "scripts": {
+    "social:check": "node --import tsx scripts/check-social-catalog.mjs",
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx --watch src/index.ts",

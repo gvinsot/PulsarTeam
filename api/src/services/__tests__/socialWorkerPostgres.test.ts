@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { schemaMigrationsForTest } from '../database/migrations.js';
+import { encryptString, decryptString } from '../../lib/crypto.js';
+import * as catalog from '../social/catalog.js';
+import * as instagram from '../social/instagram.js';
+import * as youtube from '../social/youtube.js';
+
+// Point this at a disposable local postgres. The test uses a separate schema
+// and fake providers. Running two workers exercises actual session locks.
+test(
+  'Postgres campaign survives a lost publication receipt, refreshes idle accounts and accepts new clips',
+  {
+    skip: !process.env.SOCIAL_TEST_DATABASE,
+  },
+  async t => {
+    process.env.ENCRYPTION_KEY = randomUUID();
+    const connectionString = process.env.SOCIAL_TEST_DATABASE;
+    const schema = 'social_test_' + randomUUID().replaceAll('-', '');
+    const admin = new pg.Pool({ connectionString });
+    const pool = new pg.Pool({ connectionString, options: '-c search_path=' + schema });
+    t.after(async () => {
+      await pool.end();
+      await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
+      await admin.end();
+    });
+    await admin.query('CREATE SCHEMA ' + schema);
+    await pool.query('CREATE TABLE boards(id uuid PRIMARY KEY)');
+    const migration = schemaMigrationsForTest.find(m => m.id.endsWith('_social_channels'));
+    assert.ok(migration);
+    await migration.up(pool);
+    const board = randomUUID();
+    await pool.query('INSERT INTO boards VALUES($1)', [board]);
+    const clips = [
+      {
+        id: 'first',
+        title: 'A clip',
+        description: 'Gameplay',
+        pageUrl: 'https://example.com/v/',
+        videoUrl: 'https://example.com/v.mp4',
+        sha256: 'a'.repeat(64),
+      },
+    ];
+    const actions: string[] = [];
+    t.mock.module('../social/catalog.js', {
+      namedExports: {
+        ...catalog,
+        loadCatalog: async () => clips,
+        loadClipVideo: async () => new Blob(['video']),
+      },
+    });
+    let published = false;
+    t.mock.module('../social/instagram.js', {
+      namedExports: {
+        ...instagram,
+        refreshInstagramToken: async () => {
+          actions.push('refresh');
+          return { accessToken: 'new', expiresIn: 5184000 };
+        },
+        createInstagramReel: async () => {
+          actions.push('create');
+          return '42';
+        },
+        getInstagramReelStatus: async () => (published ? 'PUBLISHED' : 'FINISHED'),
+        publishInstagramReel: async () => {
+          actions.push('send');
+          published = true;
+          assert.equal(
+            (
+              await pool.query(
+                "SELECT status FROM social_deliveries WHERE clip_id='first' AND checkpoint IS NOT NULL"
+              )
+            ).rows[0].status,
+            'submitting'
+          );
+          throw new Error('Receipt lost');
+        },
+      },
+    });
+    t.mock.module('../social/youtube.js', {
+      namedExports: {
+        ...youtube,
+        getYouTubePublication: async () => 'published',
+        refreshYouTubeToken: async () => ({ accessToken: 'ok', expiresIn: 3600 }),
+        publishYouTube: async (input: { saveSession: (uri: string) => Promise<void> }) => {
+          await input.saveSession('test-session');
+          actions.push('upload');
+          return { id: 'video1', privacyStatus: 'public' };
+        },
+      },
+    });
+    const { runSocialTick } = await import('../social/worker.js');
+    const insert = async (env: string, provider: string, credential: string | null) => {
+      await pool.query(
+        `INSERT INTO social_channels(board_id,environment,provider,catalog_url,interval_hours,enabled,credential)
+      VALUES($1,$2,$3,'https://example.com/catalog.json',72,true,$4)`,
+        [board, env, provider, credential]
+      );
+    };
+    await insert(
+      'prod',
+      'instagram',
+      encryptString(JSON.stringify({ accessToken: 'seed', accountId: '7' }))
+    );
+    await insert(
+      'prod',
+      'youtube',
+      encryptString(JSON.stringify({ refreshToken: 'r', clientId: 'c', clientSecret: 's' }))
+    );
+    await insert('qa', 'instagram', null);
+    const tick = () => runSocialTick(pool, 'prod');
+    await Promise.all([tick(), tick()]);
+    assert.equal(actions.filter(a => a === 'create').length, 1);
+    assert.equal(actions.filter(a => a === 'upload').length, 1);
+    const due = () =>
+      pool.query("UPDATE social_channels SET next_run_at=now() WHERE environment='prod'");
+    await due();
+    await tick();
+    await due();
+    await tick();
+    assert.equal(actions.filter(a => a === 'send').length, 1);
+    assert.equal(
+      (await pool.query("SELECT count(*) AS n FROM social_deliveries WHERE status='published'"))
+        .rows[0].n,
+      '2'
+    );
+    await due();
+    await tick();
+    assert.equal(
+      (await pool.query("SELECT count(*) AS n FROM social_channels WHERE last_status='empty'"))
+        .rows[0].n,
+      '2'
+    );
+    await runSocialTick(pool, 'qa');
+    assert.equal(
+      (await pool.query("SELECT last_status FROM social_channels WHERE environment='qa'")).rows[0]
+        .last_status,
+      'preview'
+    );
+    await pool.query(
+      "UPDATE social_channels SET enabled=false,refresh_at=now() WHERE provider='instagram' AND environment='prod'"
+    );
+    await tick();
+    const { rows } = await pool.query(
+      "SELECT credential,refresh_at>now()+interval '28 days' AS renewed FROM social_channels WHERE provider='instagram' AND environment='prod'"
+    );
+    assert.ok(rows[0].renewed);
+    assert.equal(JSON.parse(decryptString(rows[0].credential)).accessToken, 'new');
+    clips.push({ ...clips[0], id: 'new', sha256: 'b'.repeat(64) });
+    await due();
+    await tick();
+    assert.equal(actions.filter(a => a === 'upload').length, 2);
+  }
+);

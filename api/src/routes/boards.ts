@@ -1,5 +1,6 @@
 import express from 'express';
 import { createPendingUser } from '../services/database/users.js';
+import { registerSocialRoutes } from './boardSocial.js';
 import { emitPendingUsersCount, type AdminSocketEmitter } from '../services/userApproval.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { resolveSessionToken } from '../middleware/session.js';
@@ -49,6 +50,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function boardRoutes(agentManager: AgentManager) {
   const router = express.Router();
+  registerSocialRoutes(router);
 
   // GET / — list all boards for the current user (owned + shared)
   router.get(

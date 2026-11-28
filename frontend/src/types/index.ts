@@ -1,5 +1,6 @@
 // ── Domain types barrel ─────────────────────────────────────────────────────
 export type { RemoteMcpStatus, RegistryServer, RegistryPage } from './config';
+export type { SocialProvider, SocialChannel, SocialChannelUpdate } from './social';
 //
 // The rest of the SPA imports from here and nowhere else:
 //

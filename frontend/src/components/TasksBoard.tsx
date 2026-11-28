@@ -12,6 +12,7 @@ import {
   Puzzle,
   Repeat,
   CheckCheck,
+  Video,
 } from 'lucide-react';
 import {
   api,
@@ -53,6 +54,8 @@ import DeletedTasksPanel from './tasks/DeletedTasksPanel';
 import RecurringTasksPanel from './tasks/RecurringTasksPanel';
 import BoardTabs from './tasks/BoardTabs';
 import BoardPluginsTab from './tasks/BoardPluginsTab';
+import SocialCampaignPanel from './tasks/SocialCampaignPanel';
+import { useLanguage } from '../contexts/LanguageContext';
 import { useUnseenTaskCounts } from '../hooks/useUnseenTaskCounts';
 
 // ── TasksBoard (multi-board) ────────────────────────────────────────────────
@@ -107,6 +110,8 @@ export default function TasksBoard({
   onBoardChange,
   projectFilter = '',
 }: TasksBoardProps) {
+  const { t } = useLanguage();
+  const [showSocialCampaigns, setShowSocialCampaigns] = useState(false);
   const [repoFilter, setRepoFilter] = useState(() => safeGet('tasks_repoFilter') || '');
   const [agentFilter, setAgentFilter] = useState(() => safeGet('tasks_agentFilter') || '');
   const [search, setSearch] = useState(() => safeGet('tasks_search') || '');
@@ -1253,6 +1258,17 @@ export default function TasksBoard({
             </div>
           )}
 
+          {activeBoard && (
+            <button
+              onClick={() => setShowSocialCampaigns(true)}
+              title={t('social.title')}
+              aria-label={t('social.title')}
+              className="flex flex-shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-dark-400 hover:bg-dark-700 hover:text-dark-200"
+            >
+              <Video className="h-3.5 w-3.5" />
+              {t('social.title')}
+            </button>
+          )}
           {/* Board plugins */}
           {canEdit && activeBoard && (
             <button
@@ -1498,6 +1514,20 @@ export default function TasksBoard({
       )}
 
       {/* Board Plugins modal */}
+      {showSocialCampaigns && activeBoard && (
+        <SocialCampaignPanel
+          key={activeBoard.id}
+          boardId={activeBoard.id}
+          boardName={activeBoard.name}
+          canManage={
+            !!user &&
+            (user.role === 'admin' ||
+              user.userId === activeBoard.user_id ||
+              activeBoard.share_permission === 'admin')
+          }
+          onClose={() => setShowSocialCampaigns(false)}
+        />
+      )}
       {showBoardPlugins && activeBoard && (
         <BoardPluginsTab board={activeBoard} onClose={() => setShowBoardPlugins(false)} />
       )}

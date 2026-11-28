@@ -1,4 +1,5 @@
 import express from 'express';
+import { startSocialWorker } from './services/social/worker.js';
 import { authBrowserSessionRoutes } from './routes/authBrowserSessions.js';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
@@ -629,6 +630,8 @@ setupSocketHandlers(io, agentManager);
 
 const PORT = process.env.PORT || 3001;
 
+let stopSocialWorker: (() => void) | undefined;
+
 async function start() {
   assertPatchedRuntime();
   validateProductionSecrets();
@@ -643,6 +646,7 @@ async function start() {
   await skillManager.seedDefaults(BUILTIN_SKILLS);
   await agentManager.loadFromDatabase();
   agentManager.startTaskLoop();
+  stopSocialWorker = startSocialWorker();
 
   await new Promise<void>(resolve => {
     httpServer.listen(PORT, () => {
@@ -668,6 +672,7 @@ async function shutdown() {
   // Failsafe: exit before Docker's 10s stop-grace SIGKILL even if cleanup hangs.
   setTimeout(() => process.exit(1), 8_000).unref();
   agentManager.stopTaskLoop();
+  stopSocialWorker?.();
   // io.close() also closes the attached httpServer — stop accepting new work.
   io.close();
   try {

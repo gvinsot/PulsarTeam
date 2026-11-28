@@ -101,3 +101,26 @@ Revoke a share. The shared user can also call this on themselves to leave the bo
 ### GET `/api/boards/:id/audit`
 Returns the board's audit log: workflow edits, shares, plugin changes, etc.
 - **Auth**: board admin.
+
+## 6. Publication vidéo
+
+Les réglages et les publications appartiennent à un board et à son environnement. Un canal représente une destination YouTube ou Instagram.
+
+| Méthode | Chemin après `/api/boards/:id` | Accès | Action |
+| --- | --- | --- | --- |
+| GET | `/social` | Lecture | Lis les canaux, leur prochaine échéance et les reçus. |
+| PUT | `/social/:provider` | Administration | Configure un canal ou renouvelle sa connexion. |
+| DELETE | `/social/:provider` | Administration | Arrête le canal et révoque sa connexion locale. |
+| POST | `/social/:provider/resolve` | Administration | Décide de la suite pour une vidéo en attente de vérification. |
+
+Utilise `instagram` ou `youtube` pour `:provider`.
+
+Pour configurer un canal, envoie `catalogUrl`, `intervalHours` (entier de 1 à 8760) et `enabled`. Le catalogue doit avoir une URL HTTPS publique. Utilise la liste facultative `alreadyPublished` pour marquer les identifiants de clips déjà diffusés.
+
+En production, connecte le compte avant d'activer le canal. Envoie le jeton Instagram longue durée dans `credentials.accessToken`. Pour YouTube, envoie `credentials.clientId`, `credentials.clientSecret` et `credentials.refreshToken`. Le serveur vérifie l'identité et les droits de publication. Il chiffre les identifiants. Pour renouveler une connexion, sélectionne le même compte. Omettre `credentials` conserve la connexion.
+
+Hors production, le mode aperçu accepte un canal sans connexion. Il refuse les identifiants.
+
+La lecture retourne `{previewOnly, channels}`. Chaque canal expose `provider`, `catalogUrl`, `intervalHours`, `enabled`, `connected`, `lastStatus`, `nextRunAt`, `accountLabel` et `deliveries`. Chaque reçu expose `clipId`, `status` et `remoteId`. La déconnexion conserve le nom du compte et les reçus.
+
+Pour un reçu `review`, vérifie la vidéo sur la plateforme. Envoie `{clipId, decision: "published"}` si elle existe. Envoie `{clipId, decision: "retry"}` pour autoriser un nouvel envoi. Une mutation réussie retourne `{success: true}`. Un canal occupé retourne HTTP 409.

@@ -423,6 +423,37 @@ const MIGRATIONS: Migration[] = [
        )`,
     ]
   ),
+  sqlMigration('202611280001_social_channels', 'board video campaigns and delivery receipts', [
+    `CREATE TABLE social_channels (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       environment TEXT NOT NULL,
+       board_id UUID NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+       provider TEXT NOT NULL CHECK (provider IN ('instagram','youtube')),
+       catalog_url TEXT NOT NULL,
+       interval_hours INTEGER NOT NULL CHECK (interval_hours BETWEEN 1 AND 8760),
+       enabled BOOLEAN NOT NULL DEFAULT FALSE,
+       credential TEXT,
+       account_label TEXT NOT NULL DEFAULT '',
+       refresh_at TIMESTAMPTZ,
+       next_run_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+       last_status TEXT NOT NULL DEFAULT 'ready',
+       failures INTEGER NOT NULL DEFAULT 0,
+       UNIQUE (environment, board_id, provider)
+     )`,
+    `CREATE TABLE social_deliveries (
+       channel_id UUID NOT NULL REFERENCES social_channels(id) ON DELETE CASCADE,
+       clip_id TEXT NOT NULL,
+       status TEXT NOT NULL CHECK (status IN ('pending','submitting','review','published','skipped')),
+       sha256 TEXT,
+       clip JSONB,
+       checkpoint TEXT,
+       remote_id TEXT,
+       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+       PRIMARY KEY (channel_id, clip_id),
+       UNIQUE (channel_id, sha256)
+     )`,
+    'CREATE INDEX social_channels_due ON social_channels (environment, next_run_at) WHERE enabled',
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

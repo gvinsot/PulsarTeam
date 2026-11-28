@@ -124,12 +124,17 @@ The genuinely instance-wide tools check `role === 'admin'` on the owner — re-r
 | Catalogues | `list_plugins`, `list_mcp_servers`, `list_agent_skills` |
 | Projects | `list_projects`, `create_project`, `update_project`, `delete_project` |
 | Boards | `get_board`, `list_boards`, `create_board`, `update_board`, `delete_board`, `set_board_workflow` |
+| Communication | `configure_social_preview`, `get_social_campaign_status` |
 | Shares | `list_board_shares`, `share_board` |
 | Users | `list_users` — **admin role required** |
 
 `get_agent` returns stored editable configuration including instructions, permissions, runner, LLM configuration reference, limits, tool hooks, documents and voice settings. `effectiveLlm` shows resolved model/provider/limits and capabilities. Secrets remain write-only: `configuredSecrets` reports their presence/names, while API keys, credential values, OAuth configuration and runner session data are excluded. Omit secret fields on update to preserve them.
 
 `get_board` and admin board responses include the full `workflow` (columns, transition actions and conditions, version), plugins and filters, excluding credentials. Read it before editing. `set_board_workflow` takes a full column list; omitting `transitions` preserves the existing rules, while `[]` explicitly removes them. Column renames migrate existing task statuses through the same helper as REST.
+
+Pour activer un aperçu en QA ou en développement, appelle `configure_social_preview` avec `board_id`, `provider` (`instagram` ou `youtube`) et `catalogUrl`. Tu peux fournir `intervalHours` (48 par défaut) et `alreadyPublished` (identifiants des clips à exclure). Cet outil exige le droit d'administration sur le board. Il renvoie `{success: true}`.
+
+Pour lire le calendrier et les reçus de cet environnement, appelle `get_social_campaign_status` avec `board_id`. Cet outil exige le droit de lecture sur le board et renvoie la projection de [l’API des campagnes](boards.md#6-publication-vidéo). En production, connecte le compte et active sa campagne dans le board.
 
 MCP `tools/list` exposes the REST agent create/update schemas directly, plus explicit column, action, condition and recurrence schemas. Actions are discriminated by `type`: `run_agent`, `assign_agent`, `assign_agent_individual`, `change_status`. Unknown action types, invalid modes, malformed deadlines and invalid recurrence intervals fail before execution.
 

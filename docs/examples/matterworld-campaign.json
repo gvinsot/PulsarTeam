@@ -1,0 +1,18 @@
+{
+  "id": "matterworld-weekly-clips",
+  "project": "MatterWorld",
+  "projectId": "88fbdc44-a90a-47d5-b7e8-cc1ddaa86bbb",
+  "board": "Communication",
+  "boardId": "b2f86aa1-21bf-4619-b064-8e11b692b746",
+  "startingColumn": "in_progress",
+  "repository": "gvinsot/MatterWorld",
+  "title": "Produire le lot hebdomadaire de vidéos Matter World",
+  "instructions": [
+    "Travaille sur le dépôt gvinsot/MatterWorld. Lis AGENTS.md, docs/suivi/TASKS.md, docs/jeu/medias.md et la section Catalogue vidéo de website/README.md. Vérifie le catalogue website/public/videos/catalog.json et les lots précédents du board Communication.",
+    "Prépare quatre séquences inédites par semaine pour couvrir la cadence de diffusion de 48 heures. Utilise les séquences inédites prêtes à monter en priorité. Attribue à chaque nouvelle scène un identifiant stable. Préserve les fichiers et les identifiants des vidéos déjà présentes.",
+    "Sur le poste de capture Windows autorisé avec GPU, Python 3.11+, ffmpeg et ffprobe, prépare les scènes et films dans game/media/social/ à partir de game/scripts/social_scripts.py. Ajoute les accroches et les chutes dans game/scripts/capture_social.py. Compile le jeu en release dans game/ si nécessaire. Depuis la racine, lance python -I game/scripts/social_scripts.py puis python -I game/scripts/capture_social.py --only <id> pour chaque nouvelle séquence. Exécute une seule capture GPU à la fois avec le verrou du jeu. Si les outils sont indisponibles, conserve la préparation et consigne le blocage sur la tâche.",
+    "Vérifie image, accroche, durée et son de chaque MP4 dans game/target/social/. Ajoute les titres et descriptions en français et en anglais ainsi que la date dans website/videos.toml. Décris la scène réelle. Choisis un titre court, distinct et pertinent pour les recherches sur le jeu. Utilise uniquement des images et du son dont le projet possède les droits.",
+    "Pour chaque nouveau clip, lance python -I website/tools/build_videos.py --prepare <id>. Lance ensuite python -I website/tools/build_videos.py --check et python -I website/tests/check_site.py. Vérifie le lecteur, la miniature, les pages des deux langues, le sitemap vidéo, le catalogue, les identifiants permanents et les empreintes SHA-256.",
+    "Intègre les fichiers au dépôt avec les vérifications prescrites. Pousse le changement sur main et utilise uniquement le canal QA autorisé pour tester les nouvelles pages et les fichiers. Consigne les identifiants des clips, le commit, les résultats et les URL de QA dans cette tâche. La promotion du site en production appartient à l’utilisateur. Les canaux vidéo du board assurent la diffusion sur les réseaux. Garde les comptes, le navigateur et les secrets de publication hors de cette mission."
+  ]
+}

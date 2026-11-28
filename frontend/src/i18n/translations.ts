@@ -1,6 +1,121 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'social.title': { en: 'Video campaigns', fr: 'Campagnes vidéo' },
+  'social.close': { en: 'Close campaigns', fr: 'Fermer les campagnes' },
+  'social.refresh': { en: 'Refresh campaign status', fr: 'Actualiser l’état de la campagne' },
+  'social.network': { en: 'Publishing network', fr: 'Réseau de publication' },
+  'social.loading': { en: 'Loading campaigns…', fr: 'Chargement des campagnes…' },
+  'social.loadFailed': {
+    en: 'Could not load campaigns.',
+    fr: 'Impossible de charger les campagnes.',
+  },
+  'social.saveFailed': {
+    en: 'Could not update this campaign.',
+    fr: 'Impossible de modifier cette campagne.',
+  },
+  'social.connected': { en: 'Account connected', fr: 'Compte connecté' },
+  'social.disconnected': { en: 'Account disconnected', fr: 'Compte déconnecté' },
+  'social.ready': { en: 'Ready to publish', fr: 'Prêt à publier' },
+  'social.published': { en: 'Published', fr: 'Publié' },
+  'social.empty': {
+    en: 'No new clips. Add a video to the catalog.',
+    fr: 'Aucune nouvelle vidéo. Ajoutez une vidéo au catalogue.',
+  },
+  'social.processing': { en: 'Video processing', fr: 'Vidéo en cours de traitement' },
+  'social.retry': { en: 'Next attempt scheduled', fr: 'Nouvelle tentative planifiée' },
+  'social.review': {
+    en: 'Check publication on the network',
+    fr: 'Publication à vérifier sur le réseau',
+  },
+  'social.credentialsRequired': {
+    en: 'Reconnect the publishing account',
+    fr: 'Reconnectez le compte de publication',
+  },
+  'social.paused': { en: 'Paused', fr: 'En pause' },
+  'social.preview': {
+    en: 'Video verified for preview',
+    fr: 'Vidéo vérifiée pour l’aperçu',
+  },
+  'social.previewMode': {
+    en: 'Preview environment. This campaign checks the catalog and video without publishing or connecting an account.',
+    fr: 'Environnement de prévisualisation. La campagne vérifie le catalogue et la vidéo sans publier ni connecter de compte.',
+  },
+  'social.enablePreview': {
+    en: 'Enable scheduled preview',
+    fr: 'Activer la prévisualisation planifiée',
+  },
+  'social.pending': { en: 'Pending', fr: 'En attente' },
+  'social.submitting': { en: 'Submitting', fr: 'Envoi en cours' },
+  'social.skipped': { en: 'Previously published', fr: 'Déjà publié' },
+  'social.next': { en: 'Next run', fr: 'Prochaine exécution' },
+  'social.configure': { en: 'Configure campaign', fr: 'Configurer la campagne' },
+  'social.pause': { en: 'Pause', fr: 'Mettre en pause' },
+  'social.resume': { en: 'Enable publishing', fr: 'Activer la diffusion' },
+  'social.disconnect': { en: 'Disconnect account', fr: 'Déconnecter le compte' },
+  'social.disconnectConfirm': {
+    en: 'Disconnect this account and pause its campaign? Publication history stays available.',
+    fr: 'Déconnecter le compte et mettre sa campagne en pause ? L’historique restera disponible.',
+  },
+  'social.catalog': { en: 'Video catalog URL (JSON)', fr: 'URL du catalogue vidéo (JSON)' },
+  'social.interval': {
+    en: 'Hours between publications',
+    fr: 'Délai entre deux publications (heures)',
+  },
+  'social.connect': {
+    en: 'Connect the publishing account',
+    fr: 'Connecter le compte de publication',
+  },
+  'social.replaceCredentials': {
+    en: 'Replace account credentials',
+    fr: 'Remplacer les identifiants du compte',
+  },
+  'social.instagramHelp': {
+    en: 'In Meta App Dashboard, open Instagram → API setup with Instagram login. Generate a long-lived token for your professional account with basic and content publishing access.',
+    fr: 'Dans le tableau de bord Meta, ouvrez Instagram → Configuration de l’API avec Instagram Login. Générez un jeton longue durée pour le compte professionnel avec accès au profil et à la publication.',
+  },
+  'social.youtubeHelp': {
+    en: 'Use your Google Desktop OAuth client and the refresh token created by scripts/youtube-authorize.mjs for the publishing channel.',
+    fr: 'Utilisez le client OAuth Google pour ordinateur et le jeton de renouvellement que scripts/youtube-authorize.mjs a créé pour la chaîne à utiliser.',
+  },
+  'social.accessToken': { en: 'Long-lived Instagram token', fr: 'Jeton Instagram longue durée' },
+  'social.clientId': { en: 'Google client ID', fr: 'Identifiant du client Google' },
+  'social.clientSecret': { en: 'Google client secret', fr: 'Secret du client Google' },
+  'social.refreshToken': { en: 'Google refresh token', fr: 'Jeton de renouvellement Google' },
+  'social.previouslyPublished': {
+    en: 'Clip IDs already published on this network (optional, one per line)',
+    fr: 'Identifiants des vidéos déjà publiées sur ce réseau (facultatif, un par ligne)',
+  },
+  'social.enable': { en: 'Enable scheduled publishing', fr: 'Activer la diffusion planifiée' },
+  'social.save': { en: 'Save campaign', fr: 'Enregistrer la campagne' },
+  'social.cancel': { en: 'Cancel', fr: 'Annuler' },
+  'social.history': { en: 'Publication history', fr: 'Historique des publications' },
+  'social.noHistory': { en: 'No publications recorded.', fr: 'Aucune publication enregistrée.' },
+  'social.remoteId': { en: 'Platform ID', fr: 'Identifiant sur le réseau' },
+  'social.verify': {
+    en: 'Check this clip on the publishing account before choosing an action.',
+    fr: 'Vérifiez la présence de cette vidéo sur le compte avant de choisir une action.',
+  },
+  'social.markPublished': {
+    en: 'Present — mark as published',
+    fr: 'Présente — marquer comme publiée',
+  },
+  'social.retryAbsent': {
+    en: 'Absent — retry publication',
+    fr: 'Absente — relancer la publication',
+  },
+  'social.invalidCatalog': {
+    en: 'Enter an HTTPS catalog URL without embedded credentials or a fragment.',
+    fr: 'Saisissez une URL HTTPS de catalogue sans identifiants ni fragment.',
+  },
+  'social.invalidInterval': {
+    en: 'Enter a whole number of hours from 1 to 8760.',
+    fr: 'Saisissez un nombre entier entre 1 et 8760 heures.',
+  },
+  'social.completeCredentials': {
+    en: 'Complete all account credentials before enabling the campaign.',
+    fr: 'Renseignez tous les identifiants du compte pour activer la campagne.',
+  },
   'authBrowser.interactions': {
     en: 'Sharing lets the selected agents read, click, fill forms and upload files with this account, including publishing when requested. Pause sharing to suspend their access.',
     fr: 'Le partage permet aux agents sélectionnés de lire, cliquer, remplir des formulaires et téléverser des fichiers avec ce compte, y compris publier sur demande. Mettez le partage en pause pour suspendre leur accès.',

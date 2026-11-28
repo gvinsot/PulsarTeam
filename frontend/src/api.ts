@@ -64,6 +64,9 @@ import type {
   ProjectTimeSeries,
   ReminderConfig,
   SessionPayload,
+  SocialChannel,
+  SocialChannelUpdate,
+  SocialProvider,
   Settings,
   StoredAgentMode,
   Task,
@@ -1256,6 +1259,19 @@ export const api = {
     put<Board | null>(`/boards/${id}/workflow`, workflow),
 
   deleteBoard: (id: string) => del<SuccessAck>(`/boards/${id}`),
+
+  getSocialChannels: (boardId: string) =>
+    get<{ channels: SocialChannel[]; previewOnly: boolean }>(`/boards/${boardId}/social`),
+  updateSocialChannel: (boardId: string, provider: SocialProvider, update: SocialChannelUpdate) =>
+    put<unknown>(`/boards/${boardId}/social/${provider}`, update),
+  disconnectSocialChannel: (boardId: string, provider: SocialProvider) =>
+    del<unknown>(`/boards/${boardId}/social/${provider}`),
+  resolveSocialDelivery: (
+    boardId: string,
+    provider: SocialProvider,
+    clipId: string,
+    decision: 'published' | 'retry'
+  ) => post<unknown>(`/boards/${boardId}/social/${provider}/resolve`, { clipId, decision }),
 
   // Board plugins
   getBoardPlugins: (boardId: string) => get<BoardPluginsResponse>(`/boards/${boardId}/plugins`),

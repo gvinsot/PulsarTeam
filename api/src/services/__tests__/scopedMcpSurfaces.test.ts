@@ -631,6 +631,7 @@ test('the admin surface exposes the declared administrative tool set', async () 
   const names = Object.keys((admin(ALICE) as any)._registeredTools);
   assert.deepEqual(names.sort(), [
     'attach_tools_to_agent',
+    'configure_social_preview',
     'create_agent',
     'create_board',
     'create_project',
@@ -640,6 +641,7 @@ test('the admin surface exposes the declared administrative tool set', async () 
     'export_project',
     'get_agent',
     'get_board',
+    'get_social_campaign_status',
     'import_project',
     'list_agent_skills',
     'list_board_shares',
@@ -654,6 +656,29 @@ test('the admin surface exposes the declared administrative tool set', async () 
     'update_board',
     'update_project',
   ]);
+});
+
+test('social preview and status enforce board boundaries, including the production preview ban', async t => {
+  const before = process.env.APP_ENVIRONMENT;
+  t.after(() => {
+    if (before === undefined) delete process.env.APP_ENVIRONMENT;
+    else process.env.APP_ENVIRONMENT = before;
+  });
+  process.env.APP_ENVIRONMENT = 'prod';
+  const server = admin(ALICE);
+  const args = {
+    provider: 'youtube',
+    catalogUrl: 'https://example.org/catalog.json',
+    intervalHours: 48,
+  };
+  assertNotFound(
+    await tool(server, 'configure_social_preview')({ ...args, board_id: BOARD_B }),
+    'Board'
+  );
+  assertNotFound(await tool(server, 'get_social_campaign_status')({ board_id: BOARD_B }), 'Board');
+  const response = await tool(server, 'configure_social_preview')({ ...args, board_id: BOARD_A });
+  assert.equal(response.isError, true);
+  assert.match(body(response).error, /only be configured on a QA or development instance/);
 });
 
 // ── Insert surface: one board, task creation only ───────────────────────────

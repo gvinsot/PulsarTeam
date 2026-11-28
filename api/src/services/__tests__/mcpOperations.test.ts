@@ -187,6 +187,21 @@ test('MCP tools/list publishes agent fields and discriminated workflow actions',
   const client = await connect(h.admin);
   t.after(() => client.close());
   const { tools } = await client.listTools();
+  const preview = tools.find(t => t.name === 'configure_social_preview');
+  assert.ok(preview);
+  assert.deepEqual(Object.keys(preview.inputSchema.properties || {}).sort(), [
+    'alreadyPublished',
+    'board_id',
+    'catalogUrl',
+    'intervalHours',
+    'provider',
+  ]);
+  const invalidPreview = await call(client, 'configure_social_preview', {
+    board_id: BOARD,
+    provider: 'youtube',
+    catalogUrl: 'http://127.0.0.1/private',
+  });
+  assert.equal(invalidPreview.error, true);
   const create = tools.find(tool => tool.name === 'create_agent')!;
   const serialized = JSON.stringify(create.inputSchema);
   for (const field of [

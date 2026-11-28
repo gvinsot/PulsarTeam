@@ -39,6 +39,8 @@ import {
 import { DEFAULT_BOARD_WORKFLOW } from '../boardDefaults.js';
 import { normalizeWorkflowColumnIds } from '../workflow/columnIds.js';
 import { createAgentSchema, updateAgentSchema } from '../../schemas/agents.js';
+import { socialProvider, socialSettings } from '../../schemas/social.js';
+import { configureSocialPreview, readSocialCampaign, SettingsError } from '../social/settings.js';
 import {
   agentConfigSchema,
   agentUpdatesSchema,
@@ -608,6 +610,52 @@ export function createAdminMcpServer(
         board: boardView(updated),
         renamed_columns: renames.map((r: McpRecord) => ({ from: r.from, to: r.to })),
       });
+    }
+  );
+
+  server.tool(
+    'configure_social_preview',
+    'Enable a catalog preview for an Instagram or YouTube channel on this board. Requires board administration. Only available on QA and development instances. The preview reads public media without publishing.',
+    {
+      board_id: z.uuid().describe('Board UUID'),
+      provider: socialProvider,
+      catalogUrl: socialSettings.shape.catalogUrl.describe('Public HTTPS URL of the video catalog'),
+      intervalHours: socialSettings.shape.intervalHours.default(48),
+      alreadyPublished: socialSettings.shape.alreadyPublished.describe('Catalog clip IDs to skip'),
+    },
+    async ({ board_id, provider, catalogUrl, intervalHours, alreadyPublished }) => {
+      const board = await scopedBoard(actor, board_id, 'admin');
+      if (!board.ok) return board.error ?? notFound('Board');
+      try {
+        return jsonOk(
+          await configureSocialPreview(board_id, provider, {
+            catalogUrl,
+            intervalHours,
+            alreadyPublished,
+          })
+        );
+      } catch (error) {
+        return jsonError(
+          error instanceof SettingsError ? error.message : 'Could not save the social preview.'
+        );
+      }
+    }
+  );
+
+  server.tool(
+    'get_social_campaign_status',
+    'Read this board’s publishing channels, scheduled runs and clip receipts. Requires board read access.',
+    { board_id: z.uuid().describe('Board UUID') },
+    async ({ board_id }) => {
+      const board = await scopedBoard(actor, board_id, 'read');
+      if (!board.ok) return board.error ?? notFound('Board');
+      try {
+        return jsonOk(await readSocialCampaign(board_id));
+      } catch (error) {
+        return jsonError(
+          error instanceof SettingsError ? error.message : 'Could not read the social campaign.'
+        );
+      }
     }
   );
 

@@ -15,6 +15,8 @@ A professional, real-time web interface for managing a swarm of AI agents. Built
 
 ### Scrum Board (Kanban)
 
+- Schedule video campaigns per board for YouTube and Instagram, with resumable delivery and account status. [Campaign setup and catalog format](docs/campagnes-video.md)
+
 ![Vue Scrum](docs/Screenshot3.png)
 
 - **4-column task board**: Backlog → To Do → In Progress → Done
