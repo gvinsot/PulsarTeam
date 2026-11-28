@@ -110,6 +110,11 @@ export const TASK_VIEW_PROPERTIES: Record<(typeof TASK_VIEW_KEYS)[number], JsonO
   repoFullName: nullable('string', 'Target repository, "owner/repo".'),
   repoProvider: nullable('string', 'Repository provider (github…).'),
   secondaryRepos: { type: ['array', 'null'], description: 'Extra repositories cloned alongside.' },
+  runnerHardware: {
+    type: ['object', 'null'],
+    description:
+      'Requested CPU and GPU for the next run. Apple Silicon CPUs require Apple Silicon GPUs.',
+  },
   runnerNode: nullable(
     'string',
     'Swarm hostname selected for the next task run. Null uses the default runner.'

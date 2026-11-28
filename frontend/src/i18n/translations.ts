@@ -1,7 +1,18 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
-  'task.runnerNode': { en: 'Swarm node', fr: 'Nœud Swarm' },
+  'task.cpu': { en: 'CPU', fr: 'CPU' },
+  'task.gpu': { en: 'GPU', fr: 'GPU' },
+  'task.noGpu': { en: 'No GPU', fr: 'Sans GPU' },
+  'task.legacyNode': { en: 'Existing placement', fr: 'Placement existant' },
+  'task.hardwareOffline': {
+    en: 'No runner with this hardware is currently reachable.',
+    fr: 'Aucun runner avec ce matériel n’est joignable actuellement.',
+  },
+  'task.noHardwarePool': {
+    en: 'No runner is configured for this combination yet.',
+    fr: 'Aucun runner configuré pour cette combinaison pour le moment.',
+  },
   'task.autoNode': { en: 'Automatic', fr: 'Automatique' },
   'task.nodesUnavailable': {
     en: 'Could not load runner nodes.',

@@ -35,6 +35,7 @@
 //
 // On the OPEN-VALUE-SPACE rule applied to the unions below, see index.ts.
 
+import type { RunnerHardware } from './runnerHardware';
 import type { StoredAgentMode, TaskStatus } from './board';
 import type { ConversationMessageType, ConversationRole, MessageToolResult } from './agent';
 
@@ -550,6 +551,7 @@ export interface Task {
   storageProvider: string | null;
   /** Trimmed and capped at 500 chars. */
   runnerNode?: string | null;
+  runnerHardware?: RunnerHardware | null;
   storagePath: string | null;
   /** Agent UUID of the executor. Cleared to null on most status moves. */
   assignee: string | null;

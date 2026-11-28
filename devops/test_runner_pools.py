@@ -48,6 +48,25 @@ class RunnerPoolsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "codex@server-y"):
             configure(source, "codex@server-z", "codex@server-y")
 
+    def test_profiles_and_gpu_env_follow_swarm_labels(self):
+        labels = {"server-d": {"cpu": "amd-x64", "gpu": "none"},
+                  "server-y": {"cpu": "amd-x64", "gpu": "amd"},
+                  "server-z": {"cpu": "arm64", "gpu": "nvidia"},
+                  "mac": {"cpu": "apple-silicon", "gpu": "apple-silicon"}}
+        source = yaml.safe_load((ROOT / "docker-compose.swarm.yml").read_text())
+        nodes = [*labels, "future"]
+        services = configure(source, ",".join(f"codex@{n}" for n in nodes), labels=labels)["services"]
+        for host in nodes:
+            pool = services[f"codex-on-{host}"]
+            self.assertEqual("NVIDIA_VISIBLE_DEVICES=all" in pool["environment"], host == "server-z")
+            self.assertEqual("AMD_VISIBLE_DEVICES=all" in pool["environment"], host == "server-y")
+            if host in labels:
+                for key, val in labels[host].items():
+                    self.assertIn(f"node.labels.{key} == {val}", pool["deploy"]["placement"]["constraints"])
+        self.assertIn("RUNNER_POOL_HARDWARE=mac=apple-silicon/apple-silicon,server-d=amd-x64/none,server-y=amd-x64/rocm,server-z=arm64/nvidia",
+                      services["team-api"]["environment"])
+        self.assertNotIn("NVIDIA_VISIBLE_DEVICES=all", services["codex-service"]["environment"])
+
     def test_invalid_pairs_abort_rendering(self):
         for entries in ["team-api@server-b", "codex@bad/name", "codex@host,codex@host"]:
             with self.subTest(entries=entries), self.assertRaises(ValueError):

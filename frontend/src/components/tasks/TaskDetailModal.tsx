@@ -28,7 +28,7 @@ import {
   Coins,
   FileDiff,
 } from 'lucide-react';
-import { RunnerNodeSelect } from './RunnerNodeSelect';
+import { RunnerHardwareSelect } from './RunnerHardwareSelect';
 import { api, updateTask as updateTaskById } from '../../api';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -1045,11 +1045,12 @@ export default function TaskDetailModal({
                   </label>
                 </div>
 
-                <RunnerNodeSelect
-                  value={task.runnerNode || ''}
+                <RunnerHardwareSelect
+                  value={task.runnerHardware || null}
+                  legacyNode={task.runnerNode}
                   disabled={!!task.actionRunning}
-                  onChange={async node => {
-                    await updateTaskById(task.id, { runnerNode: node || null });
+                  onChange={async runnerHardware => {
+                    await updateTaskById(task.id, { runnerHardware });
                     await onRefresh?.();
                   }}
                 />

@@ -48,12 +48,20 @@ _AGENT_UID_RANGE = _AGENT_UID_MAX - _AGENT_UID_BASE
 TOOLCHAIN_GID = 19999
 
 
-def amd_device_groups(dev: Path = Path("/dev")) -> list[int]:
-    """Collect the actual host GIDs of the AMD devices injected into this pool."""
-    if os.environ.get("AMD_VISIBLE_DEVICES") != "all":
+def gpu_device_groups(dev: Path = Path("/dev")) -> list[int]:
+    """Collect host GIDs of the GPU devices requested by this pool."""
+    amd = os.environ.get("AMD_VISIBLE_DEVICES") == "all"
+    nvidia = os.environ.get("NVIDIA_VISIBLE_DEVICES") == "all"
+    if not (amd or nvidia):
         return []
     groups = set()
-    for device in [dev / "kfd", *(dev / "dri").glob("renderD[0-9]*")]:
+    devices = list((dev / "dri").glob("renderD[0-9]*"))
+    if amd:
+        devices.append(dev / "kfd")
+    if nvidia:
+        devices.extend(dev.glob("nvidia[0-9]*"))
+        devices.extend([dev / "nvidiactl", dev / "nvidia-uvm"])
+    for device in devices:
         try:
             info = device.lstat()
         except FileNotFoundError:

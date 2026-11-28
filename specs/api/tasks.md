@@ -133,10 +133,14 @@ Hard-delete tasks soft-deleted more than N days ago.
 
 ### Swarm placement
 
-`GET /api/tasks/runner-nodes` lists the configured runner and node pairs for this
-deployment. Both task creation routes and `PUT /api/tasks/:id` accept
-`runnerNode`, a listed hostname or null for automatic placement. The selection
-is inherited by recurring runs. The executor uses the node selected when it
-claims the task, including its terminal, attachments and workspace. Each agent
-holds one task claim at a time. Different agents can use the same runner type
-on different nodes concurrently.
+`GET /api/tasks/runner-nodes` returns configured runner/node pairs and their
+optional `hardware` object derived from Swarm labels and their current `online` status. Both task creation routes
+and `PUT /api/tasks/:id` accept `runnerHardware: {cpu, gpu}` or null (automatic).
+CPU values are `amd-x64`, `intel-x64`, `arm64` and `apple-silicon`. GPU values
+are `none`, `rocm`, `nvidia` and `apple-silicon`. An Apple CPU requires the
+Apple GPU. Validation accepts hardware unavailable in the deployment.
+Legacy `runnerNode` bindings remain supported. Editing the hardware replaces
+the old binding. Recurring tasks inherit the same selection. At launch the
+executor probes matching endpoints, reuses a healthy current node, and reports
+a placement error if none are reachable. Its PTY and workspace stay on the
+chosen endpoint for the run.

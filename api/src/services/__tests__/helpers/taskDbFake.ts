@@ -41,6 +41,7 @@ export function makeTaskDbFake() {
   // _doSaveTask): they only change through their atomic accessors.
   const UPSERT_SKIPS = new Set([
     'runnerNode',
+    'runnerHardware',
     'commits',
     'storageChanges',
     'comments',

@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { Paperclip, Plus, X, GitBranch, Cloud, Repeat, Layers, Hand } from 'lucide-react';
-import { RunnerNodeSelect } from './RunnerNodeSelect';
+import { RunnerHardwareSelect } from './RunnerHardwareSelect';
+import type { RunnerHardware } from '../../types/runnerHardware';
 import { api, uploadTaskAttachment } from '../../api';
 import { TASK_TYPES, buildRecurrence } from './taskConstants';
 import type { StatusOption } from './taskConstants';
@@ -49,7 +50,7 @@ export default function CreateTaskModal({
       : CREATE_STATUSES[0]?.value || 'backlog';
   const [text, setText] = useState('');
   const [status, setStatus] = useState(initialStatus);
-  const [runnerNode, setRunnerNode] = useState('');
+  const [runnerHardware, setRunnerHardware] = useState<RunnerHardware | null>(null);
   const [taskType, setTaskType] = useState('');
   const [isManual, setIsManual] = useState(false);
   const [recurring, setRecurring] = useState(false);
@@ -186,7 +187,7 @@ export default function CreateTaskModal({
             ? secondaryRepos.map(fn => ({ provider: 'github', fullName: fn }))
             : undefined,
         recurrence,
-        runnerNode: runnerNode || undefined,
+        runnerHardware: runnerHardware || undefined,
         taskType: taskType || undefined,
         isManual: isManual || undefined,
         storagePath: storagePath || null,
@@ -257,9 +258,9 @@ export default function CreateTaskModal({
             />
           </div>
 
-          <RunnerNodeSelect
-            value={runnerNode}
-            onChange={setRunnerNode}
+          <RunnerHardwareSelect
+            value={runnerHardware}
+            onChange={setRunnerHardware}
             disabled={saving || !!createdTaskId}
           />
 

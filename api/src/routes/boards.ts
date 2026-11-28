@@ -130,7 +130,10 @@ export function boardRoutes(agentManager: AgentManager) {
         return res.status(400).json({ error: 'Text required' });
       }
       const placement = taskPlacementSchema.safeParse(req.body);
-      if (!placement.success) return res.status(400).json({ error: 'Unknown runner node' });
+      if (!placement.success)
+        return res
+          .status(400)
+          .json({ error: placement.error.issues[0]?.message || 'Invalid runner placement' });
       const task = await createTaskFromRequest(agentManager, req, {
         agentId: null,
         boardId: req.params.id as string,

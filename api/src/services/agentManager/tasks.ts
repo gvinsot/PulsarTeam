@@ -1,3 +1,4 @@
+import type { RunnerHardware } from '../../lib/runnerHardware.js';
 import { waitForProjectSwitch } from './crud.js';
 import { projectRulesSection } from '../projectRules.js';
 import { isAgentBusy, isTaskRunning, reserveAgentForTask } from '../workflow/agentSelector.js';
@@ -8,7 +9,11 @@ import {
 } from '../workflow/runClaims.js';
 // ─── Tasks: CRUD, execution, task loop, queue, wait, resume ──────────────────
 import { v4 as uuidv4 } from 'uuid';
-import { placeTaskRunner, supportsTaskNode } from '../execution/taskPlacement.js';
+import {
+  placementDescription,
+  placeTaskRunner,
+  supportsTaskPlacement,
+} from '../execution/taskPlacement.js';
 import { enterRunProfileForTask } from '../security/externalRunProfile.js';
 import {
   APPROVAL_REQUIRED_MESSAGE,
@@ -245,6 +250,7 @@ function pickTemplateFields(task: RecurrenceTask) {
     secondaryRepos: Array.isArray(task.secondaryRepos) ? task.secondaryRepos : [],
     storageProvider: task.storageProvider || null,
     runnerNode: task.runnerNode || null,
+    runnerHardware: task.runnerHardware || null,
     storagePath: task.storagePath || null,
     taskType: task.taskType || null,
     priority: task.priority || undefined,
@@ -268,6 +274,7 @@ export const tasksMethods = {
       repoProvider,
       secondaryRepos,
       runnerNode,
+      runnerHardware,
       storagePath,
       storageProvider,
       skipAutoRefine = false,
@@ -283,6 +290,7 @@ export const tasksMethods = {
       repoProvider?: string | null;
       secondaryRepos?: any;
       runnerNode?: string | null;
+      runnerHardware?: RunnerHardware | null;
       storagePath?: string | null;
       storageProvider?: string | null;
       skipAutoRefine?: boolean;
@@ -313,7 +321,8 @@ export const tasksMethods = {
       // Secondary repos cloned alongside the primary; normalized (deduped,
       // primary-excluded, capped) so the stored shape is always clean.
       secondaryRepos: normalizeSecondaryRepos(secondaryRepos, repoFullName || null),
-      runnerNode: runnerNode || null,
+      runnerNode: runnerHardware ? null : runnerNode || null,
+      runnerHardware: runnerHardware || null,
       storagePath: storagePath || null,
       storageProvider: storagePath ? storageProvider || 'onedrive' : null,
       source: source || null,
@@ -1058,8 +1067,8 @@ export const tasksMethods = {
     if (isAssigneeOffBoard(requestedExecutor, task.boardId)) {
       throw new Error(ASSIGNEE_BOARD_MISMATCH_ERROR);
     }
-    if (!supportsTaskNode(this, requestedExecutor, task.runnerNode)) {
-      throw new Error(`No runner for this executor on ${task.runnerNode}`);
+    if (!supportsTaskPlacement(this, requestedExecutor, task)) {
+      throw new Error(`No runner for this executor on ${placementDescription(task)}`);
     }
     if (requestedExecutor.enabled === false) throw new Error('Executor is disabled');
     if (isTaskRunning(task.id) || isAgentBusy(requestedExecutorId)) {
@@ -2314,7 +2323,7 @@ export const tasksMethods = {
       // Confine (or release) the executor BEFORE anything below reads its history
       // or sends it the task — see security/externalRunProfile.ts.
       try {
-        await placeTaskRunner(this, executor, claim.task.runnerNode);
+        await placeTaskRunner(this, executor, claim.task);
       } catch (err) {
         keepStartedAt = false;
         await persistTaskError(this, task.id, errorMessage(err), {

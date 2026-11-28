@@ -198,25 +198,27 @@ This project is licensed under the **GNU Affero General Public License v3.0 (AGP
 See [LICENSE](LICENSE) for the full license text.
 
 
-### Choose a Swarm node for a task
+### Choose the CPU and GPU for a task
 
-Set `RUNNER_NODE_POOLS=codex@server-a,codex@server-b` in the deployment
-environment to offer Codex on both hosts. Use the exact Swarm hostname. Add
-other runner types and hosts as comma-separated pairs. Redeploy with a
-PulsarCD version supporting `DEPLOY_COMPOSE_INPUT`. Each pair starts one
-additional runner when the named node is eligible, including after a new node
-joins the Swarm. It runs with the base runner image, permissions, networks and
-resource reservations. The named hostname supplies its placement constraint.
-Configure QA separately in `.env.qa` when it needs different allocations.
+Select **CPU** and **GPU** when creating or editing a task. **Automatic** uses
+the standard runner. Tasks retain the requested hardware even if the cluster
+currently has no matching worker. An Apple Silicon CPU selects its integrated
+GPU. At launch, PulsarTeam checks matching runners of the executor's type,
+preferring its current node. A task with no reachable match reports the
+requested hardware before any workspace is opened.
 
-To share an AMD GPU, list the selected pairs in both `RUNNER_NODE_POOLS` and
-`RUNNER_AMD_GPU_POOLS` (for example, `codex@server-y,claudecode@server-y`).
-The host needs the Swarm label `gpu=amd` and the AMD container runtime as its
-Docker default. Each selected runner requests the GPU and selects Vulkan
-device 0 for GGML. Agents can use FFmpeg and ffprobe on every runner. On an
-AMD pool, FFmpeg can also use VA-API with the host's `/dev/dri/renderD*` device.
+Configure the dedicated services in `RUNNER_NODE_POOLS` as comma-separated
+`runner@hostname` pairs, for example `codex@server-y,claudecode@server-y`.
+The Swarm manager's node labels supply each host's hardware at deployment:
 
-Select **Swarm node** on a task when creating it or in its details.
-**Automatic** uses the existing runner. Two tasks using the same CLI can run
-at once on different nodes when two agents are available. Repeated starts
-reuse the existing service. Each node has its own workspace and terminal.
+| Swarm label | Values |
+| --- | --- |
+| `cpu` | `amd-x64`, `intel-x64`, `arm64`, `apple-silicon` |
+| `gpu` | `none`, `amd` or `rocm` (AMD ROCm), `nvidia`, `apple-silicon` |
+
+When adding a worker, label it, add its runner pairs and redeploy. Each runner
+keeps its own DNS name and workspace. AMD pools request `AMD_VISIBLE_DEVICES=all`
+and `GGML_VK_VISIBLE_DEVICES=0`. NVIDIA pools request `NVIDIA_VISIBLE_DEVICES=all`
+with compute, utility and video capabilities. GPU hosts need the corresponding
+container runtime configured in Docker. FFmpeg and ffprobe are available on
+every runner. Existing tasks pinned to a hostname keep their placement until edited.

@@ -103,8 +103,8 @@ ENV_ALLOWLIST = {
     # Flutter / Android (per-node toolchain, see android_toolchain.sh)
     "JAVA_HOME", "ANDROID_HOME", "ANDROID_SDK_ROOT",
     "GRADLE_OPTS",
-    # GPU selection for programs launched inside an AMD-enabled runner.
-    "AMD_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES",
+    # GPU selection for programs launched inside hardware-specific runners.
+    "AMD_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES", "NVIDIA_VISIBLE_DEVICES",
     # Runner internals (needed by Claude Code CLI)
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
     "CLAUDE_CODE_OAUTH_TOKEN",

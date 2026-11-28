@@ -1,5 +1,7 @@
 """Render node-specific runners into PulsarCD's temporary deployment input."""
 import copy
+import json
+import subprocess
 import os
 import re
 import sys
@@ -8,8 +10,20 @@ from pathlib import Path
 import yaml
 
 
-def configure(compose, entries, amd_gpu_pools=""):
+CPU_LABELS = {"amd-x64", "intel-x64", "arm64", "apple-silicon"}
+GPU_LABELS = {"none": "none", "amd": "rocm", "rocm": "rocm",
+              "nvidia": "nvidia", "apple-silicon": "apple-silicon"}
+
+
+def swarm_labels():
+    ids = subprocess.check_output(["docker", "node", "ls", "-q"], text=True).split()
+    nodes = json.loads(subprocess.check_output(["docker", "node", "inspect", *ids], text=True))
+    return {node["Description"]["Hostname"]: node["Spec"].get("Labels") or {} for node in nodes}
+
+
+def configure(compose, entries, amd_gpu_pools="", labels=None):
     services = compose["services"]
+    inventory = {}
     pairs = [entry.strip() for entry in entries.split(",")]
     gpu_pairs = {entry.strip() for entry in amd_gpu_pools.split(",") if entry.strip()}
     missing = gpu_pairs.difference(pairs)
@@ -43,16 +57,31 @@ def configure(compose, entries, amd_gpu_pools=""):
         # For an explicitly allocated pool the operator picks the host. The
         # base runner's hostname / GPU scheduling policy applies to Automatic.
         deploy["placement"]["constraints"] = [f"node.hostname == {node}"]
-        if pair in gpu_pairs:
+        node_labels = (labels or {}).get(node, {})
+        cpu, gpu = node_labels.get("cpu"), node_labels.get("gpu")
+        if cpu in CPU_LABELS and gpu in GPU_LABELS:
+            profile = GPU_LABELS[gpu]
+            if cpu == "apple-silicon" and profile != "apple-silicon":
+                raise ValueError(f"Incompatible Apple Silicon GPU label on {node}: {gpu}")
+            inventory[node] = f"{cpu}/{profile}"
+            deploy["placement"]["constraints"].extend([f"node.labels.cpu == {cpu}", f"node.labels.gpu == {gpu}"])
+            if profile == "rocm":
+                pool["environment"].extend(["AMD_VISIBLE_DEVICES=all", "GGML_VK_VISIBLE_DEVICES=0"])
+            elif profile == "nvidia":
+                pool["environment"].extend(["NVIDIA_VISIBLE_DEVICES=all", "NVIDIA_DRIVER_CAPABILITIES=compute,utility,video"])
+        elif pair in gpu_pairs:
             deploy["placement"]["constraints"].append("node.labels.gpu == amd")
             pool["environment"].extend(["AMD_VISIBLE_DEVICES=all", "GGML_VK_VISIBLE_DEVICES=0"])
         deploy.setdefault("labels", []).append(f"io.pulsarteam.runner-node={node}")
         services[name] = pool
+    if inventory:
+        profiles = ",".join(f"{node}={profile}" for node, profile in sorted(inventory.items()))
+        services["team-api"]["environment"].append(f"RUNNER_POOL_HARDWARE={profiles}")
     return compose
 
 
 if __name__ == "__main__":
     source, destination = map(Path, sys.argv[1:])
     result = configure(yaml.safe_load(source.read_text()), os.environ["RUNNER_NODE_POOLS"],
-                       os.environ.get("RUNNER_AMD_GPU_POOLS", ""))
+                       os.environ.get("RUNNER_AMD_GPU_POOLS", ""), swarm_labels())
     destination.write_text(yaml.safe_dump(result, sort_keys=False, width=4096))

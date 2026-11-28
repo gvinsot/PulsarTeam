@@ -37,9 +37,10 @@ import {
   isExternalTask,
 } from '../../lib/taskTrust.js';
 import {
+  placementDescription,
   placeTaskRunner,
-  agentsForTaskNode,
-  supportsTaskNode,
+  agentsForTaskPlacement,
+  supportsTaskPlacement,
 } from '../execution/taskPlacement.js';
 import { enterRunProfileForTask } from '../security/externalRunProfile.js';
 import { isUserStopError } from './taskErrors.js';
@@ -493,7 +494,7 @@ async function executeAssignAgent(
     refreshClaimedAgents(),
   ]);
   const agent = findAgentForAssignment(
-    agentsForTaskNode(agentManager, task.runnerNode),
+    agentsForTaskPlacement(agentManager, task),
     action.role,
     ownerId,
     (agentId: any) => tasksByAgent.get(agentId) || [],
@@ -534,8 +535,12 @@ async function executeAssignAgentIndividual(
     return { executed: false, skipped: true, reason: 'agent-off-board' };
   }
   const individual = targetAgentId && agentManager.agents.get(targetAgentId);
-  if (individual && !supportsTaskNode(agentManager, individual, task.runnerNode)) {
-    return { executed: false, error: true, message: `Runner unavailable on ${task.runnerNode}` };
+  if (individual && !supportsTaskPlacement(agentManager, individual, task)) {
+    return {
+      executed: false,
+      error: true,
+      message: `Runner unavailable on ${placementDescription(task)}`,
+    };
   }
   const current = await getTaskById(task.id);
   const prev = (current || task).assignee || null;
@@ -820,7 +825,7 @@ async function executeRunAgent(
     refreshClaimedAgents(),
   ]);
   const agent = findAgentByRole(
-    agentsForTaskNode(agentManager, task.runnerNode),
+    agentsForTaskPlacement(agentManager, task),
     role,
     ownerId,
     (agentId: any) => tasksByAgent.get(agentId) || [],
@@ -901,7 +906,7 @@ async function executeRunAgent(
     // (security/externalRunProfile.ts). Before any bind, so the runner sees the
     // narrowed permissions, and before the task text reaches the agent.
     try {
-      await placeTaskRunner(agentManager, agent, claim.task.runnerNode);
+      await placeTaskRunner(agentManager, agent, claim.task);
     } catch (err) {
       return { executed: false, error: true, message: errorMessage(err) };
     }

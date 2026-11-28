@@ -2,7 +2,18 @@ import { z } from 'zod';
 
 import { runnerPools } from '../services/execution/runnerRegistry.js';
 
+import { runnerCpus, runnerGpus } from '../lib/runnerHardware.js';
+
+export const runnerHardwareSchema = z
+  .object({ cpu: z.enum(runnerCpus), gpu: z.enum(runnerGpus) })
+  .strict()
+  .refine(
+    ({ cpu, gpu }) => cpu !== 'apple-silicon' || gpu === 'apple-silicon',
+    'An Apple Silicon CPU requires an Apple Silicon GPU'
+  );
+
 export const taskPlacementSchema = z.object({
+  runnerHardware: runnerHardwareSchema.nullable().optional(),
   runnerNode: z
     .string()
     .max(40)

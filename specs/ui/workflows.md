@@ -254,7 +254,8 @@ In production, enter the Instagram professional account’s long-lived token or 
 When the catalog runs out, add a new clip to the catalog. If a publication needs review, check the network account for that clip. Mark it as published if present or retry if absent. Refresh the panel to retrieve the latest status.
 
 
-The **Swarm node** selector in task creation and task details lists the machines
-and runner types provisioned for this deployment. **Automatic** uses the
-standard runner. Selecting a node directs the next run to that node. The task
-detail disables the selector during execution.
+Task creation and task details expose **CPU** and **GPU** selectors.
+All CPU/GPU combinations can be saved without a matching runner. Apple Silicon
+CPUs select and lock the Apple Silicon GPU. Automatic uses the default runner.
+The selectors are disabled while the task is running. A legacy hostname binding
+is shown until the user selects a new placement.

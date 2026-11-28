@@ -947,7 +947,7 @@ def get_subprocess_kwargs(agent_user: dict = None) -> dict:
     """
     if agent_user is None:
         return {}
-    from agent_user import TOOLCHAIN_GID, amd_device_groups, require_agent_user
+    from agent_user import TOOLCHAIN_GID, gpu_device_groups, require_agent_user
     require_agent_user(agent_user)
     uid = agent_user.get("uid")
     gid = agent_user.get("gid")
@@ -955,7 +955,7 @@ def get_subprocess_kwargs(agent_user: dict = None) -> dict:
     if uid is None or uid == parent_uid:
         return {}
     target_gid = gid if gid is not None else uid
-    groups = [target_gid, TOOLCHAIN_GID, *amd_device_groups()]
+    groups = [target_gid, TOOLCHAIN_GID, *gpu_device_groups()]
 
     def _drop_privs() -> None:
         # Runs in the forked child before exec().

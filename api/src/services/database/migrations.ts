@@ -457,6 +457,9 @@ const MIGRATIONS: Migration[] = [
   sqlMigration('202611280002_task_runner_node', 'Swarm runner placement per task', [
     'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS runner_node TEXT',
   ]),
+  sqlMigration('202611280003_task_runner_hardware', 'CPU and GPU requested for a task', [
+    'ALTER TABLE tasks ADD COLUMN IF NOT EXISTS runner_hardware JSONB CHECK (runner_hardware IS NULL OR runner_node IS NULL)',
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

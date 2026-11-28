@@ -1,3 +1,4 @@
+import type { RunnerHardware } from '../../lib/runnerHardware.js';
 // ─── AgentManager: class shell + constructor + mixin assembly ─────────────────
 import {
   getAllAgents,
@@ -336,6 +337,7 @@ export interface AgentManager {
       repoProvider?: string | null;
       secondaryRepos?: any;
       runnerNode?: string | null;
+      runnerHardware?: RunnerHardware | null;
       storagePath?: string | null;
       storageProvider?: string | null;
       skipAutoRefine?: boolean;

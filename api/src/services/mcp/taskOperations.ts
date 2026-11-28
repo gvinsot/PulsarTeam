@@ -47,6 +47,7 @@ export const TASK_VIEW_KEYS = [
   'repoProvider',
   'secondaryRepos',
   'runnerNode',
+  'runnerHardware',
   'storagePath',
   'storageProvider',
   'createdAt',

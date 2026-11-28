@@ -6,6 +6,8 @@
 // runner) read from this table so adding a new runner service is a one-line
 // change instead of editing several parallel lists.
 
+import { runnerCpus, runnerGpus, type RunnerHardware } from '../../lib/runnerHardware.js';
+
 export const RUNNER_SERVICES = {
   claudecode: { envVar: 'CLAUDECODE_SERVICE_URL', defaultUrl: 'http://claudecode-service:8000' },
   sandbox: { envVar: 'SANDBOX_SERVICE_URL', defaultUrl: 'http://sandbox-service:8000' },
@@ -20,12 +22,22 @@ export const RUNNER_SERVICES = {
 export type RunnerServiceType = keyof typeof RUNNER_SERVICES;
 
 /** Only deployment-controlled service names can receive runner credentials. */
-export function runnerPools(): { runner: RunnerServiceType; node: string }[] {
-  const pools: { runner: RunnerServiceType; node: string }[] = [];
+export function runnerPools() {
+  const hardware = new Map<string, RunnerHardware>();
+  for (const entry of (process.env.RUNNER_POOL_HARDWARE || '').split(',')) {
+    const [node, profile] = entry.split('=');
+    const [cpuId, gpuId] = (profile || '').split('/');
+    const cpu = runnerCpus.find(id => id === cpuId);
+    const gpu = runnerGpus.find(id => id === gpuId);
+    if (cpu && gpu && (cpu !== 'apple-silicon' || gpu === 'apple-silicon'))
+      hardware.set(node, { cpu, gpu });
+  }
+  const pools: { runner: RunnerServiceType; node: string; hardware?: RunnerHardware }[] = [];
   for (const pair of (process.env.RUNNER_NODE_POOLS || '').split(',')) {
     const match = /^([a-z]+)@([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)$/.exec(pair.trim());
     const runner = match && resolveRunnerService(match[1]);
-    if (runner && match[1] === runner) pools.push({ runner, node: match[2] });
+    if (runner && match[1] === runner)
+      pools.push({ runner, node: match[2], hardware: hardware.get(match[2]) });
   }
   return pools;
 }
@@ -73,4 +85,18 @@ export function resolveRunnerService(runnerId: string): RunnerServiceType | unde
 export function runnerServiceUrlFor(runnerId: string, node?: string | null): string | undefined {
   const type = resolveRunnerService(runnerId);
   return type ? runnerServiceUrl(type, node) : undefined;
+}
+
+export async function runnerHealthy(runner: RunnerServiceType, node?: string | null) {
+  try {
+    const response = await fetch(`${runnerServiceUrl(runner, node)}/health`, {
+      signal: AbortSignal.timeout(2500),
+      redirect: 'error',
+    });
+    await response.body?.cancel();
+    return response.ok;
+  } catch {
+    // Swarm removes the DNS entry when the pool has no running tasks.
+    return false;
+  }
 }

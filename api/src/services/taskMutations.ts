@@ -376,7 +376,19 @@ export async function applyTaskMove(
   // (an '' made the whole update fail, silently).
   if (fields.dueDate === '') fields.dueDate = null;
   if (historyEntry) fields.historyAppend = [historyEntry];
-  const persisted = await updateTaskFields(task.id, fields);
+  const placementChanged =
+    editedFields.includes('runnerHardware') || editedFields.includes('runnerNode');
+  if (placementChanged) {
+    // Both columns describe the same choice. A concurrent legacy edit must not
+    // leave a hostname beside a hardware request. A run claim freezes both.
+    fields.runnerNode = task.runnerNode ?? null;
+    fields.runnerHardware = task.runnerHardware ?? null;
+  }
+  const persisted = await updateTaskFields(
+    task.id,
+    fields,
+    placementChanged ? { expect: { actionRunning: false } } : undefined
+  );
   if (!persisted && (historyEntry || statusChanged)) {
     // Nothing reached the database: reporting success would show the user a
     // move that never happened, and fire the new column's actions on it.

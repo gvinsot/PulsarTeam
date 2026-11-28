@@ -1,3 +1,4 @@
+import type { RunnerHardware } from './types/runnerHardware';
 import type { VoiceSessionConfig } from './lib/voice/types';
 import type {
   AdminBoardListItem,
@@ -254,6 +255,7 @@ export interface TaskRecurrenceInput {
  */
 export interface TaskUpdateInput {
   runnerNode?: string | null;
+  runnerHardware?: RunnerHardware | null;
   title?: string | null;
   description?: string | null;
   /** The destination column id — `status` on the response side. */
@@ -656,7 +658,7 @@ const s3 = integration('s3');
 const azure = integration('azure');
 
 export interface NewTaskOptions {
-  runnerNode?: string;
+  runnerHardware?: RunnerHardware;
   status?: TaskStatus;
   boardId?: string;
   repoFullName?: string;
@@ -685,7 +687,7 @@ const newTaskBody = (text: string, opts: NewTaskOptions) => {
   } = opts;
   return {
     text,
-    ...(opts.runnerNode && { runnerNode: opts.runnerNode }),
+    ...(opts.runnerHardware && { runnerHardware: opts.runnerHardware }),
     ...(status && { status }),
     ...(boardId && { boardId }),
     ...(repoFullName && { repoFullName, repoProvider }),
@@ -698,7 +700,10 @@ const newTaskBody = (text: string, opts: NewTaskOptions) => {
 };
 
 export const api = {
-  getRunnerNodes: () => get<{ runner: string; node: string }[]>('/tasks/runner-nodes'),
+  getRunnerNodes: () =>
+    get<{ runner: string; node: string; hardware?: RunnerHardware; online: boolean }[]>(
+      '/tasks/runner-nodes'
+    ),
   // Health — the public liveness probe (api/src/index.ts:312). The only call that
   // bypasses handleResponse, so the declared return type is what widens
   // `res.json()`'s `any` here instead of an assertion.

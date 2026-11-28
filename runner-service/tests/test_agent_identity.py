@@ -99,21 +99,35 @@ def test_amd_pool_keeps_device_groups_and_selectors_for_the_agent(tmp_path, monk
         return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid)
 
     monkeypatch.setattr(Path, "lstat", device_stat)
+    monkeypatch.delenv("NVIDIA_VISIBLE_DEVICES", raising=False)
     monkeypatch.delenv("AMD_VISIBLE_DEVICES", raising=False)
-    assert agent_user.amd_device_groups(tmp_path) == []
+    assert agent_user.gpu_device_groups(tmp_path) == []
     monkeypatch.setenv("AMD_VISIBLE_DEVICES", "all")
-    assert agent_user.amd_device_groups(tmp_path) == [44, 992]
+    assert agent_user.gpu_device_groups(tmp_path) == [44, 992]
     monkeypatch.setenv("GGML_VK_VISIBLE_DEVICES", "0")
     env = sanitize_env(os.environ)
     assert (env["AMD_VISIBLE_DEVICES"], env["GGML_VK_VISIBLE_DEVICES"]) == ("all", "0")
 
-    monkeypatch.setattr(agent_user, "amd_device_groups", lambda: [44, 992])
+    monkeypatch.setattr(agent_user, "gpu_device_groups", lambda: [44, 992])
     monkeypatch.setattr(os, "getuid", lambda: 0)
     calls = []
     for name in ("setgroups", "setgid", "setuid"):
         monkeypatch.setattr(os, name, lambda value, name=name: calls.append((name, value)))
     get_subprocess_kwargs({"uid": 20001, "gid": 20001})["preexec_fn"]()
     assert calls == [("setgroups", [20001, TOOLCHAIN_GID, 44, 992]), ("setgid", 20001), ("setuid", 20001)]
+
+
+def test_nvidia_pool_passes_device_ownership_and_visibility(tmp_path, monkeypatch):
+    monkeypatch.delenv("AMD_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setenv("NVIDIA_VISIBLE_DEVICES", "all")
+    (tmp_path / "nvidia0").touch()
+    def device_stat(path):
+        if path.name != "nvidia0":
+            raise FileNotFoundError
+        return SimpleNamespace(st_mode=stat.S_IFCHR, st_uid=0, st_gid=44)
+    monkeypatch.setattr(Path, "lstat", device_stat)
+    assert agent_user.gpu_device_groups(tmp_path) == [44]
+    assert sanitize_env(os.environ)["NVIDIA_VISIBLE_DEVICES"] == "all"
 
 
 def test_passwd_entry_added_once(tmp_path):

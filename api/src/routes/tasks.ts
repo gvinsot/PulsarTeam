@@ -54,7 +54,7 @@ import {
   bulkMoveSchema,
   addTaskCommentSchema,
 } from '../schemas/tasks.js';
-import { runnerPools } from '../services/execution/runnerRegistry.js';
+import { runnerHealthy, runnerPools } from '../services/execution/runnerRegistry.js';
 import type { UpdateTaskBody } from '../schemas/tasks.js';
 import type { z } from 'zod';
 import type { AgentManager } from '../services/agentManager/index.js';
@@ -91,7 +91,18 @@ type EditableTask = Omit<Task, 'title' | 'text' | 'taskType' | 'priority' | 'due
 
 const router = Router();
 
-router.get('/runner-nodes', (_req, res) => res.json(runnerPools()));
+router.get(
+  '/runner-nodes',
+  asyncHandler(async (_req, res) => {
+    const pools = await Promise.all(
+      runnerPools().map(async pool => ({
+        ...pool,
+        online: await runnerHealthy(pool.runner, pool.node),
+      }))
+    );
+    res.json(pools);
+  })
+);
 
 const TASK_ROW_COLUMNS = [
   'id',
@@ -128,6 +139,7 @@ const TASK_ROW_COLUMNS = [
   'secondary_repos',
   'storage_provider',
   'runner_node',
+  'runner_hardware',
   'storage_path',
   'deleted_at',
   'deleted_by',
@@ -253,7 +265,7 @@ function clearActionRunning(t: Task) {
 
 /** Whether a run is executing this task right now: its durable claim, or a run of
  *  this process that has not claimed it yet (workspace preparation). */
-function hasLiveRun(task: Task): boolean {
+function hasLiveRun(task: Pick<Task, 'id' | 'actionRunning'>): boolean {
   return !!task.actionRunning || isTaskRunning(task.id);
 }
 
@@ -312,9 +324,20 @@ async function applyTaskFieldEdits(
   } = body;
   const editedFields: string[] = [];
 
-  if (body.runnerNode !== undefined && body.runnerNode !== (task.runnerNode || null)) {
-    task.runnerNode = body.runnerNode;
-    editedFields.push('runnerNode');
+  if (body.runnerHardware !== undefined || body.runnerNode !== undefined) {
+    const hardware = body.runnerHardware || null;
+    const node = body.runnerHardware !== undefined ? null : body.runnerNode || null;
+    if (
+      hardware?.cpu !== task.runnerHardware?.cpu ||
+      hardware?.gpu !== task.runnerHardware?.gpu ||
+      node !== (task.runnerNode || null)
+    ) {
+      if (hasLiveRun(task))
+        return { ok: false, status: 409, error: 'Cannot change runner placement during a run' };
+      task.runnerHardware = hardware;
+      task.runnerNode = node;
+      editedFields.push('runnerHardware', 'runnerNode');
+    }
   }
   if (title !== undefined && title !== task.title) {
     task.title = title;

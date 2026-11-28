@@ -325,3 +325,17 @@ test('approving twice, or a task written inside the tenant, is a conflict', asyn
   assert.equal((await harness().post('/task/approve', {})).status, 409);
   assert.equal(rows.get('task')!.trustLevel, undefined, 'approval never marks a tenant task');
 });
+
+test('an unavailable hardware profile replaces a legacy binding and can be cleared', async () => {
+  const task = seedTask('alice-board', null);
+  rows.set(task.id, { ...task, runnerNode: 'old-host', actionRunning: false });
+  const profile = { cpu: 'intel-x64', gpu: 'nvidia' };
+  assert.equal((await harness().put('/task', { runnerHardware: profile })).status, 200);
+  assert.deepEqual(rows.get(task.id)?.runnerHardware, profile);
+  assert.equal(rows.get(task.id)?.runnerNode, null);
+  assert.equal((await harness().put('/task', { runnerHardware: null })).status, 200);
+  assert.equal(rows.get(task.id)?.runnerHardware, null);
+  rows.set(task.id, { ...rows.get(task.id), actionRunning: true });
+  assert.equal((await harness().put('/task', { runnerHardware: profile })).status, 409);
+  assert.equal(rows.get(task.id)?.runnerHardware, null);
+});

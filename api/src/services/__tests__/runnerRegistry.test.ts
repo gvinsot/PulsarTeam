@@ -93,3 +93,67 @@ test('two agents with the same runner use independent node services across repea
   assert.throws(() => runnerServiceUrl('codex', 'not-a-pool'));
   assert.throws(() => runnerServiceUrl('sandbox', 'server-b'));
 });
+
+test('hardware selections persist without a matching host; Apple requires its integrated GPU', async () => {
+  const { taskPlacementSchema, updateTaskSchema } = await import('../../schemas/tasks.js');
+  for (const schema of [taskPlacementSchema, updateTaskSchema]) {
+    for (const cpu of ['amd-x64', 'intel-x64', 'arm64', 'apple-silicon']) {
+      for (const gpu of ['none', 'rocm', 'nvidia', 'apple-silicon']) {
+        assert.equal(
+          schema.safeParse({ runnerHardware: { cpu, gpu } }).success,
+          cpu !== 'apple-silicon' || gpu === 'apple-silicon'
+        );
+      }
+    }
+    assert.equal(schema.safeParse({ runnerHardware: null }).success, true);
+    assert.equal(
+      schema.safeParse({ runnerHardware: { cpu: 'unlisted', gpu: 'none' } }).success,
+      false
+    );
+  }
+});
+
+test('placement checks only matching pools, keeps affinity and reports offline and absent hardware', async t => {
+  const { selectTaskNode } = await import('../execution/taskPlacement.js');
+  const oldPools = process.env.RUNNER_NODE_POOLS;
+  const oldHardware = process.env.RUNNER_POOL_HARDWARE;
+  t.after(() => {
+    if (oldPools === undefined) delete process.env.RUNNER_NODE_POOLS;
+    else process.env.RUNNER_NODE_POOLS = oldPools;
+    if (oldHardware === undefined) delete process.env.RUNNER_POOL_HARDWARE;
+    else process.env.RUNNER_POOL_HARDWARE = oldHardware;
+  });
+  process.env.RUNNER_NODE_POOLS = 'codex@host-a,codex@host-b,claudecode@host-c,codex@host-z';
+  process.env.RUNNER_POOL_HARDWARE =
+    'host-a=amd-x64/rocm,host-b=amd-x64/rocm,host-c=amd-x64/rocm,host-z=arm64/nvidia';
+  const calls: string[] = [];
+  let ready = 'codex-on-host-b';
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const { hostname, pathname } = new URL(url);
+    assert.equal(pathname, '/health');
+    calls.push(hostname);
+    if (ready !== hostname) throw new Error('getaddrinfo ENOTFOUND');
+    return new Response('ok');
+  });
+  const task = { runnerHardware: { cpu: 'amd-x64', gpu: 'rocm' } as const };
+  assert.equal(await selectTaskNode('codex', task, 'host-b'), 'host-b');
+  assert.deepEqual(calls.splice(0), ['codex-on-host-b']);
+  assert.equal(await selectTaskNode('codex', task, 'host-a'), 'host-b');
+  assert.deepEqual(calls.splice(0), ['codex-on-host-a', 'codex-on-host-b']);
+  ready = '';
+  await assert.rejects(
+    selectTaskNode('codex', task),
+    /No reachable codex runner for amd-x64 \/ rocm/
+  );
+  assert.deepEqual(calls.splice(0), ['codex-on-host-a', 'codex-on-host-b']);
+  await assert.rejects(
+    selectTaskNode('codex', { runnerHardware: { cpu: 'intel-x64', gpu: 'nvidia' } }),
+    /no matching pool configured/
+  );
+  assert.equal(await selectTaskNode('codex', {}), null);
+  assert.deepEqual(calls, []);
+  await assert.rejects(
+    selectTaskNode('codex', { runnerNode: 'host-a' }),
+    /No reachable codex runner for host-a/
+  );
+});

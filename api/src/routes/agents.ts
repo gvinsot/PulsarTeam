@@ -609,7 +609,10 @@ export function agentRoutes(agentManager: AgentManager) {
       }
 
       const placement = taskPlacementSchema.safeParse(req.body);
-      if (!placement.success) return res.status(400).json({ error: 'Unknown runner node' });
+      if (!placement.success)
+        return res
+          .status(400)
+          .json({ error: placement.error.issues[0]?.message || 'Invalid runner placement' });
       const task = await createTaskFromRequest(agentManager, req, {
         agentId: req.params.id,
         boardId: resolvedBoardId,
