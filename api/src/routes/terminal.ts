@@ -73,6 +73,7 @@ function rejectUpgrade(socket: Duplex, statusLine: string, body = ''): void {
 const REPLAY_GRACE_MS = 1500;
 
 interface TerminalRunnerContext {
+  runnerNode?: string | null;
   permissions?: any | null;
   llmConfig?: any | null;
 }
@@ -91,6 +92,7 @@ async function buildRunnerContext(agent: any): Promise<TerminalRunnerContext> {
     }
   }
   return {
+    runnerNode: agent.runnerNode,
     permissions: agent.permissions || null,
     llmConfig,
   };
@@ -251,7 +253,13 @@ function wireProxy(
   context: TerminalRunnerContext = {},
   agentManager?: any
 ): void {
-  const baseUrl = runnerServiceUrlFor(runner);
+  let baseUrl: string | undefined;
+  try {
+    baseUrl = runnerServiceUrlFor(runner, context.runnerNode);
+  } catch {
+    clientWs.close(1011, 'Runner node unavailable');
+    return;
+  }
   if (!baseUrl) {
     clientWs.close(1011, 'No runner URL configured');
     return;

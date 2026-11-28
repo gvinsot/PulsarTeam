@@ -30,6 +30,7 @@ import {
 } from '../services/database.js';
 import { checkBoardAccess, authorizeBoardAccess } from '../middleware/authz.js';
 import { validateBody } from '../lib/validate.js';
+import { taskPlacementSchema } from '../schemas/tasks.js';
 import { createTaskFromRequest } from './lib/createTask.js';
 import { normalizeWorkflowColumnIds } from '../services/workflow/columnIds.js';
 import { applyColumnRenamesToBoardTasks } from '../services/workflow/renameBoardColumns.js';
@@ -128,6 +129,8 @@ export function boardRoutes(agentManager: AgentManager) {
       if (!req.body?.text) {
         return res.status(400).json({ error: 'Text required' });
       }
+      const placement = taskPlacementSchema.safeParse(req.body);
+      if (!placement.success) return res.status(400).json({ error: 'Unknown runner node' });
       const task = await createTaskFromRequest(agentManager, req, {
         agentId: null,
         boardId: req.params.id as string,

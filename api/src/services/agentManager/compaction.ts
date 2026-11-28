@@ -264,6 +264,7 @@ export const compactionMethods = {
     try {
       const llmConfig = this.resolveLlmConfig(agent);
       const provider = createProvider({
+        runnerNode: agent.runnerNode,
         provider: llmConfig.provider,
         model: llmConfig.model,
         endpoint: llmConfig.endpoint,

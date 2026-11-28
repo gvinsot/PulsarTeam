@@ -33,6 +33,7 @@ import {
   projectSummaryHandler,
 } from './lib/agentStatusHandlers.js';
 import { parseAgentProjection } from '../services/agentManager/projection.js';
+import { taskPlacementSchema } from '../schemas/tasks.js';
 import { createTaskFromRequest } from './lib/createTask.js';
 import type { AgentManager } from '../services/agentManager/index.js';
 import {
@@ -607,6 +608,8 @@ export function agentRoutes(agentManager: AgentManager) {
         }
       }
 
+      const placement = taskPlacementSchema.safeParse(req.body);
+      if (!placement.success) return res.status(400).json({ error: 'Unknown runner node' });
       const task = await createTaskFromRequest(agentManager, req, {
         agentId: req.params.id,
         boardId: resolvedBoardId,

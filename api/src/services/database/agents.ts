@@ -26,6 +26,7 @@ type PersistableAgent = {
  * a field here when you need it typed.
  */
 export interface Agent {
+  runnerNode?: string | null;
   id: string;
   name: string;
   role?: string;

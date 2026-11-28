@@ -129,3 +129,14 @@ Hard-delete tasks soft-deleted more than N days ago.
 - **Auth**: JWT + `admin`.
 - **Body**: `{ days?: number }` (default 90).
 - **Side effects**: audit-logged.
+
+
+### Swarm placement
+
+`GET /api/tasks/runner-nodes` lists the configured runner and node pairs for this
+deployment. Both task creation routes and `PUT /api/tasks/:id` accept
+`runnerNode`, a listed hostname or null for automatic placement. The selection
+is inherited by recurring runs. The executor uses the node selected when it
+claims the task, including its terminal, attachments and workspace. Each agent
+holds one task claim at a time. Different agents can use the same runner type
+on different nodes concurrently.

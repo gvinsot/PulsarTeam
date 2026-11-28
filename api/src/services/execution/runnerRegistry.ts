@@ -19,6 +19,17 @@ export const RUNNER_SERVICES = {
 
 export type RunnerServiceType = keyof typeof RUNNER_SERVICES;
 
+/** Only deployment-controlled service names can receive runner credentials. */
+export function runnerPools(): { runner: RunnerServiceType; node: string }[] {
+  const pools: { runner: RunnerServiceType; node: string }[] = [];
+  for (const pair of (process.env.RUNNER_NODE_POOLS || '').split(',')) {
+    const match = /^([a-z]+)@([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)$/.exec(pair.trim());
+    const runner = match && resolveRunnerService(match[1]);
+    if (runner && match[1] === runner) pools.push({ runner, node: match[2] });
+  }
+  return pools;
+}
+
 /**
  * Resolve the base URL for a runner service. Reads process.env at call time
  * (NOT at module load) so the env-read timing matches the previous inline
@@ -28,7 +39,13 @@ export type RunnerServiceType = keyof typeof RUNNER_SERVICES;
  * CODER_SERVICE_URL env var (it used to be the only coder backend) before the
  * hard-coded default.
  */
-export function runnerServiceUrl(type: RunnerServiceType): string {
+export function runnerServiceUrl(type: RunnerServiceType, node?: string | null): string {
+  if (node) {
+    if (!runnerPools().some(pool => pool.node === node && pool.runner === type)) {
+      throw new Error(`No ${type} runner is configured on ${node}`);
+    }
+    return `http://${type}-on-${node}:8000`;
+  }
   const entry = RUNNER_SERVICES[type];
   return (
     process.env[entry.envVar] ||
@@ -46,14 +63,14 @@ export function runnerServiceUrl(type: RunnerServiceType): string {
 export function resolveRunnerService(runnerId: string): RunnerServiceType | undefined {
   const id = String(runnerId || '').toLowerCase();
   const mapped = id === 'coder' ? 'claudecode' : id;
-  return mapped in RUNNER_SERVICES ? (mapped as RunnerServiceType) : undefined;
+  return Object.hasOwn(RUNNER_SERVICES, mapped) ? (mapped as RunnerServiceType) : undefined;
 }
 
 /**
  * Resolve the base URL for a runner id (accepts the 'coder' alias and legacy
  * casing). Returns undefined when the id has no runner service.
  */
-export function runnerServiceUrlFor(runnerId: string): string | undefined {
+export function runnerServiceUrlFor(runnerId: string, node?: string | null): string | undefined {
   const type = resolveRunnerService(runnerId);
-  return type ? runnerServiceUrl(type) : undefined;
+  return type ? runnerServiceUrl(type, node) : undefined;
 }

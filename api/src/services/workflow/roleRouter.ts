@@ -14,6 +14,7 @@
  * on_enter / condition retry from re-invoking the LLM in a loop.
  */
 
+import { agentsForTaskNode } from '../execution/taskPlacement.js';
 import { getSettings } from '../configManager.js';
 import { isExternalTask, taskContentForPrompt } from '../../lib/taskTrust.js';
 import { getLlmConfig } from '../database.js';
@@ -68,7 +69,11 @@ function _collectAvailableRoles(
  */
 export async function resolveAutoRole(task: any, { agentManager, ownerId }: any): Promise<string> {
   const boardId = task.boardId || null;
-  const roleMap = _collectAvailableRoles(agentManager.agents, ownerId || null, boardId);
+  const roleMap = _collectAvailableRoles(
+    agentsForTaskNode(agentManager, task.runnerNode),
+    ownerId || null,
+    boardId
+  );
   const roles = [...roleMap.keys()];
 
   if (roles.length === 0) {

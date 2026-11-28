@@ -50,6 +50,7 @@ services:
       - OPENCODE_SERVICE_URL=http://opencode-service:8000
       - AIDER_SERVICE_URL=http://aider-service:8000
       - VIBE_SERVICE_URL=http://vibe-service:8000
+      - RUNNER_NODE_POOLS=${RUNNER_NODE_POOLS:-}
       - CODEX_SERVICE_URL=http://codex-service:8000
       - MCP_ENDPOINT=http://swarm-manager:8000/ai/mcp
       - MCP_ACTIONS_ENDPOINT=http://swarm-manager:8000/ai/actions/mcp
@@ -246,6 +247,7 @@ services:
         - 'traefik.http.routers.pulsarteam-frontend-http.service=noop@internal'
 
   claudecode-service:
+    x-platforms: linux/amd64,linux/arm64
     # PID 1 reaper (tini). The runner's CLIs daemonise: tmux forks a server that
     # detaches, and the CLI's own children outlive it — all reparented to PID 1.
     # Without an init there, python server.py never wait()s them and the container
@@ -731,6 +733,7 @@ services:
       start_period: 120s
 
   codex-service:
+    x-platforms: linux/amd64,linux/arm64
     init: true # reap reparented tmux/CLI children (see claudecode-service)
     image: registry.methodinfo.fr/codex-service:latest
     build:
@@ -1082,6 +1085,7 @@ services:
   # It needs the host cgroup tree (rw) and the Docker socket (to list local
   # containers); it publishes no port and joins no application network.
   io-limiter:
+    x-platforms: linux/amd64,linux/arm64
     image: registry.methodinfo.fr/pulsarteam-io-limiter:latest
     build:
       context: ..
@@ -1100,12 +1104,6 @@ services:
     read_only: true
     deploy:
       mode: global
-      # The image is built for amd64 only. Without this the arm64 node (server-z)
-      # holds a task pending forever ("unsupported platform"); no runner can land
-      # there anyway (they are pinned to node.labels.gpu == none or server-b).
-      placement:
-        constraints:
-          - node.platform.arch == x86_64
       resources:
         limits:
           cpus: '0.1'

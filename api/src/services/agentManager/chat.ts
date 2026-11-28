@@ -1570,6 +1570,7 @@ export const chatMethods = {
     // resolves the alias to the runner-service URL.
     const useCliRunner = isCliRunner(agent);
     const provider = createProvider({
+      runnerNode: agent.runnerNode,
       provider: useCliRunner ? agent.runner : llmConfig.provider,
       model: llmConfig.model,
       endpoint: llmConfig.endpoint,
@@ -1645,7 +1646,9 @@ export const chatMethods = {
     // The runner uses it as a fast-path hint; on miss (different runner, JSONL
     // never created here) it mints a fresh UUID and replays history, then
     // returns the new UUID on the `done` event for us to persist.
-    const sessionKey = activeTaskId || '_default';
+    // CLI session IDs refer to files on one runner's filesystem.
+    const taskSession = activeTaskId || '_default';
+    const sessionKey = agent.runnerNode ? `${agent.runnerNode}:${taskSession}` : taskSession;
     if (!agent.runnerSessions || typeof agent.runnerSessions !== 'object')
       agent.runnerSessions = {};
     const initialRunnerSessionId: string | undefined = agent.runnerSessions[sessionKey];

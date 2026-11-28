@@ -58,3 +58,38 @@ test('isCliRunner recognises the coder alias and mixed casing', () => {
   assert.equal(isCliRunner({ runner: 'openai' }), false);
   assert.equal(isCliRunner({ runner: 'sandbox' }), false);
 });
+
+test('two agents with the same runner use independent node services across repeated binds', async t => {
+  const prior = process.env.RUNNER_NODE_POOLS;
+  t.after(() => {
+    if (prior === undefined) delete process.env.RUNNER_NODE_POOLS;
+    else process.env.RUNNER_NODE_POOLS = prior;
+  });
+  process.env.RUNNER_NODE_POOLS = 'codex@server-a,codex@server-b';
+  const { ExecutionManager } = await import('../execution/executionManager.js');
+  const { updateTaskSchema } = await import('../../schemas/tasks.js');
+  const nodes = new Map([
+    ['alice', 'server-a'],
+    ['bob', 'server-b'],
+  ]);
+  const manager = new ExecutionManager({
+    resolveNode: id => nodes.get(id),
+    resolveProvider: () => 'codex',
+  });
+  manager.bindAgent('alice', 'codex');
+  manager.bindAgent('bob', 'codex');
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    urls.push(new URL(url).hostname);
+    return Response.json({ ok: true });
+  });
+  await Promise.all(['alice', 'bob'].map(id => manager.getTerminalSession(id)));
+  manager.bindAgent('alice', 'codex');
+  await manager.getTerminalSession('alice');
+  assert.deepEqual(urls, ['codex-on-server-a', 'codex-on-server-b', 'codex-on-server-a']);
+  assert.equal(updateTaskSchema.safeParse({ runnerNode: 'server-a' }).success, true);
+  assert.equal(updateTaskSchema.safeParse({ runnerNode: null }).success, true);
+  assert.equal(updateTaskSchema.safeParse({ runnerNode: 'unlisted' }).success, false);
+  assert.throws(() => runnerServiceUrl('codex', 'not-a-pool'));
+  assert.throws(() => runnerServiceUrl('sandbox', 'server-b'));
+});

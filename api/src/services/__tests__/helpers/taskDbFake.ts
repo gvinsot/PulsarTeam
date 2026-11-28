@@ -40,6 +40,7 @@ export function makeTaskDbFake() {
   // Columns the real full-row upsert never writes on an EXISTING row (see
   // _doSaveTask): they only change through their atomic accessors.
   const UPSERT_SKIPS = new Set([
+    'runnerNode',
     'commits',
     'storageChanges',
     'comments',

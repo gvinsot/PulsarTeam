@@ -36,6 +36,11 @@ import {
   wrapUntrusted,
   isExternalTask,
 } from '../../lib/taskTrust.js';
+import {
+  placeTaskRunner,
+  agentsForTaskNode,
+  supportsTaskNode,
+} from '../execution/taskPlacement.js';
 import { enterRunProfileForTask } from '../security/externalRunProfile.js';
 import { isUserStopError } from './taskErrors.js';
 import {
@@ -488,7 +493,7 @@ async function executeAssignAgent(
     refreshClaimedAgents(),
   ]);
   const agent = findAgentForAssignment(
-    agentManager.agents,
+    agentsForTaskNode(agentManager, task.runnerNode),
     action.role,
     ownerId,
     (agentId: any) => tasksByAgent.get(agentId) || [],
@@ -527,6 +532,10 @@ async function executeAssignAgentIndividual(
       `[ActionExecutor] assign_agent_individual: agent ${targetAgentId} is not on board ${task.boardId} — skipped`
     );
     return { executed: false, skipped: true, reason: 'agent-off-board' };
+  }
+  const individual = targetAgentId && agentManager.agents.get(targetAgentId);
+  if (individual && !supportsTaskNode(agentManager, individual, task.runnerNode)) {
+    return { executed: false, error: true, message: `Runner unavailable on ${task.runnerNode}` };
   }
   const current = await getTaskById(task.id);
   const prev = (current || task).assignee || null;
@@ -811,7 +820,7 @@ async function executeRunAgent(
     refreshClaimedAgents(),
   ]);
   const agent = findAgentByRole(
-    agentManager.agents,
+    agentsForTaskNode(agentManager, task.runnerNode),
     role,
     ownerId,
     (agentId: any) => tasksByAgent.get(agentId) || [],
@@ -891,6 +900,11 @@ async function executeRunAgent(
     // run on an agent that was confined releases it, also from an empty context
     // (security/externalRunProfile.ts). Before any bind, so the runner sees the
     // narrowed permissions, and before the task text reaches the agent.
+    try {
+      await placeTaskRunner(agentManager, agent, claim.task.runnerNode);
+    } catch (err) {
+      return { executed: false, error: true, message: errorMessage(err) };
+    }
     await enterRunProfileForTask(agentManager, agent, task);
 
     let execStartMsgIdx;

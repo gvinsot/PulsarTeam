@@ -196,3 +196,20 @@ This project is licensed under the **GNU Affero General Public License v3.0 (AGP
 - This ensures that all improvements to PulsarTeam remain open, even when deployed as a service
 
 See [LICENSE](LICENSE) for the full license text.
+
+
+### Choose a Swarm node for a task
+
+Set `RUNNER_NODE_POOLS=codex@server-a,codex@server-b` in the deployment
+environment to offer Codex on both hosts. Use the exact Swarm hostname. Add
+other runner types and hosts as comma-separated pairs. Redeploy with a
+PulsarCD version supporting `DEPLOY_COMPOSE_INPUT`. Each pair starts one
+additional runner when the named node is eligible, including after a new node
+joins the Swarm. It runs with the base runner image, permissions, networks and
+resource reservations. The named hostname supplies its placement constraint.
+Configure QA separately in `.env.qa` when it needs different allocations.
+
+Select **Swarm node** on a task when creating it or in its details.
+**Automatic** uses the existing runner. Two tasks using the same CLI can run
+at once on different nodes when two agents are available. Repeated starts
+reuse the existing service. Each node has its own workspace and terminal.

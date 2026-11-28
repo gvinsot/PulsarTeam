@@ -145,6 +145,7 @@ const skillManager = new SkillManager();
 // CLI-quiet checks and the commit recovery of a CLI agent to a runner that has
 // neither its terminal nor its clone. Late-bound: the AgentManager is built
 // below, from this ExecutionManager.
+let nodeOfAgent: (agentId: string) => string | null | undefined = () => null;
 let runnerOfAgent: (agentId: string) => string = () => 'sandbox';
 const executionManager = new ExecutionManager({
   claudecodeOptions: {
@@ -152,6 +153,7 @@ const executionManager = new ExecutionManager({
     apiKey: readSecret('CODER_API_KEY'),
   },
   resolveProvider: agentId => runnerOfAgent(agentId),
+  resolveNode: agentId => nodeOfAgent(agentId),
 });
 const mcpManager = new MCPManager();
 const codeIndexService = new CodeIndexService();
@@ -162,6 +164,7 @@ const agentManager = new AgentManager(
   mcpManager,
   codeIndexService
 );
+nodeOfAgent = agentId => agentManager.agents.get(agentId)?.runnerNode;
 runnerOfAgent = agentId => {
   const agent = agentManager.agents.get(agentId);
   if (!agent) return 'sandbox';

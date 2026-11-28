@@ -66,6 +66,7 @@ const TASK_COLUMN_BY_FIELD: Record<string, string> = Object.assign(Object.create
   repoFullName: 'repo_full_name',
   secondaryRepos: 'secondary_repos',
   storageProvider: 'storage_provider',
+  runnerNode: 'runner_node',
   storagePath: 'storage_path',
   // Writable ONLY through updateTaskFields, i.e. deliberately. _doSaveTask sets
   // both on INSERT and never touches them on UPDATE — see there.
@@ -236,6 +237,7 @@ export interface TaskRow {
   environment: string;
   repo_provider: string | null;
   repo_full_name: string | null;
+  runner_node?: string | null;
   secondary_repos: TaskSecondaryRepo[] | null;
   storage_provider: string | null;
   storage_path: string | null;
@@ -282,6 +284,7 @@ export function rowToTask(row: TaskRow) {
     secondaryRepos: Array.isArray(row.secondary_repos) ? row.secondary_repos : [],
     // Storage lives directly on the task — picked from the board's OneDrive/Drive plugin
     storageProvider: row.storage_provider || null,
+    runnerNode: row.runner_node || null,
     storagePath: row.storage_path || null,
     assignee: row.assignee || null,
     taskType: row.task_type || undefined,
@@ -335,6 +338,7 @@ type MappedTask = ReturnType<typeof rowToTask>;
  * clearing, so `Task` relaxes exactly these to optional + nullable.
  */
 type ClearedInPlace =
+  | 'runnerNode'
   | 'startedAt'
   | 'completedAt'
   | 'actionRunningAgentId'
@@ -528,8 +532,8 @@ async function _doSaveTask(task: TaskWriteInput) {
                           execution_status, completed_action_idx, action_running, action_running_agent_id,
                           action_running_mode, error_from_status, is_manual, position, environment,
                           pending_on_enter, secondary_repos, is_template, template_id, occurrence_seq,
-                          trust_level, security_flags, comments)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW(),$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39)
+                          trust_level, security_flags, comments, runner_node)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW(),$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40)
        ON CONFLICT (id) DO UPDATE SET
          text = $3, title = $4, status = $5, repo_provider = $6, repo_full_name = $7,
          storage_provider = $8, storage_path = $9,
@@ -595,6 +599,7 @@ async function _doSaveTask(task: TaskWriteInput) {
         task.trustLevel || null,
         JSON.stringify(Array.isArray(task.securityFlags) ? task.securityFlags : []),
         JSON.stringify(Array.isArray(task.comments) ? task.comments : []),
+        task.runnerNode || null,
       ]
     );
   } catch (err) {

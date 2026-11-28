@@ -253,6 +253,7 @@ export interface TaskRecurrenceInput {
  * `.optional().nullable()`, so `null` is an accepted way to clear one.
  */
 export interface TaskUpdateInput {
+  runnerNode?: string | null;
   title?: string | null;
   description?: string | null;
   /** The destination column id — `status` on the response side. */
@@ -655,6 +656,7 @@ const s3 = integration('s3');
 const azure = integration('azure');
 
 export interface NewTaskOptions {
+  runnerNode?: string;
   status?: TaskStatus;
   boardId?: string;
   repoFullName?: string;
@@ -683,6 +685,7 @@ const newTaskBody = (text: string, opts: NewTaskOptions) => {
   } = opts;
   return {
     text,
+    ...(opts.runnerNode && { runnerNode: opts.runnerNode }),
     ...(status && { status }),
     ...(boardId && { boardId }),
     ...(repoFullName && { repoFullName, repoProvider }),
@@ -695,6 +698,7 @@ const newTaskBody = (text: string, opts: NewTaskOptions) => {
 };
 
 export const api = {
+  getRunnerNodes: () => get<{ runner: string; node: string }[]>('/tasks/runner-nodes'),
   // Health — the public liveness probe (api/src/index.ts:312). The only call that
   // bypasses handleResponse, so the declared return type is what widens
   // `res.json()`'s `any` here instead of an assertion.

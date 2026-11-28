@@ -252,3 +252,9 @@ Open **Video campaigns** from the board toolbar. Select Instagram Reels or YouTu
 In production, enter the Instagram professional account’s long-lived token or the Google desktop OAuth credentials and refresh token for the chosen channel. Pausing keeps the connection and history. Disconnecting removes the credentials and pauses the schedule. In preview environments the campaign checks the next video without requesting credentials or publishing.
 
 When the catalog runs out, add a new clip to the catalog. If a publication needs review, check the network account for that clip. Mark it as published if present or retry if absent. Refresh the panel to retrieve the latest status.
+
+
+The **Swarm node** selector in task creation and task details lists the machines
+and runner types provisioned for this deployment. **Automatic** uses the
+standard runner. Selecting a node directs the next run to that node. The task
+detail disables the selector during execution.

@@ -110,6 +110,10 @@ export const TASK_VIEW_PROPERTIES: Record<(typeof TASK_VIEW_KEYS)[number], JsonO
   repoFullName: nullable('string', 'Target repository, "owner/repo".'),
   repoProvider: nullable('string', 'Repository provider (github…).'),
   secondaryRepos: { type: ['array', 'null'], description: 'Extra repositories cloned alongside.' },
+  runnerNode: nullable(
+    'string',
+    'Swarm hostname selected for the next task run. Null uses the default runner.'
+  ),
   storagePath: nullable('string', 'Target storage location.'),
   storageProvider: nullable('string', 'Storage provider (onedrive…).'),
   createdAt: nullable('string', 'Creation timestamp.'),

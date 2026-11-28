@@ -1318,7 +1318,7 @@ export function createProvider(config: any): any {
   const cliServiceType = resolveRunnerService(config.provider);
   if (isCliRunner({ runner: config.provider }) && cliServiceType) {
     return new VLLMProvider(
-      runnerServiceUrl(cliServiceType),
+      runnerServiceUrl(cliServiceType, config.runnerNode),
       config.model,
       readSecret('CODER_API_KEY'),
       config.agentId || null,
@@ -1346,7 +1346,7 @@ export function createProvider(config: any): any {
       // Shares the claudecode runner URL but defaults the model and never
       // forwards llmConfig (the paid plan is pinned to its own model).
       return new VLLMProvider(
-        runnerServiceUrl('claudecode'),
+        runnerServiceUrl('claudecode', config.runnerNode),
         config.model || 'claude-sonnet-4-20250514',
         readSecret('CODER_API_KEY'),
         config.agentId || null,

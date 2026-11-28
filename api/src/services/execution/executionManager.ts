@@ -9,7 +9,12 @@
 import { RunnerExecutionProvider } from './runnerExecutionProvider.js';
 import { ExecutionProvider, GitCredentials, type TaskFileRef } from './executionProvider.js';
 import { readSecret } from '../../secrets.js';
-import { RUNNER_SERVICES, runnerServiceUrl, type RunnerServiceType } from './runnerRegistry.js';
+import {
+  RUNNER_SERVICES,
+  runnerPools,
+  runnerServiceUrl,
+  type RunnerServiceType,
+} from './runnerRegistry.js';
 
 // Canonical provider types — the runner-service registry is the single source
 // of truth. 'coder' is accepted as a deprecated alias for 'claudecode'
@@ -32,6 +37,7 @@ interface RunnerOpts {
 }
 
 interface ExecutionManagerOptions {
+  resolveNode?: (agentId: string) => string | null | undefined;
   resolveProvider?: (agentId: string) => ProviderTypeInput | string;
   claudecodeOptions?: RunnerOpts;
   /** @deprecated use claudecodeOptions */
@@ -54,6 +60,8 @@ interface BindAgentMeta {
 
 export class ExecutionManager {
   private providers: Map<ProviderType, RunnerExecutionProvider> = new Map();
+  private poolProviders = new Map<string, RunnerExecutionProvider>();
+  private resolveNode: (agentId: string) => string | null | undefined;
   _resolveProvider: (agentId: string) => ProviderTypeInput | string;
   _agentProviders: Map<string, ProviderType>;
 
@@ -81,6 +89,16 @@ export class ExecutionManager {
       this.providers.set(type, make(type, perTypeOpts[type]));
     }
 
+    this.resolveNode = options.resolveNode || (() => null);
+    for (const { runner, node } of runnerPools()) {
+      this.poolProviders.set(
+        runnerServiceUrl(runner, node),
+        make(runner, {
+          ...perTypeOpts[runner],
+          baseUrl: runnerServiceUrl(runner, node),
+        })
+      );
+    }
     this._resolveProvider = options.resolveProvider || (() => 'sandbox');
     this._agentProviders = new Map();
   }
@@ -95,14 +113,19 @@ export class ExecutionManager {
   _providerFor(agentId: string): ExecutionProvider {
     const bound = this._agentProviders.get(agentId);
     if (bound) {
-      return this._getProvider(bound);
+      return this._getProvider(bound, this.resolveNode(agentId));
     }
     const choice = _normalizeProviderType(this._resolveProvider(agentId));
     this._agentProviders.set(agentId, choice);
-    return this._getProvider(choice);
+    return this._getProvider(choice, this.resolveNode(agentId));
   }
 
-  _getProvider(type: ProviderType): RunnerExecutionProvider {
+  _getProvider(type: ProviderType, node?: string | null): RunnerExecutionProvider {
+    if (node) {
+      const provider = this.poolProviders.get(runnerServiceUrl(type, node));
+      if (!provider) throw new Error(`Runner unavailable: ${type} on ${node}`);
+      return provider;
+    }
     // Fall back to the sandbox provider for any value not in the map (matches
     // the previous switch's `default: return this.sandbox`). Unreachable today
     // since every caller passes a normalized value, but kept as a defensive arm.
@@ -114,6 +137,7 @@ export class ExecutionManager {
    */
   bindAgent(agentId: string, providerType: ProviderTypeInput, meta: BindAgentMeta = {}): void {
     const normalized = _normalizeProviderType(providerType);
+    const provider = this._getProvider(normalized, this.resolveNode(agentId));
     const previous = this._agentProviders.get(agentId);
     if (previous && previous !== normalized) {
       console.log(
@@ -125,16 +149,16 @@ export class ExecutionManager {
     }
     this._agentProviders.set(agentId, normalized);
     if (meta.ownerId) {
-      this._getProvider(normalized).setOwner(agentId, meta.ownerId);
+      provider.setOwner(agentId, meta.ownerId);
     }
     if (meta.gitCredentials !== undefined) {
-      this._getProvider(normalized).setGitCredentials(agentId, meta.gitCredentials);
+      provider.setGitCredentials(agentId, meta.gitCredentials);
     }
     if (meta.permissions !== undefined) {
-      this._getProvider(normalized).setPermissions(agentId, meta.permissions);
+      provider.setPermissions(agentId, meta.permissions);
     }
     if (meta.llmConfig !== undefined) {
-      this._getProvider(normalized).setLlmConfig(agentId, meta.llmConfig);
+      provider.setLlmConfig(agentId, meta.llmConfig);
     }
   }
 
@@ -209,7 +233,11 @@ export class ExecutionManager {
   }
 
   async destroyAll(): Promise<void> {
-    await Promise.all([...this.providers.values()].map(provider => provider.destroyAll()));
+    await Promise.all(
+      [...this.providers.values(), ...this.poolProviders.values()].map(provider =>
+        provider.destroyAll()
+      )
+    );
     this._agentProviders.clear();
   }
 
@@ -230,11 +258,19 @@ export class ExecutionManager {
    * old CLI process alive with stale context. Fan out across all CLI runners
    * so the next terminal attach always starts fresh.
    */
-  async closeCliTerminalSessions(agentId: string): Promise<boolean> {
-    // Every runner except 'sandbox' is a terminal-capable CLI runner.
-    const providers = PROVIDER_TYPES.filter(type => type !== 'sandbox').map(type =>
+  private terminalProviders(): RunnerExecutionProvider[] {
+    const defaults = PROVIDER_TYPES.filter(type => type !== 'sandbox').map(type =>
       this._getProvider(type)
     );
+    const pools = runnerPools()
+      .filter(pool => pool.runner !== 'sandbox')
+      .map(pool => this._getProvider(pool.runner, pool.node));
+    return [...defaults, ...pools];
+  }
+
+  async closeCliTerminalSessions(agentId: string): Promise<boolean> {
+    // Every runner except 'sandbox' is a terminal-capable CLI runner.
+    const providers = this.terminalProviders();
     const results = await Promise.allSettled(
       providers.map(provider => provider.closeTerminalSession(agentId))
     );
@@ -258,9 +294,7 @@ export class ExecutionManager {
    * agent to its runner, so fan out like closeCliTerminalSessions does.
    */
   async interruptCliTerminalSessions(agentId: string): Promise<boolean> {
-    const providers = PROVIDER_TYPES.filter(type => type !== 'sandbox').map(type =>
-      this._getProvider(type)
-    );
+    const providers = this.terminalProviders();
     const results = await Promise.allSettled(
       providers.map(provider => provider.interruptTerminalSession(agentId))
     );

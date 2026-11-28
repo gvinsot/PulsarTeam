@@ -469,6 +469,7 @@ const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/boards/:id/audit': ['authenticateToken', 'authorizeBoardAccess(admin)'],
 
   // ── /api/tasks ────────────────────────────────────────────────────
+  'GET /api/tasks/runner-nodes': ['authenticateToken'],
   'GET /api/tasks': ['authenticateToken'],
   // Recurring rules: board access is checked inside the handler
   // (loadTemplateForRequest → requireTaskAccess), like the rest of /api/tasks.

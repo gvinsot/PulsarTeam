@@ -1,6 +1,12 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'task.runnerNode': { en: 'Swarm node', fr: 'Nœud Swarm' },
+  'task.autoNode': { en: 'Automatic', fr: 'Automatique' },
+  'task.nodesUnavailable': {
+    en: 'Could not load runner nodes.',
+    fr: 'Impossible de charger les nœuds des runners.',
+  },
   'social.title': { en: 'Video campaigns', fr: 'Campagnes vidéo' },
   'social.close': { en: 'Close campaigns', fr: 'Fermer les campagnes' },
   'social.refresh': { en: 'Refresh campaign status', fr: 'Actualiser l’état de la campagne' },

@@ -54,6 +54,7 @@ import {
   bulkMoveSchema,
   addTaskCommentSchema,
 } from '../schemas/tasks.js';
+import { runnerPools } from '../services/execution/runnerRegistry.js';
 import type { UpdateTaskBody } from '../schemas/tasks.js';
 import type { z } from 'zod';
 import type { AgentManager } from '../services/agentManager/index.js';
@@ -90,6 +91,8 @@ type EditableTask = Omit<Task, 'title' | 'text' | 'taskType' | 'priority' | 'due
 
 const router = Router();
 
+router.get('/runner-nodes', (_req, res) => res.json(runnerPools()));
+
 const TASK_ROW_COLUMNS = [
   'id',
   'agent_id',
@@ -124,6 +127,7 @@ const TASK_ROW_COLUMNS = [
   'repo_full_name',
   'secondary_repos',
   'storage_provider',
+  'runner_node',
   'storage_path',
   'deleted_at',
   'deleted_by',
@@ -308,6 +312,10 @@ async function applyTaskFieldEdits(
   } = body;
   const editedFields: string[] = [];
 
+  if (body.runnerNode !== undefined && body.runnerNode !== (task.runnerNode || null)) {
+    task.runnerNode = body.runnerNode;
+    editedFields.push('runnerNode');
+  }
   if (title !== undefined && title !== task.title) {
     task.title = title;
     editedFields.push('title');

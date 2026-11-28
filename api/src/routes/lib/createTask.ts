@@ -82,6 +82,7 @@ export async function createTaskFromRequest(
     repoProvider: resolvedRepoProvider,
     // Validated + deduped + primary-excluded inside addTask (normalizeSecondaryRepos)
     secondaryRepos: secondaryRepos,
+    runnerNode: req.body.runnerNode || null,
     storagePath: resolvedStoragePath,
     storageProvider: resolvedStorageProvider,
     recurrence: recurrence || undefined,

@@ -1,5 +1,16 @@
 import { z } from 'zod';
 
+import { runnerPools } from '../services/execution/runnerRegistry.js';
+
+export const taskPlacementSchema = z.object({
+  runnerNode: z
+    .string()
+    .max(40)
+    .refine(node => runnerPools().some(pool => pool.node === node), 'Unknown runner node')
+    .nullable()
+    .optional(),
+});
+
 const optionalString = (max: number) => z.string().max(max).optional().nullable();
 
 export const reorderTasksSchema = z.object({
@@ -8,7 +19,7 @@ export const reorderTasksSchema = z.object({
 
 // PUT /tasks/:id — task updates are partial; only fields present are applied.
 // Unknown keys are stripped; every known field is bounded.
-export const updateTaskSchema = z.object({
+export const updateTaskSchema = taskPlacementSchema.extend({
   title: optionalString(2000),
   description: optionalString(20000),
   column: optionalString(100),

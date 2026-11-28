@@ -549,6 +549,7 @@ export interface Task {
   /** Open string; 'onedrive' is the only default written. */
   storageProvider: string | null;
   /** Trimmed and capped at 500 chars. */
+  runnerNode?: string | null;
   storagePath: string | null;
   /** Agent UUID of the executor. Cleared to null on most status moves. */
   assignee: string | null;

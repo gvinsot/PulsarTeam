@@ -335,6 +335,7 @@ export interface AgentManager {
       repoFullName?: string | null;
       repoProvider?: string | null;
       secondaryRepos?: any;
+      runnerNode?: string | null;
       storagePath?: string | null;
       storageProvider?: string | null;
       skipAutoRefine?: boolean;
