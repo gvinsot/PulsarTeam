@@ -43,6 +43,10 @@ RUN npx tsc
 # are needed for that, both below — the binary, and dependencies reachable from
 # the sandbox workspace.
 FROM build AS test
+# The scheduling contract test loads the operator CLI and its project profile.
+# /app is the api directory; the profile lives one directory above it.
+COPY api/scripts/schedule-video-content.mjs ./scripts/
+COPY docs/examples/matterworld-campaign.json /docs/examples/
 # Integration fixtures create real repositories and exercise commits/pushes.
 RUN apk add --no-cache git
 
