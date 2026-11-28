@@ -191,7 +191,8 @@ function saveSettings(
       await client.query(
         `UPDATE social_channels SET catalog_url=$2, interval_hours=$3, enabled=$4,
            credential=COALESCE($5,credential), account_label=COALESCE($6,account_label),
-           refresh_at=CASE WHEN $5::text IS NOT NULL AND provider='instagram' THEN now()+interval '24 hours' ELSE refresh_at END,
+           refresh_at=CASE WHEN $5::text IS NULL THEN refresh_at WHEN provider='instagram'
+             THEN now()+interval '24 hours' ELSE now()+interval '30 days' END,
            next_run_at=CASE WHEN $4 AND NOT enabled THEN now() ELSE next_run_at END,
            failures=CASE WHEN $5::text IS NOT NULL THEN 0 ELSE failures END,
            last_status=CASE WHEN NOT $4 THEN 'paused' WHEN $5::text IS NOT NULL OR NOT enabled THEN 'ready' ELSE last_status END

@@ -20,13 +20,14 @@ export const transports = { ...instagram, ...youtube, loadClipVideo };
 
 export async function deliver(
   job: Delivery,
-  credentials: SocialCredentials,
+  credentials: SocialCredentials & { accessToken?: string },
   save: (checkpoint: string, submitting: boolean) => Promise<void>,
   transport = transports
 ): Promise<DeliveryResult> {
   const caption = clipDescription(job.clip);
   if ('refreshToken' in credentials) {
-    const { accessToken } = await transport.refreshYouTubeToken(credentials);
+    const accessToken =
+      credentials.accessToken ?? (await transport.refreshYouTubeToken(credentials)).accessToken;
     if (job.checkpoint?.startsWith('video:')) {
       const id = job.checkpoint.slice(6);
       const status = await transport.getYouTubePublication({ accessToken, id });

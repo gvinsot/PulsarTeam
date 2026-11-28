@@ -46,6 +46,8 @@ node scripts/youtube-authorize.mjs "/chemin/prive/client.json" "/chemin/prive/yo
 
 Dans **Campagnes vidéo → YouTube**, saisis le client ID, le client secret et le contenu du fichier de jeton. Enregistre d’abord la configuration désactivée. Vérifie le nom de chaîne affiché.
 
+En production, PulsarTeam utilise le jeton de renouvellement tous les 30 jours, même si la campagne est en pause ou si le catalogue est vide. Google peut expirer un jeton inutilisé depuis six mois. Pour arrêter ces contrôles, déconnecte le compte du board. [Durée des autorisations Google](https://developers.google.com/identity/protocols/oauth2#expiration)
+
 **Instagram.** Utilise un compte Business ou Creator. Dans l’application Meta, configure **Instagram API with Instagram Login**, ajoute ton compte professionnel et accorde `instagram_business_basic` et `instagram_business_content_publish`. Dans le tableau de bord de l’application, génère un jeton longue durée pour ce compte. Saisis-le dans **Campagnes vidéo → Instagram**. Enregistre et vérifie le nom du compte. PulsarTeam renouvelle le jeton, même lorsque la diffusion est en pause. Une révocation demande un nouveau consentement. [Configuration Meta](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login/) · [Publication de Reels](https://developers.facebook.com/documentation/instagram-platform/content-publishing/)
 
 Les identifiants sont chiffrés en base. Utilise les champs prévus dans PulsarTeam. Un projet peut employer ses propres comptes et ses propres clients OAuth.

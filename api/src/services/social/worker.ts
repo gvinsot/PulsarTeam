@@ -4,6 +4,7 @@ import { decryptString, encryptString } from '../../lib/crypto.js';
 import { loadCatalog, loadClipVideo, socialEnvironment, type SocialClip } from './catalog.js';
 import { deliver, type SocialCredentials, type Delivery } from './deliver.js';
 import { refreshInstagramToken } from './instagram.js';
+import { refreshYouTubeToken } from './youtube.js';
 
 interface Channel {
   id: string;
@@ -17,9 +18,11 @@ interface Channel {
   publish_due: boolean;
 }
 
+const refreshDue = `(environment = 'prod' AND credential IS NOT NULL AND
+  (refresh_at <= now() OR (provider = 'youtube' AND refresh_at IS NULL)))`;
 const due = `environment = $1 AND (
   (enabled AND next_run_at <= now()) OR
-  (environment = 'prod' AND credential IS NOT NULL AND refresh_at <= now())
+  ${refreshDue}
 )`;
 
 interface StoredDelivery extends Delivery {
@@ -52,7 +55,11 @@ async function selectClip(db: PoolClient, channel: Channel) {
   return nextClip(clips, rows);
 }
 
-async function publish(db: PoolClient, channel: Channel, credentials: SocialCredentials | null) {
+async function publish(
+  db: PoolClient,
+  channel: Channel,
+  credentials: (SocialCredentials & { accessToken?: string }) | null
+) {
   const unresolved = await db.query<StoredDelivery & { needs_review: boolean }>(
     `SELECT clip_id,status,clip,checkpoint,(status='review') AS needs_review
      FROM social_deliveries WHERE channel_id=$1 AND status IN ('pending','submitting','review')
@@ -101,25 +108,29 @@ async function publish(db: PoolClient, channel: Channel, credentials: SocialCred
 }
 
 async function runChannel(db: PoolClient, channel: Channel) {
-  let credentials: SocialCredentials | null = channel.credential
+  let credentials: (SocialCredentials & { accessToken?: string }) | null = channel.credential
     ? JSON.parse(decryptString(channel.credential))
     : null;
-  if (
-    channel.refresh_due &&
-    channel.environment === 'prod' &&
-    credentials &&
-    'accountId' in credentials
-  ) {
-    const token = await refreshInstagramToken(credentials);
-    credentials = { ...credentials, accessToken: token.accessToken };
+  if (channel.refresh_due && credentials) {
+    let refreshedCredential: string | null = null;
+    let nextCheckSeconds = 30 * 86400;
+    if ('accountId' in credentials) {
+      const token = await refreshInstagramToken(credentials);
+      credentials = { ...credentials, accessToken: token.accessToken };
+      refreshedCredential = encryptString(JSON.stringify(credentials));
+      nextCheckSeconds = Math.max(86400, Math.floor(token.expiresIn / 2));
+    } else {
+      // Google expires unused refresh tokens. A monthly exchange also supplies
+      // the access token for any upload due in this tick; it stays in memory.
+      const { accessToken } = await refreshYouTubeToken(credentials);
+      credentials = { ...credentials, accessToken };
+    }
     await db.query(
-      `UPDATE social_channels SET credential=$2, refresh_at=now()+$3*interval '1 second'
+      `UPDATE social_channels SET credential=COALESCE($2,credential), refresh_at=now()+$3*interval '1 second',
+         failures=CASE WHEN NOT enabled THEN 0 ELSE failures END,
+         last_status=CASE WHEN NOT enabled THEN 'paused' ELSE last_status END
        WHERE id=$1`,
-      [
-        channel.id,
-        encryptString(JSON.stringify(credentials)),
-        Math.max(86400, Math.floor(token.expiresIn / 2)),
-      ]
+      [channel.id, refreshedCredential, nextCheckSeconds]
     );
   }
   if (channel.enabled && channel.publish_due) await publish(db, channel, credentials);
@@ -134,7 +145,7 @@ async function runIfDue(pool: Pool, id: string, environment: string) {
     );
     if (!lock.rows[0].ok) return;
     const current = await db.query<Channel>(
-      `SELECT *, refresh_at<=now() AS refresh_due,next_run_at<=now() AS publish_due
+      `SELECT *, ${refreshDue} AS refresh_due,next_run_at<=now() AS publish_due
        FROM social_channels WHERE ${due} AND id=$2`,
       [environment, id]
     );
@@ -149,7 +160,7 @@ async function runIfDue(pool: Pool, id: string, environment: string) {
       await db.query(
         `UPDATE social_channels SET failures=failures+1,last_status=$2,
           next_run_at=CASE WHEN enabled AND next_run_at<=now() THEN now()+$3*interval '1 second' ELSE next_run_at END,
-          refresh_at=CASE WHEN refresh_at<=now() THEN now()+$3*interval '1 second' ELSE refresh_at END
+          refresh_at=CASE WHEN ${refreshDue} THEN now()+$3*interval '1 second' ELSE refresh_at END
          WHERE id=$1`,
         [id, auth ? 'credentials' : 'retry', seconds]
       );

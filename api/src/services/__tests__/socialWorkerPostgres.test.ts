@@ -79,12 +79,21 @@ test(
         },
       },
     });
+    let googleRevoked = false;
     t.mock.module('../social/youtube.js', {
       namedExports: {
         ...youtube,
         getYouTubePublication: async () => 'published',
-        refreshYouTubeToken: async () => ({ accessToken: 'ok', expiresIn: 3600 }),
-        publishYouTube: async (input: { saveSession: (uri: string) => Promise<void> }) => {
+        refreshYouTubeToken: async () => {
+          actions.push('google-refresh');
+          if (googleRevoked) throw new Error('YouTube authorization expired or revoked.');
+          return { accessToken: 'ok', expiresIn: 3600 };
+        },
+        publishYouTube: async (input: {
+          accessToken: string;
+          saveSession: (uri: string) => Promise<void>;
+        }) => {
+          assert.equal(input.accessToken, 'ok');
           await input.saveSession('test-session');
           actions.push('upload');
           return { id: 'video1', privacyStatus: 'public' };
@@ -114,6 +123,7 @@ test(
     await Promise.all([tick(), tick()]);
     assert.equal(actions.filter(a => a === 'create').length, 1);
     assert.equal(actions.filter(a => a === 'upload').length, 1);
+    assert.equal(actions.filter(a => a === 'google-refresh').length, 1);
     const due = () =>
       pool.query("UPDATE social_channels SET next_run_at=now() WHERE environment='prod'");
     await due();
@@ -152,5 +162,66 @@ test(
     await due();
     await tick();
     assert.equal(actions.filter(a => a === 'upload').length, 2);
+
+    // An installation upgraded from an older build has no YouTube refresh_at.
+    // Its paused channel must validate that grant without uploading anything.
+    const googleCalls = () => actions.filter(a => a === 'google-refresh').length;
+    const googleRow = " WHERE provider='youtube' AND environment='prod'";
+    const currentCalls = googleCalls();
+    await pool.query('UPDATE social_channels SET enabled=false,refresh_at=NULL' + googleRow);
+    googleRevoked = true;
+    await tick();
+    await tick();
+    assert.equal(googleCalls(), currentCalls + 1);
+    const failed = await pool.query(
+      'SELECT last_status,refresh_at>now() AS deferred FROM social_channels' + googleRow
+    );
+    assert.equal(failed.rows[0].last_status, 'credentials');
+    assert.equal(failed.rows[0].deferred, true);
+    googleRevoked = false;
+    await pool.query('UPDATE social_channels SET refresh_at=now()' + googleRow);
+    await Promise.all([tick(), tick()]);
+    await tick();
+    assert.equal(googleCalls(), currentCalls + 2);
+    const verified = await pool.query(
+      "SELECT last_status,credential,refresh_at BETWEEN now()+interval '29 days' AND now()+interval '31 days' AS renewed FROM social_channels" +
+        googleRow
+    );
+    assert.equal(verified.rows[0].renewed, true);
+    assert.equal(verified.rows[0].last_status, 'paused');
+    assert.deepEqual(JSON.parse(decryptString(verified.rows[0].credential)), {
+      refreshToken: 'r',
+      clientId: 'c',
+      clientSecret: 's',
+    });
+    assert.equal(actions.filter(a => a === 'upload').length, 2);
+    await pool.query(
+      "UPDATE social_deliveries SET status='published' WHERE channel_id=(SELECT id FROM social_channels" +
+        googleRow +
+        ')'
+    );
+    await pool.query(
+      'UPDATE social_channels SET enabled=true,refresh_at=now(),next_run_at=now()' + googleRow
+    );
+    await tick();
+    assert.equal(googleCalls(), currentCalls + 3);
+    assert.equal(
+      (await pool.query('SELECT last_status FROM social_channels' + googleRow)).rows[0].last_status,
+      'empty'
+    );
+    await pool.query(
+      'UPDATE social_channels SET credential=NULL,enabled=false,refresh_at=now()' + googleRow
+    );
+    await insert(
+      'qa',
+      'youtube',
+      encryptString(JSON.stringify({ refreshToken: 'fixture', clientId: 'c', clientSecret: 's' }))
+    );
+    await pool.query(
+      "UPDATE social_channels SET enabled=false,refresh_at=now() WHERE environment='qa' AND provider='youtube'"
+    );
+    await runSocialTick(pool, 'qa');
+    await tick();
+    assert.equal(googleCalls(), currentCalls + 3);
   }
 );
