@@ -172,3 +172,7 @@ def configure_vibe_instructions(agent_user: Optional[dict], agent_id: Optional[s
     # Documented user-level instructions file (vibe.core.config.harness_files:
     # $VIBE_HOME/AGENTS.md, VIBE_HOME defaulting to ~/.vibe).
     _write_instructions(agent_user, agent_id, (".vibe", "AGENTS.md"), "Vibe Instructions")
+
+
+def configure_gemini_instructions(agent_user: Optional[dict], agent_id: Optional[str]) -> None:
+    _write_instructions(agent_user, agent_id, (".gemini", "GEMINI.md"), "Gemini Instructions")

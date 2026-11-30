@@ -39,6 +39,7 @@ const RUNNER_SELECT_VALUES = [
   'aider',
   'codex',
   'vibe',
+  'gemini',
 ] as const;
 
 function isRunnerSelectValue(value: string): value is (typeof RUNNER_SELECT_VALUES)[number] {
@@ -207,6 +208,9 @@ export default function SettingsTab({
     }
     if (runner === 'codex') {
       return provider === 'openai';
+    }
+    if (runner === 'gemini') {
+      return provider === 'google' || provider === 'gemini';
     }
     if (runner === 'vibe') {
       return provider === 'mistral';
@@ -483,7 +487,14 @@ export default function SettingsTab({
               // chosen one is the default; for opencode the local vLLM/Ollama
               // models are also injected into the runner config so they can be
               // switched inside the terminal (see runner-service).
-              const CLI_RUNNERS = new Set(['opencode', 'hermes', 'openclaw', 'aider', 'vibe']);
+              const CLI_RUNNERS = new Set([
+                'opencode',
+                'hermes',
+                'openclaw',
+                'aider',
+                'vibe',
+                'gemini',
+              ]);
               const effectiveRunner = form.runner || resolveAutoRunner(form.llmConfigId);
               const isCliRunner = CLI_RUNNERS.has(effectiveRunner);
               const placeholderLabel = isCliRunner

@@ -1,6 +1,10 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'agentTypes.geminiDescription': {
+    en: 'Gemini CLI — Google models with per-agent credentials.',
+    fr: 'Gemini CLI — modèles Google avec identifiants propres à chaque agent.',
+  },
   'task.cpu': { en: 'CPU', fr: 'CPU' },
   'task.gpu': { en: 'GPU', fr: 'GPU' },
   'task.noGpu': { en: 'No GPU', fr: 'Sans GPU' },

@@ -49,6 +49,7 @@ interface ExecutionManagerOptions {
   aiderOptions?: RunnerOpts;
   codexOptions?: RunnerOpts;
   vibeOptions?: RunnerOpts;
+  geminiOptions?: RunnerOpts;
 }
 
 interface BindAgentMeta {
@@ -84,6 +85,7 @@ export class ExecutionManager {
       aider: options.aiderOptions,
       codex: options.codexOptions,
       vibe: options.vibeOptions,
+      gemini: options.geminiOptions,
     };
     for (const type of PROVIDER_TYPES) {
       this.providers.set(type, make(type, perTypeOpts[type]));

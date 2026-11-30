@@ -17,6 +17,7 @@ export const CLI_RUNNER_IDS = [
   'hermes',
   'aider',
   'vibe',
+  'gemini',
 ] as const;
 export type CliRunnerId = (typeof CLI_RUNNER_IDS)[number];
 
@@ -49,6 +50,7 @@ export const AGENT_TYPE_IDS = [
   'codex',
   'aider',
   'vibe',
+  'gemini',
 ] as const;
 export type AgentTypeId = (typeof AGENT_TYPE_IDS)[number];
 
@@ -61,6 +63,7 @@ export const AGENT_TYPE_LABELS: Record<AgentTypeId, string> = {
   codex: 'OpenAI Codex CLI',
   aider: 'Aider CLI',
   vibe: 'Mistral Vibe CLI',
+  gemini: 'Gemini CLI',
 };
 
 /**

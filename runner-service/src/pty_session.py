@@ -222,6 +222,7 @@ _INTERRUPT_RECIPES = {
     "aider": ("ctrl-c", b"\x03"),
     # Vibe's Textual TUI interrupts the running turn on Escape; Ctrl-C quits.
     "vibe": ("escape", b"\x1b"),
+    "gemini": ("escape", b"\x1b"),
 }
 
 
@@ -323,6 +324,10 @@ _CLAUDE_READY_RECIPE = _ReadyRecipe(
 )
 
 _READY_RECIPES: dict[str, _ReadyRecipe] = {
+    "gemini": _ReadyRecipe(
+        hints=("type your message",),
+        busy=("esc to cancel",),
+    ),
     # Codex 0.154.0 keeps the placeholder visible while working, so the
     # interrupt footer must veto it. The old generic caret (▌) is not rendered.
     "codex": _ReadyRecipe(

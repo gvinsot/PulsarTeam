@@ -107,6 +107,7 @@ export const createAgentSchema = z.object({
       'aider',
       'codex',
       'vibe',
+      'gemini',
     ])
     .optional(),
   // Batch creation: when batchSize > 1, the server creates that many agents

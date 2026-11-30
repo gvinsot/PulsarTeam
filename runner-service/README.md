@@ -12,6 +12,7 @@ env var.
 | `openclaw`    | OpenClaw CLI                       | yes       | no          |
 | `hermes`      | Hermes CLI                         | yes       | no          |
 | `opencode`    | OpenCode CLI (opencode.ai)         | yes       | no          |
+| `gemini`      | Google Gemini CLI                 | yes       | no (native CLI login only) |
 | `vibe`        | Mistral Vibe Code CLI              | yes       | no          |
 | `sandbox`     | No LLM — exec/file ops only        | no        | no          |
 | `mock`        | Hard-coded canned responses (test) | simulated | no          |
@@ -124,3 +125,28 @@ curl -s -X POST http://localhost:8010/execute \
   -H "Content-Type: application/json" \
   -d '{"content":"hello"}'
 ```
+
+## Gemini CLI
+
+Select **Gemini CLI Agent** when creating an agent (`runner=gemini`). The
+`gemini-service` service uses the shared runner image with `RUNNER_TYPE=gemini`.
+Choose a Google LLM configuration to inject its API key and model; alternatively
+set `GEMINI_API_KEY` on the service. Without either, configure authentication in
+the native terminal. There is no Pulsar-managed Google OAuth callback flow.
+
+The model defaults to the CLI's own choice unless a per-agent model is selected.
+Native `~/.gemini/settings.json`, `.env`, `oauth_creds.json` and
+`google_accounts.json` are persisted through the existing encrypted config
+store. Managed MCP entries are refreshed at spawn and stripped before saving the
+user settings. Base instructions are written to `~/.gemini/GEMINI.md`; project
+`GEMINI.md` and `AGENTS.md` are also loaded.
+
+The runner supports the shared interactive terminal and headless JSON/streaming
+execution. The agent's skip-permissions toggle selects `yolo` or `default`
+approval mode. Headless results report token usage; terminal usage accounting
+is not implemented for Gemini yet. In-app updates are disabled; rebuilding the
+image installs npm's latest stable `@google/gemini-cli`.
+
+Upstream contracts: [configuration](https://geminicli.com/docs/reference/configuration/),
+[authentication](https://geminicli.com/docs/get-started/authentication/),
+[headless output](https://geminicli.com/docs/cli/headless/).

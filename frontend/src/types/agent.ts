@@ -56,7 +56,8 @@ export type AgentRunner =
   | 'opencode'
   | 'aider'
   | 'codex'
-  | 'vibe';
+  | 'vibe'
+  | 'gemini';
 
 /** z.enum(['realtime','external']) at api/src/schemas/agents.ts:36. */
 export type AgentVoiceMode = 'realtime' | 'external';

@@ -16,6 +16,7 @@ export const AGENT_TYPE_IDS = [
   'codex',
   'aider',
   'vibe',
+  'gemini',
 ] as const;
 export type AgentTypeId = (typeof AGENT_TYPE_IDS)[number];
 
@@ -29,6 +30,7 @@ export const AGENT_TYPE_LABELS: Record<AgentTypeId, string> = {
   codex: 'OpenAI Codex CLI',
   aider: 'Aider CLI',
   vibe: 'Mistral Vibe CLI',
+  gemini: 'Gemini CLI',
 };
 
 /** One-liners shown under each toggle. */
@@ -41,6 +43,7 @@ export const AGENT_TYPE_DESCRIPTIONS: Record<AgentTypeId, string> = {
   codex: 'OpenAI Codex CLI, model chosen in the terminal via the ChatGPT plan login.',
   aider: 'Aider CLI — multi-provider pair-programming runner.',
   vibe: 'Mistral Vibe Code CLI — Mistral models, chosen in the terminal via /model.',
+  gemini: 'Gemini CLI — Google models with per-agent credentials.',
 };
 
 /** The runner <select> labels, which name the agent rather than the CLI. */
@@ -52,6 +55,7 @@ export const AGENT_TYPE_OPTION_LABELS: Record<AgentTypeId, string> = {
   opencode: 'OpenCode Agent',
   aider: 'Aider Agent',
   vibe: 'Mistral Vibe Agent',
+  gemini: 'Gemini CLI Agent',
   codex: 'OpenAI Codex Agent',
 };
 
@@ -65,6 +69,7 @@ export const AGENT_TYPE_SELECT_ORDER: readonly AgentTypeId[] = [
   'aider',
   'codex',
   'vibe',
+  'gemini',
 ];
 
 /**

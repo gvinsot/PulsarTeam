@@ -236,3 +236,11 @@ PyPI (`mistral-vibe`, 2.26.1 at the time of writing) in its own virtualenv at
 - Base instructions are written to `~/.vibe/AGENTS.md`.
 - API key: per-agent Mistral LLM config, else the key saved via
   `vibe --setup`, else the service-wide `MISTRAL_API_KEY`.
+
+## Gemini CLI — 2026-11-30
+
+The shared runner image now installs `@google/gemini-cli` using npm's latest
+release metadata, with a failing build if installation fails. The `gemini`
+backend disables `general.enableAutoUpdate` and update notifications in its
+managed settings (also enforced by the image system settings). Launch flags
+were checked against 0.71.1; this is a verification record, not a version pin. See [runner setup](../runner-service/README.md#gemini-cli).

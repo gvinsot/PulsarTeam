@@ -45,6 +45,13 @@ import backends.cli_backend as cli_backend_module  # noqa: E402
 #                   bypass via config/env instead of a flag (opencode).
 CLIS = [
     {
+        "name": "gemini",
+        "binary": "gemini",
+        "cmd_prefix": ["gemini"],
+        "required_flags": ["--skip-trust", "--approval-mode"],
+        "danger_flag": "--approval-mode",
+    },
+    {
         "name": "claude-code",
         "binary": "claude",
         "cmd_prefix": ["claude"],
@@ -95,6 +102,7 @@ CLIS = [
 # Per-name backend module / class and an optional LLM config so model-dependent
 # flags (`--model …`) are present in the recipe.
 _BACKENDS = {
+    "gemini": ("backends.gemini", "GeminiBackend", None),
     "claude-code": ("backends.claude_code", "ClaudeCodeBackend", None),
     "codex": ("backends.codex", "CodexBackend", None),
     "opencode": ("backends.opencode", "OpenCodeBackend", {"provider": "vllm", "model": "qwen"}),

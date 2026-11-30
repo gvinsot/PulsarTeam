@@ -256,6 +256,16 @@ RUN (OPENCODE_VERSION="$(jq -er '.version | select(type == "string" and length >
     || echo "WARN: opencode-ai install failed — backend will be unavailable"; \
     rm -f /tmp/opencode-latest.json
 
+# Gemini CLI follows npm's latest stable release on every image build.
+ADD https://registry.npmjs.org/@google/gemini-cli/latest /tmp/gemini-latest.json
+RUN GEMINI_RESOLVED_VERSION="$(jq -er '.version | select(type == "string" and length > 0)' /tmp/gemini-latest.json)" \
+    && npm install -g --prefer-online "@google/gemini-cli@${GEMINI_RESOLVED_VERSION}" \
+    && chmod -R a+rX "$(npm root -g)/@google/gemini-cli" \
+    && mkdir -p /etc/gemini-cli \
+    && printf '%s\n' '{"general":{"enableAutoUpdate":false,"enableAutoUpdateNotification":false}}' > /etc/gemini-cli/settings.json \
+    && gemini --version \
+    && rm /tmp/gemini-latest.json
+
 # OpenAI Codex CLI (https://github.com/openai/codex), from npm. Must install.
 # The chmods let per-agent UIDs (20000+) traverse the install tree and execute
 # the platform-specific native binary, including stripped exec bits. Runners
@@ -307,7 +317,7 @@ RUN echo "=== Python ===" && python --version && \
     echo "=== Chromium ===" && chromium --version && \
     echo "=== Go ===" && go version && \
     claude --version >/dev/null && codex --version >/dev/null && \
-    for cli in claude codex opencode openclaw hermes aider vibe; do \
+    for cli in claude codex opencode openclaw hermes aider vibe gemini; do \
       v="$("$cli" --version 2>/dev/null | head -n 1)"; \
       printf '%s: %s\n' "$cli" "${v:-not installed}"; \
     done > /opt/runner-cli-versions.txt && \

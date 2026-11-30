@@ -41,6 +41,7 @@ const ALLOWED_RUNNERS = new Set([
   'openclaw',
   'aider',
   'vibe',
+  'gemini',
 ]);
 
 export function internalRunnerConfigsRoutes() {

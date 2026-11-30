@@ -631,7 +631,20 @@ export default function AddAgentModal({
                   </label>
                   <select
                     value={form.runner}
-                    onChange={e => updateField('runner', e.target.value)}
+                    onChange={e => {
+                      const runner = e.target.value;
+                      const selected = llmConfigs.find(c => c.id === form.llmConfigId);
+                      setForm(prev => ({
+                        ...prev,
+                        runner,
+                        llmConfigId:
+                          runner === 'gemini' &&
+                          selected &&
+                          !['google', 'gemini'].includes(selected.provider.toLowerCase())
+                            ? ''
+                            : prev.llmConfigId,
+                      }));
+                    }}
                     disabled={form.isVoice}
                     className="w-full px-3 py-2 bg-dark-700 border border-dark-600 rounded-lg text-sm text-dark-100 focus:outline-none focus:border-indigo-500 disabled:opacity-60"
                   >
@@ -659,6 +672,7 @@ export default function AddAgentModal({
                       'openclaw',
                       'aider',
                       'vibe',
+                      'gemini',
                     ]);
                     const isCliRunner = CLI_RUNNERS.has(form.runner);
                     const placeholder = isCliRunner
@@ -679,11 +693,17 @@ export default function AddAgentModal({
                           {(form.isVoice && form.voiceMode === 'realtime'
                             ? llmConfigs.filter(isRealtimeLlm)
                             : llmConfigs.filter(isChatModel)
-                          ).map(c => (
-                            <option key={c.id} value={c.id}>
-                              {c.name} ({c.provider}/{c.model})
-                            </option>
-                          ))}
+                          )
+                            .filter(
+                              c =>
+                                form.runner !== 'gemini' ||
+                                ['google', 'gemini'].includes(c.provider.toLowerCase())
+                            )
+                            .map(c => (
+                              <option key={c.id} value={c.id}>
+                                {c.name} ({c.provider}/{c.model})
+                              </option>
+                            ))}
                         </select>
                       </>
                     );

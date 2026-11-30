@@ -157,3 +157,26 @@ test('placement checks only matching pools, keeps affinity and reports offline a
     /No reachable codex runner for host-a/
   );
 });
+
+test('Gemini is selectable and routes execution to its own service', async t => {
+  const { createAgentSchema } = await import('../../schemas/agents.js');
+  assert.equal(
+    createAgentSchema.safeParse({
+      name: 'Gemini agent',
+      runner: 'gemini',
+      boardId: '00000000-0000-4000-8000-000000000001',
+    }).success,
+    true
+  );
+  assert.equal(isCliRunner({ runner: 'gemini' }), true);
+  assert.equal(resolveRunnerService('Gemini'), 'gemini');
+  const prior = process.env.GEMINI_SERVICE_URL;
+  t.after(() => {
+    if (prior === undefined) delete process.env.GEMINI_SERVICE_URL;
+    else process.env.GEMINI_SERVICE_URL = prior;
+  });
+  delete process.env.GEMINI_SERVICE_URL;
+  assert.equal(runnerServiceUrl('gemini'), 'http://gemini-service:8000');
+  process.env.GEMINI_SERVICE_URL = 'http://gemini-test:8000';
+  assert.equal(runnerServiceUrlFor('gemini'), 'http://gemini-test:8000');
+});

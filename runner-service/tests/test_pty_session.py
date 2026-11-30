@@ -443,6 +443,7 @@ def test_auth_detector_captures_diagnostic_instead_of_later_source():
         (["openclaw", "tui"], b"\x1b", "escape"),
         (["hermes", "chat"], b"\x03", "ctrl-c"),
         (["aider"], b"\x03", "ctrl-c"),
+        (["gemini"], b"\x1b", "escape"),
     ],
 )
 async def test_interrupt_uses_cli_specific_sequence(monkeypatch, cmd, expected_sequence, expected_label):

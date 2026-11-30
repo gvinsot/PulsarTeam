@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, Bot, Save } from 'lucide-react';
 import { api } from '../../api';
+import { useLanguage } from '../../contexts/LanguageContext';
 import { errorMessage } from '../../utils/errors';
 import {
   AGENT_TYPE_DESCRIPTIONS,
@@ -27,6 +28,7 @@ interface AgentTypesTabProps {
  * working — this gates the choice, it does not stop existing agents.
  */
 export default function AgentTypesTab({ active, showToast }: AgentTypesTabProps) {
+  const { t } = useLanguage();
   const [disabled, setDisabled] = useState<Set<AgentTypeId>>(() => new Set());
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -112,7 +114,11 @@ export default function AgentTypesTab({ active, showToast }: AgentTypesTabProps)
               >
                 <div className="min-w-0">
                   <div className="text-sm text-dark-200">{AGENT_TYPE_LABELS[id]}</div>
-                  <p className="text-[11px] text-dark-500 mt-0.5">{AGENT_TYPE_DESCRIPTIONS[id]}</p>
+                  <p className="text-[11px] text-dark-500 mt-0.5">
+                    {id === 'gemini'
+                      ? t('agentTypes.geminiDescription')
+                      : AGENT_TYPE_DESCRIPTIONS[id]}
+                  </p>
                 </div>
                 <button
                   type="button"

@@ -20,6 +20,7 @@ const RUNNER_LABELS: Partial<Record<AgentRunner, string>> = {
   opencode: 'OpenCode',
   codex: 'OpenAI Codex',
   vibe: 'Mistral Vibe',
+  gemini: 'Gemini CLI',
 };
 
 interface AgentCardProps {

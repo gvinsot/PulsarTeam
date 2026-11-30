@@ -50,6 +50,7 @@ export const CLI_RUNNERS = new Set([
   'hermes',
   'aider',
   'vibe',
+  'gemini',
 ]);
 import ContextTab from './agentDetail/ContextTab';
 import ActionLogsTab from './agentDetail/ActionLogsTab';

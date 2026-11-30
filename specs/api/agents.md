@@ -182,3 +182,11 @@ These routes attach things to an agent.
 |---|---|
 | `POST /api/agents/:id/plugins` | Add a plugin. Body: `{ pluginId, userConfig? }`. |
 | `DELETE /api/agents/:id/plugins/:pluginId` | Remove a plugin. |
+
+### Gemini CLI runner
+
+`runner: "gemini"` selects the Google Gemini CLI service. It participates in
+CLI task execution, terminal access, runner node pools and the admin agent-type
+enable/disable setting. Per-agent Google LLM configuration supplies credentials
+and an optional model; omitted configuration leaves the native CLI defaults.
+The internal encrypted runner-config endpoint accepts `gemini` for persistence.
