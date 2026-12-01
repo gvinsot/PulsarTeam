@@ -190,3 +190,11 @@ CLI task execution, terminal access, runner node pools and the admin agent-type
 enable/disable setting. Per-agent Google LLM configuration supplies credentials
 and an optional model; omitted configuration leaves the native CLI defaults.
 The internal encrypted runner-config endpoint accepts `gemini` for persistence.
+
+Gemini Google sign-in failures are latched as a redacted `auth_error` in the
+runner's terminal session status. The terminal WebSocket forwards a text control
+frame `{ "type": "auth_error", "message": string | null }` on attachment and
+before subsequent PTY output when the diagnostic changes. A null message means
+the session has no latched failure. Terminal redraws and reconnects do not clear
+the diagnostic; a new task prompt or a new session clears it. Gemini's internal
+authentication relaunch remains owned by the CLI supervisor, not Pulsar.

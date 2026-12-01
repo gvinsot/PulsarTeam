@@ -34,7 +34,7 @@
  * `?token=…` because `new WebSocket()` cannot set headers, which parked a live
  * credential in URLs and proxy logs.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Terminal as XTerminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -58,6 +58,8 @@ import {
   X,
 } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useLanguage } from '../../contexts/LanguageContext';
+import { initialTerminalAuthNotice, terminalAuthNoticeReducer } from './terminalAuthNotice';
 import {
   isCliOAuthUrl,
   openExternalLink,
@@ -84,8 +86,8 @@ interface TerminalControlFrame {
   code?: number | null;
   /** 'exit' only: the last lines the runner printed before dying. */
   tail?: string;
-  /** 'error' and 'oauth_callback_result'. */
-  message?: string;
+  /** 'error', 'oauth_callback_result', 'auth_error' (null clears the latter). */
+  message?: string | null;
   /** 'oauth_callback_result' only: whether the CLI accepted the callback. */
   ok?: boolean;
 }
@@ -230,6 +232,11 @@ const getTerminalTheme = (theme: string) =>
 
 export default function TerminalTab({ agent }: TerminalTabProps) {
   const { theme } = useTheme();
+  const { t } = useLanguage();
+  const [authNotice, dispatchAuthNotice] = useReducer(
+    terminalAuthNoticeReducer,
+    initialTerminalAuthNotice
+  );
   const [coarse, setCoarse] = useState(isCoarsePointer);
   const [connected, setConnected] = useState(false);
   const [exited, setExited] = useState(false);
@@ -744,6 +751,7 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
   // changing `agent.id` reopens cleanly.
   useEffect(() => {
     if (!agent.id) return undefined;
+    dispatchAuthNotice({ type: 'auth_error', message: null });
 
     const connect = () => {
       if (!aliveRef.current) return;
@@ -794,7 +802,9 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
             t.write(ev.data);
             return;
           }
-          if (ctrl?.type === 'reset') {
+          if (ctrl?.type === 'auth_error') {
+            dispatchAuthNotice(ctrl);
+          } else if (ctrl?.type === 'reset') {
             t.reset();
             t.clear();
             setLoginUrl(null);
@@ -1052,6 +1062,29 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
           <span className="opacity-60 hidden md:inline">{statusLabel} · multi-client</span>
         </div>
       </div>
+      {authNotice.message && !authNotice.dismissed && (
+        <div
+          role="alert"
+          className="shrink-0 flex items-start gap-2 border-y border-red-500/40 bg-red-950 px-3 py-2 text-xs text-red-100"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">{t('terminal.authError')}</p>
+            <p className="max-h-24 overflow-auto whitespace-pre-wrap break-words select-text">
+              {authNotice.message}
+            </p>
+          </div>
+          <button
+            type="button"
+            onMouseDown={keepFocus}
+            onClick={() => dispatchAuthNotice({ type: 'dismiss_auth_error' })}
+            aria-label={t('terminal.dismissAuthError')}
+            title={t('terminal.dismissAuthError')}
+            className="shrink-0 flex h-7 w-7 items-center justify-center rounded hover:bg-white/10"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       <div className={`relative min-h-0 flex-1 ${bodyClass}`}>
         <div
           ref={containerRef}

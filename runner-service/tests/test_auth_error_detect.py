@@ -94,3 +94,34 @@ def test_interactive_tui_banner_on_stdout_triggers():
 
 def test_unrelated_401_on_stderr_does_not_trigger():
     assert not _sync_triggers("", "HTTP/1.1 401 Unauthorized from https://example.com/api")
+
+
+@pytest.mark.parametrize("text", [
+    'Failed to authenticate with user code.',
+    'Failed to authenticate with user code:invalid_grant',
+    'Failed to authenticate with authorization code:invalid_grant',
+    'Failed to authenticate: access denied',
+    'Failed to sign in. Message: project required',
+    '│  Failed to authenticate: project required  │',
+    '✗ Error: Failed to sign in. Message: access denied',
+])
+def test_gemini_auth_diagnostics(text):
+    assert looks_like_auth_error(text)
+    # Gemini additions must not widen Claude headless substring detection.
+    assert not AUTH_ERROR_RE.search(text)
+
+
+@pytest.mark.parametrize("text", [
+    'writeToStderr("Failed to authenticate with user code.")',
+    '+    "Failed to authenticate: access denied",',
+    '42: Failed to authenticate with user code.',
+    '> Failed to sign in. Message: quoted example',
+    'The message says Failed to authenticate: access denied',
+    '{"response":"Failed to sign in. Message: example"}',
+    'Failed to authenticate with an unrelated MCP server',
+    'Failed to authenticate users is an example heading',
+    'Restarting Gemini CLI to apply authentication changes (199)',
+    'Loaded cached credentials.',
+])
+def test_gemini_source_and_normal_restart_are_not_failures(text):
+    assert not looks_like_auth_error(text)

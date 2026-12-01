@@ -159,3 +159,14 @@ The Agents tab consumes these WebSocket events (see `socketEvents.ts`):
 | Edit permissions | Same as edit; some sub-toggles `admin` only |
 | Settings tab visible | Not `basic` |
 | Permissions tab visible | Not `basic` |
+
+## Terminal sign-in diagnostics
+
+CLI sign-in failures reported by the runner appear in a dismissible “Last
+sign-in error” banner outside the terminal. The redacted message remains readable
+through terminal redraws, internal CLI relaunches and WebSocket reconnects. A
+viewer can dismiss it without changing the runner's error state or other viewers.
+Reconnecting the same mounted viewer does not redisplay a dismissed identical
+message. An authoritative null diagnostic clears the banner; switching agents
+also clears it. This banner records a previous failure, not the current Google
+account authentication status.

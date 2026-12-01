@@ -1,6 +1,14 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'terminal.authError': {
+    en: 'Last sign-in error',
+    fr: 'Dernière erreur de connexion',
+  },
+  'terminal.dismissAuthError': {
+    en: 'Dismiss sign-in error',
+    fr: 'Masquer l’erreur de connexion',
+  },
   'agentTypes.geminiDescription': {
     en: 'Gemini CLI — Google models with per-agent credentials.',
     fr: 'Gemini CLI — modèles Google avec identifiants propres à chaque agent.',

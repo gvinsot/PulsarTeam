@@ -411,14 +411,14 @@ def test_auth_detector_ignores_the_production_source_diff():
 
 def test_auth_detector_keeps_source_context_across_chunks():
     session = PtySession(agent_id="agent-a", cmd=["claude"], cwd="/tmp", env={})
-    session._auto_answer_buf.extend(b'359 + session.set_auth_error("')
+    session._maybe_detect_auth_error(b'359 + session.set_auth_error("')
     session._maybe_detect_auth_error(b'Invalid API key")')
     assert session.auth_error is None
 
 
 def test_auth_detector_keeps_real_banner_across_chunks():
     session = PtySession(agent_id="agent-a", cmd=["claude"], cwd="/tmp", env={})
-    session._auto_answer_buf.extend(b'\x1b[31m  Error: Invalid API ')
+    session._maybe_detect_auth_error(b'\x1b[31m  Error: Invalid API ')
     session._maybe_detect_auth_error(b'key\x1b[0m')
     assert session.auth_error == "Error: Invalid API key"
 
@@ -872,3 +872,83 @@ def test_is_cursor_blink():
     assert not is_cursor_blink("█\n█", "\n")  # two lines changed
     assert not is_cursor_blink("█ █", "   ")  # non-adjacent cells
     assert not is_cursor_blink("⠋ Working", "⠙ Working")  # spinner tick
+
+
+@pytest.mark.asyncio
+async def test_gemini_auth_notice_survives_redraw_and_reattach(monkeypatch, caplog):
+    from unittest.mock import AsyncMock
+
+    session = PtySession(agent_id="gemini-auth", cmd=["gemini"], cwd="/tmp", env={})
+    monkeypatch.setattr(session, "request_repaint", AsyncMock())
+    frames, output = [], []
+
+    async def control(frame):
+        frames.append(frame)
+
+    async def receive(data):
+        output.append(data)
+
+    first = await session.attach(receive, on_control=control)
+    assert frames == [{"type": "auth_error", "message": None}]
+    # The supervisor's internal relaunch is ordinary output, not PTY EOF.
+    await session._handle_output(b'Restarting Gemini CLI (199)\r\n')
+    assert session.auth_error is None
+    assert session.exit_code is None
+    # A diagnostic split across reads, followed by a screen restore/redraw.
+    prefix = b'\r\n\x1b[31mFailed to authenticate with authorization '
+    await session._handle_output(prefix)
+    session._maybe_auto_answer_startup_prompt(prefix)
+    failure_tail = (
+        b'code: invalid_grant https://example.test/?code=SECRET&state=STATE\x1b[0m\r\n'
+        b'\x1b[?1049l\x1b[2J\x1b[HSign in with Google\r\n'
+    )
+    await session._handle_output(failure_tail)
+    session._maybe_auto_answer_startup_prompt(failure_tail)
+    expected = session.auth_error
+    assert expected and 'invalid_grant' in expected
+    assert 'SECRET' not in expected and 'STATE' not in expected
+    assert 'SECRET' not in caplog.text and 'STATE' not in caplog.text
+    assert frames[-1] == {"type": "auth_error", "message": expected}
+    assert len(frames) == 2
+    await session._handle_output(b'\x1b[2J\x1b[HSign in with Google\r\n')
+    assert len(frames) == 2  # redraws cannot clear or repeatedly alert
+    await session.detach(first)
+    second = await session.attach(receive, on_control=control)
+    assert frames[-1] == {"type": "auth_error", "message": expected}
+    assert len(frames) == 3
+    # A fresh prompt clears the old diagnostic in both status and the viewer.
+    session.clear_auth_error()
+    await session._handle_output(b'New prompt\r\n')
+    assert frames[-1] == {"type": "auth_error", "message": None}
+    assert session.status()["auth_error"] is None
+    assert b'' not in output  # no exit/automatic relaunch caused by the notice
+    await session.detach(second)
+    session._cancel_idle_timer()
+
+
+def test_auth_detector_retains_cut_line_context_on_later_chunks():
+    session = PtySession(agent_id="long-source", cmd=["gemini"], cwd="/tmp", env={})
+    session._maybe_detect_auth_error(b'source = "' + b'x' * 9000)
+    session._maybe_detect_auth_error(b'Failed to authenticate: quoted source"')
+    assert session.auth_error is None
+    session._maybe_detect_auth_error(b'\r\nFailed to authenticate: genuine error\r\n')
+    assert session.auth_error == 'Failed to authenticate: genuine error'
+
+
+@pytest.mark.asyncio
+async def test_auth_failure_without_viewers_is_replayed_to_each_attachment(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    session = PtySession(agent_id="offline-auth", cmd=["gemini"], cwd="/tmp", env={})
+    monkeypatch.setattr(session, "request_repaint", AsyncMock())
+    await session._handle_output(b'Failed to sign in. Message: project required\r\n')
+    await session._handle_output(b'\x1b[2J\x1b[HSign in with Google\r\n')
+    viewers = [AsyncMock(), AsyncMock()]
+    clients = [await session.attach(AsyncMock(), on_control=viewer) for viewer in viewers]
+    for viewer in viewers:
+        viewer.assert_awaited_once_with({
+            'type': 'auth_error', 'message': 'Failed to sign in. Message: project required',
+        })
+    for client in clients:
+        await session.detach(client)
+    session._cancel_idle_timer()

@@ -1,4 +1,4 @@
-"""Shared heuristics for spotting a *genuine* Claude CLI auth failure in its
+"""Shared heuristics for spotting a *genuine* CLI auth failure in its
 output — used by both the interactive PTY session (``pty_session.py``) and the
 headless sync driver (``backends/claude_code.py``) so the two never drift.
 
@@ -36,6 +36,16 @@ AUTH_ERROR_401_RE = re.compile(r"authentication_error", re.IGNORECASE)
 # line numbers don't count as a 401.
 HTTP_401_RE = re.compile(r"(?<!\d)401(?!\d)")
 
+# Gemini's manual Google login can print these just before restoring the
+# alternate screen. Keep them separate from AUTH_ERROR_RE: Claude's headless
+# driver searches that pattern anywhere, including in an assistant reply.
+_GEMINI_AUTH_ERROR_RE = re.compile(
+    r"(?:Failed to authenticate(?: with (?:user|authorization) code)?[.:]"
+    r"|Failed to sign in\. Message:)",
+    re.IGNORECASE,
+)
+_GEMINI_TUI_PREFIX_RE = re.compile(r"^[ \t]*(?:│[ \t]*)?(?:[✗✘×][ \t]*)?")
+
 
 _TUI_PREFIX_RE = re.compile(r"^[ \t]*(?:[⎿●✗✘×!][ \t]*)?")
 _ERROR_PREFIX_RE = re.compile(r"^(?:API[ \t]+)?Error[ \t]*:[ \t]*(?:401[ \t]*[:·-]?[ \t]*)?", re.IGNORECASE)
@@ -52,6 +62,11 @@ def find_auth_error_line(text: str) -> str | None:
         diagnostic = _TUI_PREFIX_RE.sub("", line, count=1)
         banner = _ERROR_PREFIX_RE.sub("", diagnostic, count=1)
         if AUTH_ERROR_RE.match(banner):
+            return line.strip()
+        gemini_banner = _ERROR_PREFIX_RE.sub(
+            "", _GEMINI_TUI_PREFIX_RE.sub("", line, count=1), count=1
+        )
+        if _GEMINI_AUTH_ERROR_RE.match(gemini_banner):
             return line.strip()
         if _API_401_PREFIX_RE.match(diagnostic) and AUTH_ERROR_401_RE.search(diagnostic):
             return line.strip()

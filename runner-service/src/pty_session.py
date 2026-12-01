@@ -632,9 +632,11 @@ class _Client:
     # the initial full-screen TUI paint can never be lost or reordered.
     replaying: bool = True
     pending: deque = field(default_factory=deque)
-    # Receives {"type": "size", ...} whenever the shared PTY geometry changes,
-    # so every viewer renders at exactly the grid the CLI draws for.
+    # Receives geometry changes and scrubbed auth diagnostics independently
+    # of the CLI's screen contents.
     on_control: Optional[ControlCallback] = None
+    auth_error_sent: bool = False
+    last_auth_error: Optional[str] = None
 
 
 @dataclass
@@ -732,6 +734,9 @@ class PtySession:
     # status() so the API can fail the in-flight task instead of treating the
     # silent CLI as "done".
     auth_error: Optional[str] = None
+    # Separate from startup recognition: clearing a previous login failure
+    # must not scan it again from the startup buffer on the very next byte.
+    _auth_error_buf: bytearray = field(default_factory=bytearray)
 
     # tmux backing (see module header).
     _tmux_session: Optional[str] = None
@@ -1168,6 +1173,7 @@ class PtySession:
         dead: list[tuple[int, _Client]] = []
         for client_id, client in targets:
             try:
+                await self._send_auth_error(client)
                 await asyncio.wait_for(client.on_output(data), timeout=CLIENT_SEND_TIMEOUT_SEC)
             except Exception as e:
                 logger.debug(f"[Terminal] Client {client_id} broadcast failed: {e}")
@@ -1179,21 +1185,41 @@ class PtySession:
             for _, client in dead:
                 self._kick_client(client)
 
+    async def _send_auth_error(self, client: _Client) -> None:
+        """Send the scrubbed diagnostic independently of terminal redraws.
+
+        Each attachment gets a snapshot, including null for a fresh session;
+        live output only sends changes. This also covers errors set by auth
+        preflight and clears on the next output after prompt injection.
+        """
+        if client.on_control is None:
+            return
+        message = self.auth_error
+        if client.auth_error_sent and client.last_auth_error == message:
+            return
+        await asyncio.wait_for(
+            client.on_control({"type": "auth_error", "message": message}),
+            timeout=CLIENT_SEND_TIMEOUT_SEC,
+        )
+        client.last_auth_error = message
+        client.auth_error_sent = True
+
     def _maybe_detect_auth_error(self, data: bytes) -> None:
         """Latch the first auth-failure sentinel seen in the PTY output.
 
-        Scans a short rolling tail (the auto-answer buffer is already fed the
-        same bytes by the reader) so we don't re-decode the whole scrollback.
+        Scans a short rolling tail so we don't re-decode the whole scrollback.
         Idempotent once latched — cleared only by clear_auth_error() at the
         next prompt injection."""
         if self.auth_error is not None:
             return
         if not data:
             return
-        # Include the current chunk: the reader only extends _auto_answer_buf
-        # with this data AFTER _handle_output returns, so reading the buffer
-        # alone would lag one chunk behind.
-        tail = _strip_ansi((bytes(self._auto_answer_buf) + data).decode("utf-8", errors="replace"))
+        self._auth_error_buf.extend(data)
+        tail = _strip_ansi(self._auth_error_buf.decode("utf-8", errors="replace"))
+        if len(self._auth_error_buf) > 8192:
+            # Keep source/diff context; never retain the middle of a cut line
+            # as though it started a new diagnostic.
+            self._auth_error_buf = bytearray(b"[truncated] " + self._auth_error_buf[-8192:])
         if len(tail) > 4096:
             # Drop the cut line: truncating away its code/diff prefix could
             # otherwise turn a quoted phrase into an apparent CLI banner.
@@ -1218,6 +1244,7 @@ class PtySession:
         if self.auth_error is not None:
             logger.info(f"[Terminal] Clearing latched auth error for agent {self.agent_id}")
         self.auth_error = None
+        self._auth_error_buf.clear()
 
     def set_auth_error(self, message: str) -> None:
         """Latch an auth failure detected OUT of band (e.g. a pre-injection
@@ -1573,6 +1600,7 @@ class PtySession:
         # pending growth + the session never idle-reaped). BaseException so
         # CancelledError is covered too.
         try:
+            await self._send_auth_error(client)
             # Flush anything buffered during replay, then switch to live delivery.
             # The flip to replaying=False happens under the lock while pending is
             # empty, so no chunk can slip past between the last drain and going live.
@@ -1584,6 +1612,7 @@ class PtySession:
                     batch = list(client.pending)
                     client.pending.clear()
                 for chunk in batch:
+                    await self._send_auth_error(client)
                     await on_output(chunk)
 
             # tmux repaints the authoritative screen to the broker's client, which
