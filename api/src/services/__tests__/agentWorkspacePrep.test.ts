@@ -142,7 +142,8 @@ test('nothing is pushed when there is no repo and no token', async () => {
       gitCredentials: null,
     }
   );
-  assert.deepEqual(em.names(), ['setSecondaryRepos']);
+  assert.deepEqual(em.names(), ['setSecondaryRepos', 'installGitCredentials']);
+  assert.equal(em.calls[1]?.args[1], null);
 });
 
 // ── The paths that already worked, kept working ─────────────────────────────
@@ -605,4 +606,14 @@ test('a rejected connection fails preflight without touching the runner or claim
   }
   assert.deepEqual(em.calls, [], 'do not retry cached credentials after a definitive rejection');
   assert.deepEqual(taskWrites, [], 'failed preparation must not clear the failure');
+});
+
+test('a live terminal still receives credential revocation', async () => {
+  const em = {
+    ...makeExecutionManager('owner/repo'),
+    getTerminalSession: async () => ({ alive: true }),
+  };
+  await ensureTerminalWorkspace(em, agentOnRepo(), null);
+  assert.deepEqual(em.names(), ['installGitCredentials']);
+  assert.equal(em.calls[0]?.args[1], null);
 });

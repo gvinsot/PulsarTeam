@@ -140,3 +140,10 @@ def test_agent_user_overrides_identity_and_path_is_always_set():
 def test_allowlist_holds_no_infrastructure_secret_names():
     for forbidden in ("JWT_SECRET", "DATABASE_URL", "POSTGRES_PASSWORD", "ENCRYPTION_KEY"):
         assert forbidden not in ENV_ALLOWLIST
+
+
+def test_global_github_credentials_never_reach_shell_or_cli_environment():
+    variables = ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_USER", "GH_HOST", "GITHUB_API_URL",
+                 "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+    safe = sanitize_env({key: "server-value" for key in variables})
+    assert not set(variables).intersection(safe)

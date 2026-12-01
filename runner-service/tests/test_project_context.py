@@ -119,3 +119,18 @@ def test_existing_git_worktree_is_untouched(tmp_path, monkeypatch):
     asyncio.run(projects._clone_or_update_one(str(tmp_path), str(repo), "unused", None, 0, 0))
     assert (git("rev-parse", "HEAD"), git("diff"), git("diff", "--cached")) == before
     assert git("branch", "--show-current") == "agent-work"
+
+
+def test_revocation_precedes_project_ttl_shortcut(workspace, tmp_path):
+    close, _ = workspace
+    async def run():
+        await projects.ensure_agent_project("test", "owner/a", "https://github.com/owner/a")
+        home = tmp_path / "home"
+        home.mkdir(exist_ok=True)
+        credentials = home / ".git-credentials"
+        credentials.write_text("https://alice:stale-token@github.com\n")
+        close.reset_mock()
+        await projects.ensure_agent_project("test", "owner/a", "https://github.com/owner/a", None)
+        assert credentials.read_text() == ""
+        close.assert_awaited_once_with("test")
+    asyncio.run(run())

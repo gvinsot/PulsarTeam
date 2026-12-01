@@ -522,6 +522,7 @@ const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'DELETE /api/internal/runner-config/:runner/agents/:agentId': ['authenticateCoderApiKey'],
   'GET /api/internal/runner-mcp/agents/:agentId': ['authenticateCoderApiKey'],
   'GET /api/internal/runner-instructions/agents/:agentId': ['authenticateCoderApiKey'],
+  'GET /api/internal/runner-github/agents/:agentId': ['authenticateCoderApiKey'],
   'GET /api/internal/runner-azure/agents/:agentId': ['authenticateCoderApiKey'],
   'POST /api/internal/token-usage/agents/:agentId': ['authenticateCoderApiKey'],
 

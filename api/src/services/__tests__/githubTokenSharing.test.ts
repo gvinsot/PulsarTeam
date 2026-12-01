@@ -48,6 +48,7 @@ const resolved: { hit: any } = { hit: null };
 mock.module('../database.js', {
   namedExports: {
     ...realDb,
+    getAgentById: async (id: string) => ({ id, skills: ['skill-github'], boardId: null }),
     storeOAuthToken: async (rec: OAuthTokenRecord) => {
       store.set(storeKey(rec.scopeType, rec.scopeId), { ...rec });
     },

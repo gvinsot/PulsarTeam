@@ -405,14 +405,11 @@ async def install_git_credentials_route(
 
     if not x_agent_id:
         raise HTTPException(status_code=400, detail="X-Agent-Id header required")
-    if not request.git_credentials or not request.git_credentials.token:
-        raise HTTPException(status_code=400, detail="git_credentials.token is required")
-
     creds = {
         "provider": request.git_credentials.provider or "github",
         "token": request.git_credentials.token,
         "username": request.git_credentials.username or "",
-    }
+    } if request.git_credentials and request.git_credentials.token else None
     try:
         await ensure_agent_user(x_agent_id, owner_id=x_owner_id)
         ok = await install_agent_git_credentials(

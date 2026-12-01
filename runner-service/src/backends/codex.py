@@ -256,6 +256,7 @@ class CodexBackend(CliBackend):
         await run_blocking(self._restore_persisted_config, effective_user, agent_id)
         await run_blocking(self._configure_mcp, effective_user, agent_id)
         await run_blocking(self._configure_instructions, effective_user, agent_id)
+        await run_blocking(self._configure_github, effective_user, agent_id)
         await run_blocking(self._configure_azure, effective_user, agent_id)
 
         # cwd: the agent's project workspace when available, else the

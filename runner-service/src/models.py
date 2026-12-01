@@ -78,7 +78,8 @@ class InstallGitCredentialsRequest(BaseModel):
     ~/.git-credentials so `git clone/push/pull` and `gh` (via GITHUB_TOKEN
     mirrored in env) work when the LLM decides to interact with a repo.
     """
-    git_credentials: "GitCredentials"
+    # Explicit null (or omission) revokes previously installed GitHub credentials.
+    git_credentials: Optional["GitCredentials"] = None
     host: Optional[str] = None  # defaults to 'github.com'
 
 

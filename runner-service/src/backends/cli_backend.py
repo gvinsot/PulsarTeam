@@ -443,6 +443,10 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         BOTH the interactive PTY and headless paths."""
         return
 
+    def _configure_github(self, agent_user: Optional[dict], agent_id: Optional[str]) -> None:
+        from .runner_github_config import configure_github_credentials
+        configure_github_credentials(agent_user, agent_id)
+
     def _configure_azure(self, agent_user: Optional[dict], agent_id: Optional[str]) -> None:
         """Log the agent's `az` in with its Azure CLI plugin service principal
         (or out, once the plugin is detached) before a spawn. Shared by every
@@ -547,6 +551,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         await run_blocking(self._restore_persisted_config, effective_user, agent_id)
         await run_blocking(self._configure_mcp, effective_user, agent_id)
         await run_blocking(self._configure_instructions, effective_user, agent_id)
+        await run_blocking(self._configure_github, effective_user, agent_id)
         await run_blocking(self._configure_azure, effective_user, agent_id)
         self._post_configure_interactive(agent_user, effective_user, agent_id)
         env = await run_blocking(self._agent_env, effective_user, agent_id)
@@ -597,6 +602,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         # instructions file (CLAUDE.md / AGENTS.md) so they're in context even
         # for backends that don't consume system_prompt in _build_command.
         await run_blocking(self._configure_instructions, effective_user, agent_id)
+        await run_blocking(self._configure_github, effective_user, agent_id)
         await run_blocking(self._configure_azure, effective_user, agent_id)
         # Resolve the spawn env off-loop too (_get_llm_config may fetch from
         # team-api on a cache miss); this also warms the per-agent LLM config
@@ -683,6 +689,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         await run_blocking(self._restore_persisted_config, effective_user, agent_id)
         await run_blocking(self._configure_mcp, effective_user, agent_id)
         await run_blocking(self._configure_instructions, effective_user, agent_id)
+        await run_blocking(self._configure_github, effective_user, agent_id)
         await run_blocking(self._configure_azure, effective_user, agent_id)
         env = await run_blocking(self._agent_env, effective_user, agent_id)
 

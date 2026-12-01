@@ -17,6 +17,8 @@ Each integration is **scoped**: an `agentId` query (or `boardId`) selects which 
 
 ## GitHub — `/api/github/*`
 - Connection: `{ login, agentId?, boardId? }`.
+- Runner Git/gh credentials require `skill-github` attached to the agent or its current board. Only attached scopes participate in OAuth resolution (agent, then board); detached connections, user tokens and server `GITHUB_TOKEN` never grant runner access.
+- Runners recheck through `GET /api/internal/runner-github/agents/:agentId` (CODER_API_KEY, no-store) before each CLI spawn. Missing authorization or an unavailable API clears persisted GitHub credentials. Workspace synchronization also clears credentials when passed null, before any project cache shortcut; a managed terminal is closed on revocation. Already copied tokens or independently running processes require separate revocation at GitHub.
 - Primary scopes: `repo`, `read:user`, optionally `admin:org` for org repos.
 - MCP tools: get_authenticated_user, list_repos, get_repo, list/get/create/update_issue, list/get/create_pull_request, list_branches, get_file_content, search_code, list_commits, list_workflows, list_workflow_runs.
 

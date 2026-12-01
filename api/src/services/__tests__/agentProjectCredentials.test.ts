@@ -7,6 +7,7 @@ let token = 'revoked-test-token';
 mock.module('../database.js', {
   namedExports: {
     ...realDb,
+    getAgentById: async (id: string) => ({ id, skills: ['skill-github'], boardId: null }),
     resolveOAuthTokenRecord: async () => ({
       accessToken: token,
       scopeType: 'agent',

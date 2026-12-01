@@ -84,6 +84,7 @@ import { internalRunnerConfigsRoutes } from './routes/internalRunnerConfigs.js';
 import { internalRunnerLlmRoutes } from './routes/internalRunnerLlm.js';
 import { internalRunnerMcpRoutes } from './routes/internalRunnerMcp.js';
 import { internalRunnerInstructionsRoutes } from './routes/internalRunnerInstructions.js';
+import { internalRunnerGithubRoutes } from './routes/internalRunnerGithub.js';
 import { internalRunnerAzureRoutes } from './routes/internalRunnerAzure.js';
 import { internalTokenUsageRoutes } from './routes/internalTokenUsage.js';
 import { codexAuthRoutes } from './routes/codexAuth.js';
@@ -330,6 +331,7 @@ app.use(
   authenticateCoderApiKey,
   internalTokenUsageRoutes(agentManager)
 );
+app.use('/api/internal/runner-github', authenticateCoderApiKey, internalRunnerGithubRoutes());
 app.use('/api/codex-auth', authenticateToken, codexAuthRoutes());
 
 // Internal MCP endpoints (used by the MCP client for tool discovery and calls)

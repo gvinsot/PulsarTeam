@@ -220,11 +220,11 @@ export const chatMethods = {
             // Only refresh if the background generation hasn't completed yet
             await this.executionManager.refreshFileTree(id);
           }
-        } else if (gitCreds?.token && this.executionManager.installGitCredentials) {
+        } else if (this.executionManager.installGitCredentials) {
           // No project (or a project label that is not an "owner/repo") → no
           // ensureProject call would carry the token. Ship it explicitly so
-          // ~/.git-credentials and GITHUB_TOKEN are wired up for any tooling
-          // the LLM spawns.
+          // ~/.git-credentials and GITHUB_TOKEN are synchronized. Null also
+          // revokes credentials left over from a detached plugin.
           await this.executionManager.installGitCredentials(id, gitCreds);
         }
       } catch (err: any) {

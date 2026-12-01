@@ -666,6 +666,35 @@ def read_github_token_from_credentials(home_dir: str) -> Optional[dict]:
     return None
 
 
+def clear_github_credentials(home: str) -> bool:
+    """Remove persisted GitHub credentials, including pre-isolation installs.
+
+    Keep other hosts intact. Errors propagate: failing to revoke must not be
+    treated as a successful sync. Returns whether a GitHub entry was removed.
+    """
+    from urllib.parse import urlsplit
+    path = os.path.join(home, ".git-credentials")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        return False
+    kept = []
+    for line in lines:
+        try:
+            host = urlsplit(line.strip()).hostname or ""
+        except ValueError:
+            host = ""
+        if host != "github.com" and not host.endswith(".github.com"):
+            kept.append(line)
+    if kept == lines:
+        return False
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines(kept)
+    os.chmod(path, 0o600)
+    return True
+
+
 def apply_github_token_env(env: dict, home: Optional[str]) -> None:
     """Mirror the GitHub OAuth token from `<home>/.git-credentials` into the
     spawn env: GITHUB_TOKEN/GH_TOKEN/GITHUB_USER, plus GH_HOST/GITHUB_API_URL
@@ -675,7 +704,10 @@ def apply_github_token_env(env: dict, home: Optional[str]) -> None:
     by /projects/ensure or /credentials/git already covers it — but every
     higher-level wrapper the LLM spawns (`gh`, octokit-based npm scripts,
     anything reading GITHUB_TOKEN) does. Best-effort: an unreadable or
-    undecodable credentials file leaves the env untouched."""
+    undecodable credentials file removes inherited GitHub environment values."""
+    for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_USER", "GH_HOST", "GITHUB_API_URL",
+                "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
+        env.pop(key, None)
     if not home:
         return
     try:
@@ -698,7 +730,7 @@ def apply_github_token_env(env: dict, home: Optional[str]) -> None:
 
 async def install_agent_git_credentials(
     agent_id: str,
-    git_credentials: dict,
+    git_credentials: Optional[dict],
     host_hint: Optional[str] = None,
 ) -> bool:
     """Install plugin git credentials in the agent's HOME without requiring a
@@ -711,9 +743,9 @@ async def install_agent_git_credentials(
 
     `host_hint` lets the caller override the credential host (defaults to
     `github.com`). Returns True on success, False if the agent user can't be
-    resolved or the credentials lack a token.
+    resolved. Null credentials revoke persisted GitHub access.
     """
-    if not agent_id or not git_credentials or not git_credentials.get("token"):
+    if not agent_id:
         return False
     cached_user = _agent_users.get(agent_id)
     if not cached_user:
@@ -727,6 +759,11 @@ async def install_agent_git_credentials(
     agent_gid = cached_user.get("gid")
     if not home_dir or agent_uid is None or agent_gid is None:
         return False
+
+    if not git_credentials or not git_credentials.get("token"):
+        if clear_github_credentials(home_dir):
+            await _close_project_terminal(agent_id)
+        return True
 
     host = host_hint or "github.com"
     pseudo_url = f"https://{host}/_/_.git"
@@ -899,7 +936,7 @@ async def _ensure_agent_project_locked(
         )
     agent_uid = cached_user["uid"]
     agent_gid = cached_user["gid"]
-    home_dir = cached_user["home"]
+    await install_agent_git_credentials(agent_id, git_credentials, host_hint=_credential_host(git_url or ""))
 
     if not project:
         os.makedirs(projects_base, exist_ok=True)
@@ -931,16 +968,6 @@ async def _ensure_agent_project_locked(
         last = cached.get("updated_at", 0.0)
         if (time.monotonic() - last) < _PROJECT_REFRESH_TTL_SECONDS:
             return project_dir
-
-    # Install plugin credentials once before any git operation so clones and
-    # updates of every repo (primary + secondaries) authenticate transparently.
-    if git_credentials and git_credentials.get("token"):
-        try:
-            os.makedirs(home_dir, exist_ok=True)
-            _install_git_credentials(home_dir, agent_uid, agent_gid, git_url, git_credentials)
-            logger.info(f"[Project] Installed git credentials for agent {agent_id[:12]} (host={_credential_host(git_url)})")
-        except Exception as e:
-            logger.warning(f"[Project] Failed to install git credentials for agent {agent_id[:12]}: {e}")
 
     os.makedirs(projects_base, exist_ok=True)
     # Hand `projects/` to the agent UID so chdir into <project> succeeds after

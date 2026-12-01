@@ -96,13 +96,18 @@ export async function ensureTerminalWorkspace(
   gitCredentials: AgentGitCredentials | null
 ): Promise<void> {
   const session = await executionManager.getTerminalSession?.(agent.id);
-  if (session?.alive) return;
+  if (session?.alive) {
+    // A live PTY retains its spawn environment. Revocation must reach the
+    // runner even when attaching should otherwise leave its workspace alone.
+    if (!gitCredentials) await executionManager.installGitCredentials?.(agent.id, null);
+    return;
+  }
   const project = executionManager.getProject?.(agent.id) || agent.project || null;
   const gitUrl = buildRepoCloneUrl(project);
   if (gitUrl) {
     assertAllowedCloneUrl(gitUrl, project);
     await executionManager.ensureProject?.(agent.id, project, gitUrl, gitCredentials);
-  } else if (gitCredentials?.token) {
+  } else {
     await executionManager.installGitCredentials?.(agent.id, gitCredentials);
   }
 }
@@ -137,7 +142,7 @@ export function isGitHubReconnectRequired(error: unknown): boolean {
 }
 
 /**
- * Preserve cached runner credentials for a transient lookup failure, but stop
+ * Clear runner credentials when lookup fails, and stop
  * on a definitive rejection so a revoked connection is never silently reused.
  */
 export async function resolveAgentGitCredentials(
@@ -207,10 +212,8 @@ export async function ensureAgentWorkspace(
   if (repo && !gitUrl) {
     console.warn(`🤖 [Runner] No git URL for repo "${repo}" — execution env may not match`);
   }
-  // No repo to clone: the token still has to reach the runner, or the agent
-  // cannot clone/push anything it decides to touch on its own.
-  if (gitCredentials?.token) {
-    await executionManager.installGitCredentials?.(agent.id, gitCredentials);
-  }
+  // No repo to clone: synchronize credentials explicitly, including null to
+  // revoke any token left in the runner HOME.
+  await executionManager.installGitCredentials?.(agent.id, gitCredentials);
   return { switched, prepared: false };
 }

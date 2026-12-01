@@ -1,6 +1,8 @@
 import express from 'express';
 import { errorMessage } from '../lib/errors.js';
 import {
+  getAgentById,
+  getBoardById,
   storeOAuthToken,
   getOAuthToken,
   listOAuthTokensByProvider,
@@ -299,69 +301,38 @@ async function isGitHubTokenUsable(token: string): Promise<boolean> {
 }
 
 /**
- * Resolve GitHub credentials for an agent. Resolution order:
- *   agent → board OAuth token  →  server-wide GITHUB_TOKEN fallback.
- * Returns null only when NO source yields a token. Used to inject the access
- * token into the runner container so the agent can `git clone/pull/push` via
- * HTTPS.
- *
- * The GITHUB_TOKEN fallback is what fixes the "some agents can push, some
- * can't" inconsistency. Two failure modes are covered:
- *   1. No plugin connected at any scope → no OAuth token → server token fills
- *      the gap (otherwise every push dies with "could not read Username").
- *   2. A plugin IS connected but its OAuth token is expired/revoked → the token
- *      is present yet every push is rejected with HTTP 401, and previously we
- *      returned it anyway with NO fallback. We now validate a resolved OAuth
- *      token against the GitHub API and, if it is definitively dead, try to
- *      recover it (refresh, or adopt the account's live token from another
- *      scope) and only then fall through to the server token instead of
- *      shipping credentials that cannot push.
- *
- * A *usable* per-scope OAuth token always wins; the server token only fills the
- * gap when none exists or the resolved one is dead beyond recovery. Without a
- * fallback, a definite 401 requires reconnection rather than shipping a
- * known-dead token.
+ * Only attached GitHub plugins authorize runner credentials. Stored OAuth
+ * connections survive detachment, so existence of a token is not permission.
+ * Resolve the persisted board rather than trusting a caller's stale board id.
+ * Server/user credentials must never be inherited by an agent.
  */
 export async function getGitHubCredentialsForAgent(
   agentId: string | null,
-  boardId: string | null = null
+  _boardId: string | null = null
 ): Promise<{ token: string; login: string | null; provider: 'github' } | null> {
-  const hit = await resolveOAuthTokenRecord('github', agentId, boardId, refreshGitHubToken);
-  // Server-wide fallback: GITHUB_TOKEN (documented in .env.example, mountable
-  // as a Docker secret via readSecret). GITHUB_USER is the matching username;
-  // it defaults to `x-access-token` in the runner when unset, which GitHub
-  // accepts for PAT/installation tokens.
-  const envToken = readSecret('GITHUB_TOKEN', '').trim();
+  const agent = agentId ? await getAgentById(agentId) : null;
+  if (!agent) return null;
+  const board = agent.boardId ? await getBoardById(agent.boardId) : null;
+  const agentAttached = Array.isArray(agent.skills) && agent.skills.includes('skill-github');
+  const boardAttached = Array.isArray(board?.plugins) && board.plugins.includes('skill-github');
+  if (!agentAttached && !boardAttached) return null;
 
-  if (hit) {
-    const oauthCreds = {
-      token: hit.accessToken,
-      // User-scope fallback deliberately reports login: null (the token may
-      // belong to any user); agent/board scopes surface the stored login.
-      login: hit.scopeType === 'user' ? null : recordLogin(hit.record),
-      provider: 'github' as const,
-    };
-    if (await isGitHubTokenUsable(oauthCreds.token)) return oauthCreds;
-
-    // Rejected before its expiry — almost always because a newer authorization
-    // for the same account revoked it. Self-heal instead of sending the owner
-    // back to the Plugins tab.
-    const recovered = await recoverRejectedGitHubToken(hit.record);
-    if (recovered) return { ...oauthCreds, token: recovered };
-
-    if (!envToken) throw new GitHubReconnectRequiredError();
-    console.warn(
-      `[GitHub] Resolved OAuth token (scope=${hit.scopeType}) was rejected by GitHub (401); ` +
-        `falling back to server GITHUB_TOKEN so the agent can still push.`
-    );
-    // fall through to the server token
-  }
-
-  if (envToken) {
-    const envUser = (process.env.GITHUB_USER || '').trim();
-    return { token: envToken, login: envUser || null, provider: 'github' };
-  }
-  return null;
+  const hit = await resolveOAuthTokenRecord(
+    'github',
+    agentAttached ? agent.id : null,
+    boardAttached ? agent.boardId || null : null,
+    refreshGitHubToken
+  );
+  if (!hit) return null;
+  const oauthCreds = {
+    token: hit.accessToken,
+    login: recordLogin(hit.record),
+    provider: 'github' as const,
+  };
+  if (await isGitHubTokenUsable(oauthCreds.token)) return oauthCreds;
+  const recovered = await recoverRejectedGitHubToken(hit.record);
+  if (recovered) return { ...oauthCreds, token: recovered };
+  throw new GitHubReconnectRequiredError();
 }
 
 async function handleOAuthRedirect(req: express.Request, res: express.Response) {

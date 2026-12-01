@@ -94,6 +94,11 @@ export class RunnerExecutionProvider extends ExecutionProvider {
    */
   setGitCredentials(agentId: string, creds: GitCredentials | null): void {
     if (!agentId) return;
+    const previous = this.gitCredentials.get(agentId);
+    if (previous?.token !== creds?.token) {
+      const entry = this._agents.get(agentId);
+      if (entry) entry.lastEnsuredAt = 0;
+    }
     if (creds && creds.token) {
       this.gitCredentials.set(agentId, creds);
     } else {
@@ -126,36 +131,35 @@ export class RunnerExecutionProvider extends ExecutionProvider {
    * the LLM's tooling authenticates as soon as it decides to interact with
    * GitHub (clone, `gh pr create`, octokit, ...).
    *
-   * Best-effort: a failure here is logged but doesn't break agent binding —
-   * the runner will simply lack the token until the next /projects/ensure
-   * succeeds.
+   * Installing is best-effort; revocation failures propagate so callers
+   * cannot treat a stale runner as successfully cleared.
    */
   async installGitCredentials(agentId: string, creds: GitCredentials | null = null): Promise<void> {
     if (!agentId) return;
-    if (creds !== null) this.setGitCredentials(agentId, creds);
+    this.setGitCredentials(agentId, creds);
     const effective = (this.gitCredentials.get(agentId) || null) as
       (GitCredentials & { login?: string | null }) | null;
-    if (!effective || !effective.token) return;
     try {
       const res = await this._fetch(`${this.baseUrl}/credentials/git`, {
         method: 'POST',
         headers: this._headers(agentId),
         body: JSON.stringify({
-          git_credentials: {
-            provider: effective.provider || 'github',
-            token: effective.token,
-            username: effective.username || effective.login || null,
-          },
+          git_credentials: effective?.token
+            ? {
+                provider: effective.provider || 'github',
+                token: effective.token,
+                username: effective.username || effective.login || null,
+              }
+            : null,
         }),
         signal: AbortSignal.timeout(60_000),
       });
       const data: any = await res.json().catch(() => ({}));
-      if (data?.status === 'error') {
-        console.warn(
-          `🤖 [Runner] installGitCredentials reported error: ${data.error || 'unknown'}`
-        );
+      if (!res.ok || data?.status !== 'success') {
+        throw new Error('Runner credential synchronization failed');
       }
     } catch (err: any) {
+      if (!effective?.token) throw err;
       console.warn(
         `🤖 [Runner] installGitCredentials failed for agent ${agentId.slice(0, 8)}: ${err.message}`
       );
@@ -204,7 +208,7 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     gitUrl: string | null = null,
     gitCredentials: GitCredentials | null = null
   ): Promise<void> {
-    if (gitCredentials !== null) this.setGitCredentials(agentId, gitCredentials);
+    this.setGitCredentials(agentId, gitCredentials);
 
     if (project && !gitUrl) {
       throw new Error('A git URL is required to prepare a project');
@@ -289,13 +293,13 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     gitUrl: string | null = null,
     gitCredentials: GitCredentials | null = null
   ): Promise<void> {
-    if (gitCredentials !== null) this.setGitCredentials(agentId, gitCredentials);
+    this.setGitCredentials(agentId, gitCredentials);
     this._fileTreeCache.delete(agentId);
     // Force a re-ensure even if the TTL hasn't elapsed: the caller explicitly
     // wants a project switch.
     const entry = this._agents.get(agentId);
     if (entry) entry.lastEnsuredAt = 0;
-    await this.ensureProject(agentId, newProject, gitUrl);
+    await this.ensureProject(agentId, newProject, gitUrl, gitCredentials);
     // The runner atomically invalidates its PTY when the primary cwd changes.
     // Conversation history is switched by the caller after preparation succeeds.
   }
