@@ -1,3 +1,5 @@
+import type { AgentManager } from './index.js';
+import { cancellable, throwIfStopped } from './cancellation.js';
 import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
 import { waitForProjectSwitch } from './crud.js';
 import {
@@ -297,6 +299,7 @@ export const chatMethods = {
     if (!isCliRunner(agent)) {
       const onChunk = streamCallback;
       streamCallback = (chunk: string) => {
+        if (abortController.signal.aborted) return;
         displayContent += chunk;
         onChunk?.(chunk);
       };
@@ -354,11 +357,16 @@ export const chatMethods = {
           toolCalls: streamResult.toolCalls,
         });
 
-        const toolResults = await this._processToolCalls(
-          id,
-          streamResult.toolCalls,
-          streamCallback,
-          delegationDepth
+        const toolResults = await cancellable<
+          Awaited<ReturnType<AgentManager['_processToolCalls']>>
+        >(abortController.signal, () =>
+          this._processToolCalls(
+            id,
+            streamResult.toolCalls,
+            streamCallback,
+            delegationDepth,
+            abortController.signal
+          )
         );
         const resultsByCallId = new Map<string, any>(
           toolResults.map((result: any) => [result.toolCallId, result])
@@ -602,6 +610,7 @@ export const chatMethods = {
         return fullResponse;
       }
 
+      throwIfStopped(abortController.signal);
       const responseForParsing = this._cleanMarkdown(fullResponse);
       // A run that produced tokens but no parseable text is a silent dead end:
       // no text means no tool call, and the workflow only ever reports it as
@@ -635,6 +644,15 @@ export const chatMethods = {
       this._releaseChat(id, isTopLevel);
       return fullResponse;
     } catch (err: any) {
+      // SDKs use different abort errors. Stop must never become an error or
+      // trigger compaction/retry, and an old turn must not release a new one.
+      if (abortController.signal.aborted) {
+        const current = this.abortControllers.get(id);
+        if (!current || current === abortController) {
+          this._failChat(agent, id, isTopLevel, 'Agent stopped by user', 'idle');
+        }
+        throw new Error('Agent stopped by user');
+      }
       // Already persisted and released. The workflow handles this as incomplete.
       if (err instanceof ToolBudgetReachedError) throw err;
       // ── Rate limit: mark task as error and schedule retry ──
@@ -782,7 +800,18 @@ export const chatMethods = {
           streamCallback(
             `\n⚠️ *Connection lost, retrying (${retryCount + 1}/${MAX_STREAM_RETRIES})...*\n`
           );
-        await new Promise(r => setTimeout(r, delay));
+        try {
+          await cancellable(
+            abortController.signal,
+            () => new Promise<void>(resolve => setTimeout(resolve, delay))
+          );
+        } catch {
+          const current = this.abortControllers.get(id);
+          if (!current || current === abortController) {
+            this._failChat(agent, id, isTopLevel, 'Agent stopped by user', 'idle');
+          }
+          throw new Error('Agent stopped by user');
+        }
         agent.conversationHistory.pop();
         if (isTopLevel) this._chatLocks.delete(id);
         try {
@@ -1469,6 +1498,7 @@ export const chatMethods = {
     let outputTokens = 0;
     let toolCalls: NativeToolCall[] = [];
 
+    throwIfStopped(abortController.signal);
     for await (const chunk of provider.chatStream(messages, {
       temperature: llmConfig.temperature,
       reasoningEffort: llmConfig.reasoningEffort,
@@ -1567,6 +1597,7 @@ export const chatMethods = {
     llmCalls: number;
     toolCalls: NativeToolCall[];
   }> {
+    throwIfStopped(abortController.signal);
     // When the agent is bound to a CLI runner (opencode, openclaw, hermes,
     // codex, claudecode), route the chat call through the runner-service so
     // the CLI is the one talking to the LLM with the user-selected
@@ -1624,7 +1655,10 @@ export const chatMethods = {
       context: { contextTokens: number; maxTokens: number } & Record<string, unknown>
     ) => {
       try {
-        return await this._consumeStream(provider, messages, context);
+        return await cancellable<Awaited<ReturnType<AgentManager['_consumeStream']>>>(
+          abortController.signal,
+          () => this._consumeStream(provider, messages, context)
+        );
       } catch (err) {
         throw this._classifyLlmRequestError(
           err as LlmRequestError,

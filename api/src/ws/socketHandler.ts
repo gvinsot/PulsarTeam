@@ -1,3 +1,4 @@
+import { isUserStopError } from '../services/workflow/taskErrors.js';
 import type { Server } from 'socket.io';
 import { getBoardsByUser, updateLastSeen, getPool, getTasksByAgent } from '../services/database.js';
 import { errorMessage } from '../lib/errors.js';
@@ -319,7 +320,11 @@ export function setupSocketHandlers(io: Server, agentManager: AgentManager) {
 
         agentManager.endStream(agentId);
       } catch (err: any) {
-        agentManager.errorStream(agentId, err.message);
+        if (isUserStopError(err)) {
+          agentManager.endStream(agentId, { stopped: true });
+        } else {
+          agentManager.errorStream(agentId, err.message);
+        }
       } finally {
         chatInFlight.delete(agentId);
       }

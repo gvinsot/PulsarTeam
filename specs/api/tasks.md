@@ -66,6 +66,9 @@ Move many tasks at once between boards/columns.
 
 ### POST `/api/tasks/:id/stop`
 Task-level stop. Clears the `actionRunning*` fields even if the executor agent has been recycled or no longer exists. Used as a fallback when the agent-level stop button does nothing (see commit `cf9d3a2`).
+Persists `executionStatus = stopped` before cancelling the local executor's native
+turn or interrupting its CLI. Native cancellation also ends pending tool waits and
+prevents delayed retries; it does not interrupt an unrelated run on that agent.
 
 ### PATCH `/api/tasks/:id/clear-stopped`
 Clear the `executionStatus = stopped` flag and reset the circuit breaker so the task is eligible for execution again. If the task was in `error`, it is set back to `active`.

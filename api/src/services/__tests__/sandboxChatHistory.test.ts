@@ -1,6 +1,8 @@
+import { deferred } from './helpers/deferred.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chatMethods } from '../agentManager/chat.js';
+import { statusMethods } from '../agentManager/status.js';
 
 function harness(rounds: any[][], terminal = false, runner = 'sandbox') {
   const agent: any = {
@@ -15,6 +17,11 @@ function harness(rounds: any[][], terminal = false, runner = 'sandbox') {
     agents: new Map([[agent.id, agent]]),
     abortControllers: new Map(),
     _chatLocks: new Map(),
+    _taskQueues: new Map(),
+    _haltAgentTasks: async () => {},
+    stopAgent: statusMethods.stopAgent,
+    addActionLog() {},
+    _isContextExceededError: () => false,
     setStatus: (_id: string, status: string) => {
       agent.status = status;
     },
@@ -102,6 +109,68 @@ test('sandbox history retains all streamed prose, tool progress and reasoning ac
   assert.match(entry.displayContent, /✓ read_file/);
   assert.equal(entry.thinking, 'Inspecting the files.\nThe file confirms it.');
   assert.equal(entry.nativeToolTrace.length, 1);
+});
+
+test('Stop releases a native turn waiting on a tool and suppresses its late output', async () => {
+  const { manager, agent } = harness([[toolCalls]]);
+  const entered = deferred<void>();
+  const finish = deferred<never[]>();
+  let output = '';
+  manager._processToolCalls = async (
+    _id: string,
+    _calls: unknown[],
+    callback: (s: string) => void
+  ) => {
+    entered.resolve();
+    const result = await finish.promise;
+    callback('late output');
+    return result;
+  };
+  const turn = manager.sendMessage(agent.id, 'Use tools', (s: string) => {
+    output += s;
+  });
+  await entered.promise;
+  manager.stopAgent(agent.id);
+  // The tool is still pending: stopping must not wait for its response.
+  await assert.rejects(turn, /Agent stopped by user/);
+  assert.equal(agent.status, 'idle');
+  assert.equal(manager._chatLocks.has(agent.id), false);
+  finish.resolve([]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(output, '');
+});
+
+test('Stop during a retry delay prevents a new model request', async () => {
+  const { manager, agent } = harness([]);
+  const retrying = deferred<void>();
+  let calls = 0;
+  manager._streamAndContinue = async () => {
+    calls++;
+    throw new Error('connection reset');
+  };
+  manager.addActionLog = () => retrying.resolve();
+  const turn = manager.sendMessage(agent.id, 'Hello', null);
+  await retrying.promise;
+  manager.stopAgent(agent.id);
+  await assert.rejects(turn, /Agent stopped by user/);
+  assert.equal(calls, 1);
+  assert.equal(agent.status, 'idle');
+});
+
+test('an SDK abort error is a user stop and cannot release a newer turn', async () => {
+  const { manager, agent } = harness([]);
+  manager._streamAndContinue = async () => {
+    manager.stopAgent(agent.id);
+    const next = new AbortController();
+    manager.abortControllers.set(agent.id, next);
+    manager._chatLocks.set(agent.id, 'next message');
+    agent.status = 'busy';
+    throw new DOMException('The operation was aborted', 'AbortError');
+  };
+  await assert.rejects(manager.sendMessage(agent.id, 'Hello', null), /Agent stopped by user/);
+  assert.equal(agent.status, 'busy');
+  assert.equal(manager._chatLocks.get(agent.id), 'next message');
+  assert.equal(manager.abortControllers.get(agent.id)?.signal.aborted, false);
 });
 
 test('tool-only sandbox turns retain their visible output even without a stream subscriber', async () => {

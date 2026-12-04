@@ -80,6 +80,10 @@ Clear the agent's structured action logs.
 
 ### POST `/api/agents/:id/stop`
 Cancel any in-flight execution.
+Native model and tool waits are released immediately. No remaining tools in the
+batch or delayed model retries run after Stop; late output is ignored. A tool
+already dispatched remotely may still finish its current operation. Chat clients
+receive a normal stream end for a user stop, rather than a stream error.
 
 ### POST `/api/agents/:id/handoff`
 Transfer the agent's current task to another agent with carried context.

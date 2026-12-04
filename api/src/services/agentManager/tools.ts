@@ -1,3 +1,4 @@
+import { throwIfStopped } from './cancellation.js';
 // ─── Tools: _processToolCalls ────────────────────────────────────────────────
 import { executeTool } from '../agentTools.js';
 import { toExecutionToolCall, type NativeToolCall } from '../nativeTools.js';
@@ -199,8 +200,10 @@ export const toolsMethods = {
     agentId: string,
     nativeToolCalls: NativeToolCall[],
     streamCallback: any,
-    depth: number = 0
+    depth: number = 0,
+    signal?: AbortSignal
   ): Promise<any[]> {
+    throwIfStopped(signal);
     const agent = this.agents.get(agentId);
     if (!agent) return [];
 
@@ -229,6 +232,7 @@ export const toolsMethods = {
         const providerType = agent.runner || (llmCfg.managesContext ? 'claudecode' : 'sandbox');
         const { getGitHubCredentialsForAgent } = await import('../../routes/github.js');
         const gitCreds = await getGitHubCredentialsForAgent(agentId, agent.boardId || null);
+        throwIfStopped(signal);
         const llmConfigForRunner = agent.llmConfigId || llmCfg.reasoningEffort ? llmCfg : null;
         this.executionManager.bindAgent(agentId, providerType, {
           ownerId: agent.ownerId || null,
@@ -259,6 +263,7 @@ export const toolsMethods = {
           `📦 [Execution] After ensureProject: hasEnvironment=${this.executionManager.hasEnvironment(agentId)}, provider=${providerType}`
         );
       } catch (err: any) {
+        throwIfStopped(signal);
         console.error(
           `⚠️  [Execution] Failed to ensure environment for ${agent.name}:`,
           err.message
@@ -268,6 +273,7 @@ export const toolsMethods = {
 
     const results: any[] = [];
     for (const call of toolCalls) {
+      throwIfStopped(signal);
       const resultStart = results.length;
       // Wall time of this call, stamped on its result(s) for the loop metrics
       // (loopMetrics.ts). Not sent to the model.
@@ -299,6 +305,7 @@ export const toolsMethods = {
         if (handler) {
           const ctx: HandlerCtx = { mgr: this, agent, agentId, call, streamCallback, dedup, depth };
           const r = await handler(ctx);
+          throwIfStopped(signal);
           if (r) results.push(r);
           continue;
         }
@@ -375,6 +382,7 @@ export const toolsMethods = {
             agentId
           );
 
+          throwIfStopped(signal);
           // Schedule code index re-indexation for file modifications
           if (
             result.success &&
@@ -459,6 +467,7 @@ export const toolsMethods = {
             }
           }
         } catch (err: any) {
+          throwIfStopped(signal);
           console.error(`❌ [Tool Crash] Agent "${agent.name}" — ${call.tool}: ${err.message}`);
 
           results.push({

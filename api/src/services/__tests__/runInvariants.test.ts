@@ -1,3 +1,4 @@
+import { deferred } from './helpers/deferred.js';
 /**
  * Workflow-engine invariants:
  *   I1 — an agent never has two active tasks: one live run per agent, enforced
@@ -14,6 +15,7 @@
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeTaskDbFake } from './helpers/taskDbFake.js';
+import { cancellable } from '../agentManager/cancellation.js';
 
 // Shrink the execution wait's real-time polling (read when agentManager/tasks
 // loads, below): with the production cadence the CLI drain test alone slept
@@ -541,6 +543,28 @@ test('a Stop persisted by another process ends the wait', async () => {
   assert.equal(await mgr._pollTaskVerdict('stopped-elsewhere', 'a task', 'code'), null);
   rows.get('stopped-elsewhere').executionStatus = 'stopped';
   assert.equal(await mgr._pollTaskVerdict('stopped-elsewhere', 'a task', 'code'), 'stopped');
+});
+
+test('task Stop cancels a pending native operation after persisting the stopped state', async () => {
+  const { mgr, ids } = await setup([{ name: 'Native', role: 'dev', runner: 'sandbox' }]);
+  const task = seed({
+    id: 'native-stop',
+    status: 'code',
+    actionRunning: true,
+    actionRunningAgentId: ids.Native,
+  });
+  const controller = new AbortController();
+  mgr.abortControllers.set(ids.Native, controller);
+  const pending = deferred<void>();
+  const turn = cancellable(controller.signal, () => pending.promise);
+  const stopped = assert.rejects(turn, /Agent stopped by user/);
+  controller.signal.addEventListener('abort', () => {
+    assert.equal(rows.get(task.id).executionStatus, 'stopped');
+    assert.equal(rows.get(task.id).actionRunning, false);
+  });
+  await stopTaskExecution(mgr, { ...task }, 'user');
+  await stopped;
+  pending.resolve();
 });
 
 test("stopping the sibling stack's task never interrupts this stack's terminal", async () => {
