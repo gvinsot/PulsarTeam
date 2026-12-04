@@ -8,6 +8,7 @@
 // deliberate per-surface differences these helpers must NOT erase.
 
 import { listingTaskText } from '../../lib/taskTrust.js';
+import type { TaskPlanItem, TaskPlanStatus } from './taskPlan.js';
 
 export const RECENT_TASKS_LIMIT = 3;
 export const TASK_TEXT_MAX_CHARS = 300;
@@ -100,4 +101,37 @@ export function relevantTasksSection(
     out += overflowHint(overflow);
   }
   return out;
+}
+
+const PLAN_STATUS_MARK: Record<TaskPlanStatus, string> = {
+  done: '[x]',
+  in_progress: '[>]',
+  pending: '[ ]',
+};
+
+/** One line per plan item: `1. [x] content`. */
+export function renderTaskPlan(items: TaskPlanItem[]): string {
+  return items
+    .map((item, index) => `${index + 1}. ${PLAN_STATUS_MARK[item.status]} ${item.content}`)
+    .join('\n');
+}
+
+export const TASK_PLAN_SECTION_HEADER = '--- Current Plan (todo_write) ---';
+
+/** The agent's plan for the task it is executing (agentManager/taskPlan.ts),
+ * re-injected on every turn so it survives history pruning and compaction.
+ * Without a plan, only a short hint that the tool exists. */
+export function taskPlanSection(items: TaskPlanItem[], inTask: boolean): string {
+  if (items.length === 0) {
+    return inTask
+      ? '\n\n--- Plan ---\nFor multi-step work, write your plan with the todo_write tool first and keep it updated as you go. It stays visible here across context compaction.'
+      : '';
+  }
+  return (
+    `\n\n${TASK_PLAN_SECTION_HEADER}\n` +
+    'Your own plan for the current task ([x] done, [>] in progress, [ ] pending). ' +
+    'It is authoritative even if earlier messages were compacted: do not redo [x] steps. ' +
+    'Update it with todo_write (send the WHOLE list) whenever a step starts or finishes.\n' +
+    renderTaskPlan(items)
+  );
 }

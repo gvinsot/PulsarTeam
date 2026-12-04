@@ -1,6 +1,16 @@
-import { MessageSquare, Cpu, Zap, FolderOpen, Crown, StopCircle, ShieldAlert } from 'lucide-react';
+import {
+  MessageSquare,
+  Cpu,
+  Zap,
+  FolderOpen,
+  Crown,
+  StopCircle,
+  ShieldAlert,
+  ListChecks,
+} from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Agent, AgentRunner, AgentStatusValue } from '../types';
+import { summarizeAgentPlan } from './agentPlan';
 
 const STATUS_STYLES: Record<AgentStatusValue, { dot: string; label: string; textColor: string }> = {
   idle: { dot: 'bg-emerald-500', label: 'Idle', textColor: 'text-emerald-400' },
@@ -53,6 +63,7 @@ export default function AgentCard({
     ? thinking.slice(-120) + (thinking.length > 120 ? '' : '')
     : null;
   const disabled = agent.enabled === false;
+  const plan = summarizeAgentPlan(agent.taskPlan);
   // No explicit LLM config → the agent uses the runner's built-in default model.
   const runnerLabel = agent.runner ? RUNNER_LABELS[agent.runner] : undefined;
   const usesRunnerDefaultLlm = !agent.llmConfigId && !!runnerLabel;
@@ -232,6 +243,20 @@ export default function AgentCard({
             <p className="text-[11px] text-dark-300 font-mono leading-relaxed line-clamp-2">
               {truncatedThinking}
             </p>
+          </div>
+        )}
+
+        {/* Plan (todo_write) */}
+        {plan && (
+          <div
+            className="mb-3 flex items-center gap-1.5 text-[11px] text-dark-300"
+            title={plan.checklist}
+          >
+            <ListChecks className="w-3 h-3 flex-shrink-0 text-indigo-400" />
+            <span className="text-indigo-400 font-medium flex-shrink-0">
+              Plan {plan.done}/{plan.total}
+            </span>
+            {plan.current && <span className="truncate">· {plan.current}</span>}
           </div>
         )}
 

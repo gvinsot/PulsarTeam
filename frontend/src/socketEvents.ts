@@ -21,6 +21,7 @@ export const WsEvents = {
   AGENT_HANDOFF: 'agent:handoff',
   AGENT_ASK: 'agent:ask',
   AGENT_ERROR_REPORT: 'agent:error:report',
+  AGENT_PLAN: 'agent:plan',
 
   // Tasks
   TASK_UPDATED: 'task:updated',

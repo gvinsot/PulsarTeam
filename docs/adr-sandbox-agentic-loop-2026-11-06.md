@@ -95,6 +95,11 @@ concernés : `isCliRunner(agent)` continue de court-circuiter la boucle native.
    `kill(command_id)`.
 10. **Plan persistant** : outil `todo_write(items)`, stocké sur l'agent par tâche
     et réinjecté dans le prompt système. Le plan survit à la compaction.
+    *Livré le 2026-12-04* : `agentManager/taskPlan.ts` (un seul emplacement
+    `agent.taskPlan`, clé `taskId`, `null` hors tâche), section « Current Plan »
+    ajoutée au message système dans `sendMessage` (rafraîchie après un tour
+    `todo_write`), rappel dans les `[SYSTEM REMINDER]`, purge du plan d'une autre
+    tâche au démarrage d'un run, événement WebSocket `agent:plan`.
 
 ### Lot 4 — Garde-fous de complétion et infrastructure (P10)
 

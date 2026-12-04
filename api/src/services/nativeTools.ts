@@ -95,6 +95,33 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
     'Run a shell command in the current project directory. The result starts with `exit_code=N` (0 = success, non-zero = the command failed, even when it printed output) and the JSON carries `exit_code` and `truncated` (output capped at 10,000 chars). Always check exit_code before assuming a build or test passed.',
     object({ command: string('Shell command to run.') }, ['command'])
   ),
+  tool(
+    'todo_write',
+    'Write your plan for the current task as a checklist. Each call REPLACES the whole list, so always send every item with its current status. ' +
+      'Use it at the start of any multi-step task, then again whenever a step starts or finishes (keep one step in_progress). ' +
+      'The plan is shown in your system prompt on every turn of this task, even after the conversation is compacted, so it is how you remember what is done. ' +
+      'Send an empty list to clear it.',
+    object(
+      {
+        items: {
+          type: 'array',
+          description: 'The complete plan, in order.',
+          items: object(
+            {
+              content: string('What the step does, in one short sentence.'),
+              status: {
+                type: 'string',
+                enum: ['pending', 'in_progress', 'done'],
+                description: 'Step status.',
+              },
+            },
+            ['content', 'status']
+          ),
+        },
+      },
+      ['items']
+    )
+  ),
   tool('list_my_tasks', "List this agent's current tasks and their statuses.", object({})),
   tool(
     'update_task',

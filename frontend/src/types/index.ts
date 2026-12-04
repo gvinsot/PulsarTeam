@@ -127,6 +127,8 @@ export type {
   AgentToolHookRule,
   AgentToolHooks,
   AgentProjectContext,
+  AgentTaskPlanItem,
+  AgentTaskPlan,
   Agent,
   AgentStatusActiveTask,
   AgentStatus,

@@ -39,6 +39,9 @@ mock.module('../database.js', {
     getAgentSkillById: async () => null,
     saveAgentSkill: async () => {},
     deleteAgentSkillFromDb: async () => {},
+    // agentManager/taskPlan.js (todo_write handler); never called here.
+    getActiveTaskForExecutor: async () => null,
+    getTaskByActionRunningAgent: async () => null,
     // lib/agentScope.js → lib/boardAccess.js
     getBoardsByUser: async (userId: string) => (userId === 'user-1' ? [BOARD_A] : []),
     // the board-scoped repo list the agent surfaces must use…

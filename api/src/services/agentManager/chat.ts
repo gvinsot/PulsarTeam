@@ -45,7 +45,9 @@ import {
   relevantTasksSection,
   byRecency,
   RECENT_TASKS_LIMIT,
+  taskPlanSection,
 } from './promptSections.js';
+import { currentTaskPlan } from './taskPlan.js';
 
 /** _safeMaxTokens never goes below this, even when the window is full. */
 const OUTPUT_FLOOR_TOKENS = 1024;
@@ -251,6 +253,20 @@ export const chatMethods = {
       streamCallback,
       images
     );
+    // The task plan (todo_write) is part of the system prompt, not of the
+    // history, so pruning and compaction never drop it. It is added here, once
+    // the executing task is known, and refreshed after a todo_write round below.
+    const applyTaskPlan = () => {
+      const systemIdx = messages.findIndex((m: any) => m.role === 'system');
+      if (systemIdx < 0 || isCliRunner(agent)) return;
+      messages[systemIdx] = {
+        ...messages[systemIdx],
+        content:
+          systemContent +
+          taskPlanSection(currentTaskPlan(agent, activeTaskId), Boolean(activeTaskId)),
+      };
+    };
+    applyTaskPlan();
 
     const historyEntry: any = {
       role: 'user',
@@ -405,6 +421,7 @@ export const chatMethods = {
 
         const hasTerminal = toolResults.some((result: any) => result.isTerminal);
         if (hasTerminal) break;
+        if (toolResults.some((r: any) => r.tool === 'todo_write' && r.success)) applyTaskPlan();
 
         const resultSizes: string[] = [];
         for (const { call, result, content, bounded } of roundResults) {
@@ -1241,6 +1258,8 @@ export const chatMethods = {
     // Active started task this agent is executing. getActiveTaskForExecutor
     // covers assignee/owner (incl. cross-agent assignments); the action_running
     // flag is the fallback for delegated executions where the executor differs.
+    // Keep in sync with resolveExecutingTaskId (taskPlan.ts): todo_write keys
+    // the plan with it, and the plan is shown for activeTaskId below.
     let activeTask: any = await getActiveTaskForExecutor(agentId);
     if (!activeTask) {
       const running = await getTaskByActionRunningAgent(agentId);

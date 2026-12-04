@@ -3,6 +3,7 @@ import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
 import type { RunnerHardware } from '../../lib/runnerHardware.js';
 import { waitForProjectSwitch } from './crud.js';
 import { projectRulesSection } from '../projectRules.js';
+import { clearStaleTaskPlan, taskPlanReminder } from './taskPlan.js';
 import { isAgentBusy, isTaskRunning, reserveAgentForTask } from '../workflow/agentSelector.js';
 import {
   claimRun,
@@ -2091,7 +2092,7 @@ export const tasksMethods = {
         `🔔 [Execution] Reminding "${executorName}" to complete task (attempt ${reminded}/${MAX_REMINDERS})`
       );
 
-      const reminderPrompt = `[SYSTEM REMINDER] You have an active task that is not yet complete:\n"${taskText.slice(0, 300)}"\n\nPlease finish your work on this task. When you are done, you MUST use the native update_task tool with the task ID, final column, and summary. Moving it to the final column with a summary signals completion.\n\nIf you have already finished all the work, use update_task now to move the task to its final column with a summary of what was accomplished.`;
+      const reminderPrompt = `[SYSTEM REMINDER] You have an active task that is not yet complete:\n"${taskText.slice(0, 300)}"${taskPlanReminder(currentExecutor, taskId)}\n\nPlease finish your work on this task. When you are done, you MUST use the native update_task tool with the task ID, final column, and summary. Moving it to the final column with a summary signals completion.\n\nIf you have already finished all the work, use update_task now to move the task to its final column with a summary of what was accomplished.`;
       await this._sendPromptStreamed(executorId, currentExecutor, reminderPrompt, {
         terminalDriven,
         label: 'Reminder',
@@ -2431,6 +2432,19 @@ export const tasksMethods = {
         startMsgIdx = executor.conversationHistory.length;
         executionStartedAt = new Date().toISOString();
 
+        // A plan written for another task (or in chat) is not this task's plan.
+        // The prompt already hides it (keyed by task id); dropping it also
+        // clears it from the UI. Re-running the SAME task keeps its plan.
+        if (clearStaleTaskPlan(executor, task.id)) {
+          await saveAgent(executor);
+          this._emit('agent:plan', {
+            agentId: executorId,
+            taskId: task.id,
+            items: [],
+            updatedAt: null,
+          });
+        }
+
         // Check if the agent already started working on this task (has the task
         // text in its conversation history).  If so, send a continuation nudge
         // instead of the original message, which would cause a full reasoning reset.
@@ -2446,7 +2460,7 @@ export const tasksMethods = {
               msg.content.includes(taskPrefix)
           );
         const messageToSend = alreadySent
-          ? `[SYSTEM REMINDER] You have an active task that needs to be completed:\n${taskContentForPrompt(task, 300)}\n\nContinue where you left off. When you are done, use the native update_task tool with the task ID, final column, and summary to complete it.`
+          ? `[SYSTEM REMINDER] You have an active task that needs to be completed:\n${taskContentForPrompt(task, 300)}${taskPlanReminder(executor, task.id)}\n\nContinue where you left off. When you are done, use the native update_task tool with the task ID, final column, and summary to complete it.`
           : `Task ID: ${task.id}\n\n${taskContentForPrompt(task)}${await projectRulesSection(task)}`;
 
         // Snapshot the repo HEAD(s) before the run: the wait-loop sweep and the

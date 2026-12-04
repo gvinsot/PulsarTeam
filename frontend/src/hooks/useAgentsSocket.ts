@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import { connectSocket, getSocket } from '../socket';
 import { WsEvents } from '../socketEvents';
-import type { Agent, ShowToastFn } from '../types';
+import type { Agent, AgentTaskPlan, ShowToastFn } from '../types';
 import { createChatStreamLifecycle } from './chatStreamLifecycle';
 
 const SOCKET_EVENTS = [
@@ -19,6 +19,7 @@ const SOCKET_EVENTS = [
   WsEvents.STREAM_RESUME,
   WsEvents.AGENT_ERROR_REPORT,
   WsEvents.AGENT_HANDOFF,
+  WsEvents.AGENT_PLAN,
 ];
 
 // Returns `obj` unchanged (same reference — lets React bail out of the
@@ -121,6 +122,16 @@ export function useAgentsSocket(showToastRef: MutableRefObject<ShowToastFn>) {
       // card doesn't keep showing "busy" after the agent has finished.
       if (status !== 'busy') clearThinking(id);
       lifecycle.status(id, status);
+    });
+
+    // The plan arrives before the (debounced) agent:updated that carries it.
+    sock.on(WsEvents.AGENT_PLAN, ({ agentId, taskId, items, updatedAt }) => {
+      const taskPlan: AgentTaskPlan = {
+        taskId: taskId ?? null,
+        items: Array.isArray(items) ? items : [],
+        updatedAt: updatedAt ?? null,
+      };
+      setAgents(prev => prev.map(a => (a.id === agentId ? { ...a, taskPlan } : a)));
     });
 
     sock.on(WsEvents.AGENT_THINKING, ({ agentId, thinking }) => {

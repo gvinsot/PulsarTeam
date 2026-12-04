@@ -39,6 +39,7 @@ Events are split into:
 | `agent:handoff:error` | `{ ... }` | Handoff failed. |
 | `agent:ask` | `{ agentId, question }` | The agent is asking the user a question. |
 | `agent:error:report` | `{ agentName, description, isSystemError }` | Agent reported an error; clients display a toast (12 s). |
+| `agent:plan` | `{ agentId, taskId, items: [{ content, status }], updatedAt }` | The agent's plan (`todo_write` native tool) changed; `items: []` means it was cleared (a new task started). Clients patch `agent.taskPlan` and show progress on the agent card. |
 
 ### Tasks
 | Event | Payload | Effect |

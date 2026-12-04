@@ -34,6 +34,13 @@ import {
   type TaskComment,
   type TaskCommentAuthorType,
 } from '../../../lib/taskComments.js';
+import {
+  normalizeTodoItems,
+  resolveExecutingTaskId,
+  setTaskPlan,
+  taskPlanProgress,
+} from '../taskPlan.js';
+import { renderTaskPlan } from '../promptSections.js';
 
 export interface HandlerCtx {
   mgr: any;
@@ -1143,7 +1150,44 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
   }
 };
 
+// ── todo_write(items) ──
+// Replaces the agent's plan for the task it is executing (agentManager/taskPlan.ts).
+// The plan is persisted with the agent and re-injected into the system prompt
+// on every turn of that task, so it survives pruning and compaction.
+const handleTodoWrite: ToolHandler = async ({ mgr, agent, agentId, call, streamCallback }) => {
+  const parsed = normalizeTodoItems(call.nativeArguments?.items);
+  if (!parsed.ok) {
+    return { tool: 'todo_write', args: call.args, success: false, error: parsed.error };
+  }
+  const taskId = await resolveExecutingTaskId(agentId);
+  const plan = setTaskPlan(agent, taskId, parsed.items);
+  await saveAgent(agent);
+  mgr._emit('agent:plan', {
+    agentId,
+    taskId: plan.taskId,
+    items: plan.items,
+    updatedAt: plan.updatedAt,
+  });
+  if (streamCallback) {
+    streamCallback(
+      plan.items.length > 0
+        ? `\n📝 Plan updated (${taskPlanProgress(plan.items)})\n`
+        : '\n📝 Plan cleared\n'
+    );
+  }
+  return {
+    tool: 'todo_write',
+    args: call.args,
+    success: true,
+    result:
+      plan.items.length > 0
+        ? `Plan saved (${taskPlanProgress(plan.items)}):\n${renderTaskPlan(plan.items)}`
+        : 'Plan cleared.',
+  };
+};
+
 export const HANDLERS: Record<string, ToolHandler> = {
+  todo_write: handleTodoWrite,
   report_error: handleReportError,
   update_task: handleUpdateTask,
   move_task_to_board: handleMoveTaskToBoard,

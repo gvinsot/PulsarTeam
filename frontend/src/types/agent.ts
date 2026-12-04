@@ -359,6 +359,9 @@ export interface Agent {
   id: string;
   /** Runtime warning when the latest database save failed. */
   persistenceError?: string;
+  /** The agent's own plan (`todo_write` native tool), keyed by the task it was
+   *  written for (api agentManager/taskPlan.ts). Absent until the first call. */
+  taskPlan?: AgentTaskPlan | null;
   batchId: string | null;
   /** 1-based member index; set on convertToBatch. */
   batchIndex: number | null;
@@ -685,4 +688,18 @@ export interface OrphanAgentOwnerResult {
    * standalone agent.
    */
   affected: number;
+}
+
+/** One step of an agent's plan (`todo_write`). */
+export interface AgentTaskPlanItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'done';
+}
+
+/** api agentManager/taskPlan.ts TaskPlan; also the `agent:plan` payload body. */
+export interface AgentTaskPlan {
+  /** Task the plan belongs to; null = written in a direct chat. */
+  taskId: string | null;
+  items: AgentTaskPlanItem[];
+  updatedAt: string | null;
 }
