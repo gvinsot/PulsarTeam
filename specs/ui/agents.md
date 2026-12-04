@@ -179,3 +179,15 @@ is task → agent → LLM config → model default; `none` is an explicit value 
 from inheritance. Changing this setting applies on the next execution turn and can
 relaunch a terminal-driven CLI when the requested effort differs. The available
 levels are model/runner dependent (see `specs/api/budget-and-llm.md`).
+
+### Max tool rounds and loop detection
+
+Settings exposes "Max tool rounds per turn" (`agent.maxToolRounds`, 5–200, empty =
+40): the budget of the native tool loop of sandbox agents. Independently, the loop
+detection (`api/src/services/agentManager/loopGuard.ts`) fingerprints every call
+(tool + normalized arguments) and every error. At the 3rd identical call or error
+it injects a re-framing message (what was tried, change approach or call
+`report_error`); if the repetition continues the turn ends like the round budget
+(tool-free final report, resumable `tool-budget` interruption, `stopReason: 'loop'`
+on the history entry). Detections are logged as `warning` action logs and counted
+in the task loop metrics (`loopNudges`, `loopStops`).

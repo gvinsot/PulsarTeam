@@ -80,6 +80,10 @@ export interface LoopTurnMetrics {
   peakToolContextShare: number;
   /** Loop lots enabled (AGENT_LOOP_V2_LOT{n}); [] = baseline. */
   lots: number[];
+  /** Re-framing messages injected by the loop guard (loopGuard.ts). Absent on older entries. */
+  loopNudges?: number;
+  /** The loop guard ended this turn (repetition continued after the warning). */
+  loopStopped?: boolean;
 }
 
 /** Per-task summary served by the API. */
@@ -99,6 +103,9 @@ export interface TaskLoopMetrics {
   peakToolContextShare: number;
   toolBudgetHits: number;
   errorTurns: number;
+  /** Loop guard: re-framing messages sent, and turns it ended. */
+  loopNudges: number;
+  loopStops: number;
   byTool: Array<ToolAggregate & { name: string; avgMs: number; errorRate: number }>;
   /** Distinct lot sets seen, e.g. [[]] for a pure baseline. */
   lots: number[][];
@@ -209,6 +216,8 @@ export class LoopMetricsRecorder {
   private readonly tools: Record<string, ToolAggregate> = {};
   private lastShare = 0;
   private peakShare = 0;
+  private loopNudges = 0;
+  private loopStopped = false;
 
   constructor(
     private readonly agent: { id: string; name: string },
@@ -227,6 +236,12 @@ export class LoopMetricsRecorder {
     const share = toolContextShare(messages);
     this.lastShare = share;
     if (share > this.peakShare) this.peakShare = share;
+  }
+
+  /** The loop guard re-framed the model ('nudge') or ended the turn ('stop'). */
+  recordLoopDetection(action: 'nudge' | 'stop'): void {
+    if (action === 'nudge') this.loopNudges++;
+    else this.loopStopped = true;
   }
 
   recordToolRound(): void {
@@ -277,6 +292,8 @@ export class LoopMetricsRecorder {
       toolContextShare: round3(this.lastShare),
       peakToolContextShare: round3(this.peakShare),
       lots: this.lots,
+      ...(this.loopNudges > 0 ? { loopNudges: this.loopNudges } : {}),
+      ...(this.loopStopped ? { loopStopped: true } : {}),
     };
   }
 }
@@ -345,6 +362,8 @@ export function summarizeLoopMetrics(history: unknown): TaskLoopMetrics {
     peakToolContextShare: 0,
     toolBudgetHits: 0,
     errorTurns: 0,
+    loopNudges: 0,
+    loopStops: 0,
     byTool: [],
     lots: [],
     firstAt: turns[0]?.at ?? null,
@@ -355,6 +374,8 @@ export function summarizeLoopMetrics(history: unknown): TaskLoopMetrics {
     if (t.reminder) s.reminders++;
     if (t.outcome === 'tool-budget') s.toolBudgetHits++;
     if (t.outcome === 'error') s.errorTurns++;
+    s.loopNudges += num(t.loopNudges);
+    if (t.loopStopped) s.loopStops++;
     s.llmCalls += num(t.llmCalls);
     s.toolRounds += num(t.toolRounds);
     s.toolCalls += num(t.toolCallCount);

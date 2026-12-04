@@ -80,7 +80,12 @@ export default function TaskLoopMetrics({ taskId, refreshKey }: TaskLoopMetricsP
           icon={Activity}
           label="Turns"
           value={String(metrics.turns)}
-          sub={`${metrics.llmCalls} model calls · ${metrics.toolRounds} tool rounds`}
+          sub={
+            `${metrics.llmCalls} model calls · ${metrics.toolRounds} tool rounds` +
+            (metrics.loopNudges || metrics.loopStops
+              ? ` · ${metrics.loopNudges || 0} loop warnings, ${metrics.loopStops || 0} stopped`
+              : '')
+          }
         />
         <Tile
           icon={Wrench}

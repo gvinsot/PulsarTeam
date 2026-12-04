@@ -121,7 +121,11 @@ test('a failed final summary still persists a resumable turn and flags workflows
   ) => {
     if (options?.toolsEnabled === false) throw new Error('upstream disconnected');
     return response('', [
-      { id: `read_${calls.length}`, name: 'read_file', arguments: { path: 'a.ts' } },
+      {
+        id: `read_${calls.length}`,
+        name: 'read_file',
+        arguments: { path: `a-${calls.length}.ts` },
+      },
     ]);
   };
   await assert.rejects(
@@ -168,7 +172,11 @@ test('an empty final summary leaves a visible fallback and a resumable trace', a
   ) => {
     if (options?.toolsEnabled === false) return response('');
     return response('', [
-      { id: `read_${calls.length}`, name: 'read_file', arguments: { path: 'a.ts' } },
+      {
+        id: `read_${calls.length}`,
+        name: 'read_file',
+        arguments: { path: `a-${calls.length}.ts` },
+      },
     ]);
   };
   const result = await manager.sendMessage(agent.id, 'Audit', () => {});

@@ -6,6 +6,7 @@ import {
   replayNativeToolHistory,
   interruptedWorkflowHistory,
   TOOL_BUDGET_NOTICE,
+  LOOP_STOP_NOTICE,
   ToolBudgetReachedError,
   DEFAULT_CONTEXT_TOKENS,
   toolResultMaxChars,
@@ -29,6 +30,9 @@ import {
 } from '../database.js';
 import { getAgentRunningTaskId } from '../workflow/agentSelector.js';
 import { NATIVE_TOOL_DEFINITIONS, type NativeToolCall } from '../nativeTools.js';
+import { LoopGuard, resolveMaxToolRounds, type LoopObservation } from './loopGuard.js';
+
+type LoopResult = LoopObservation['result'];
 import { LoopMetricsRecorder, toolCallMetric, type LoopTurnMetrics } from './loopMetrics.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
 import { getGitHubCredentialsForAgent } from '../../routes/github.js';
@@ -360,9 +364,13 @@ export const chatMethods = {
       const nativeToolTrace: any[] = [];
       // One round = one assistant turn asking for tools. Keep the runaway
       // guard, but reserve a tool-free conclusion rather than silently exiting.
-      const MAX_NATIVE_TOOL_ROUNDS = 40;
+      // Per agent (agent.maxToolRounds, Settings tab), 40 by default.
+      const MAX_NATIVE_TOOL_ROUNDS = resolveMaxToolRounds(agent.maxToolRounds);
       let nativeToolRound = 0;
       let toolBudgetReached = false;
+      // Same call / same error ×3 → re-framing message; more → end the turn (loopGuard.ts).
+      const loopGuard = new LoopGuard();
+      let loopStopped = false;
       while (!isCliRunner(agent) && streamResult.toolCalls.length > 0) {
         nativeToolRound++;
         loopMetrics?.recordToolRound();
@@ -456,7 +464,35 @@ export const chatMethods = {
           );
         }
 
-        if (nativeToolRound === MAX_NATIVE_TOOL_ROUNDS - 5) {
+        const loopVerdict = loopGuard.observeRound(
+          roundResults.map(({ call, result }: { call: NativeToolCall; result: LoopResult }) => ({
+            name: call.name,
+            arguments: call.arguments,
+            result,
+          }))
+        );
+        if (loopVerdict.action !== 'none') {
+          const what = loopVerdict.repeats.map(r => `${r.kind}×${r.count} ${r.label}`).join(' | ');
+          console.warn(
+            `🔁 [LoopGuard] "${agent.name}" round ${nativeToolRound}: ${loopVerdict.action === 'nudge' ? 're-framing' : 'ending turn'} — ${what}`
+          );
+          loopMetrics?.recordLoopDetection(loopVerdict.action);
+          void this.addActionLog(
+            id,
+            'warning',
+            loopVerdict.action === 'nudge'
+              ? 'Loop detected — re-framing message sent'
+              : 'Loop continued after warning — turn ended',
+            what
+          );
+          if (loopVerdict.action === 'nudge') {
+            messages.push({ role: 'user', content: loopVerdict.message });
+          } else {
+            loopStopped = true;
+          }
+        }
+
+        if (!loopStopped && nativeToolRound === MAX_NATIVE_TOOL_ROUNDS - 5) {
           messages.push({
             role: 'user',
             content:
@@ -466,15 +502,22 @@ export const chatMethods = {
           });
         }
 
-        if (nativeToolRound === MAX_NATIVE_TOOL_ROUNDS) {
+        if (loopStopped || nativeToolRound >= MAX_NATIVE_TOOL_ROUNDS) {
+          // A loop stop ends the turn exactly like the round budget: tool-free
+          // final report, resumable 'tool-budget' interruption.
           toolBudgetReached = true;
-          console.warn(`⚠️ [Tools] "${agent.name}": tool limit reached — requesting final summary`);
-          fullResponse += TOOL_BUDGET_NOTICE;
-          streamCallback?.(TOOL_BUDGET_NOTICE);
+          console.warn(
+            `⚠️ [Tools] "${agent.name}": ${loopStopped ? 'repetition loop' : `tool limit (${MAX_NATIVE_TOOL_ROUNDS} rounds)`} reached — requesting final summary`
+          );
+          const notice = loopStopped ? LOOP_STOP_NOTICE : TOOL_BUDGET_NOTICE;
+          fullResponse += notice;
+          streamCallback?.(notice);
           messages.push({
             role: 'user',
             content:
-              'The tool limit has been reached. No more tools are available in this turn. ' +
+              (loopStopped && loopVerdict.action === 'stop'
+                ? `${loopVerdict.message} `
+                : 'The tool limit has been reached. No more tools are available in this turn. ') +
               "Write a final progress report in the user's language using the results above: " +
               'findings, completed checks, unchecked items, blockers and precise next steps. ' +
               'The work is incomplete and will need a continuation. Do not claim success, ' +
@@ -538,6 +581,7 @@ export const chatMethods = {
       if (thinking.trim()) assistantEntry.thinking = thinking;
       if (nativeToolTrace.length > 0) assistantEntry.nativeToolTrace = nativeToolTrace;
       if (toolBudgetReached) assistantEntry.interruption = 'tool-budget';
+      if (loopStopped) assistantEntry.stopReason = 'loop';
       if (messageMeta?.type === 'workflow-action') {
         assistantEntry.taskId = messageMeta.taskId;
         assistantEntry.workflowMode = messageMeta.mode;

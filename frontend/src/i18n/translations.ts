@@ -1,6 +1,11 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'maxToolRounds.label': { en: 'Max tool rounds per turn', fr: 'Tours d’outils max par tour' },
+  'maxToolRounds.hint': {
+    en: 'Native tool loop budget (5–200, empty = 40). A repeated call or error is also stopped by loop detection.',
+    fr: 'Budget de la boucle d’outils native (5–200, vide = 40). Un appel ou une erreur répétés sont aussi arrêtés par la détection de boucle.',
+  },
   'effort.label': { en: 'Reasoning effort', fr: 'Effort de raisonnement' },
   'effort.inherit.model': { en: 'Model default', fr: 'Défaut du modèle' },
   'effort.inherit.agent': { en: 'Inherit from LLM config', fr: 'Hériter de la configuration LLM' },

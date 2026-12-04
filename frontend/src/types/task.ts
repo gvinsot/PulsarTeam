@@ -300,6 +300,9 @@ export interface TaskLoopMetrics {
   peakToolContextShare: number;
   toolBudgetHits: number;
   errorTurns: number;
+  /** Loop guard re-framing messages / turns it ended (absent from older APIs). */
+  loopNudges?: number;
+  loopStops?: number;
   byTool: TaskLoopToolStats[];
   lots: number[][];
   firstAt: string | null;

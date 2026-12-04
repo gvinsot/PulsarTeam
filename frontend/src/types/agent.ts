@@ -435,6 +435,8 @@ export interface Agent {
   isVoice: boolean;
   isReasoning: boolean;
   reasoningEffort?: import('./reasoningEffort').ReasoningEffort | null;
+  /** Native tool loop round budget; null/absent = 40. */
+  maxToolRounds?: number | null;
   /** OpenAI realtime voice id, default 'alloy'; zod is an open string. */
   voice: string;
   /** null for non-voice agents. */

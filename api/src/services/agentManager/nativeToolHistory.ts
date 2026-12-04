@@ -9,6 +9,9 @@ export class ToolBudgetReachedError extends Error {
 export const TOOL_BUDGET_NOTICE =
   '\n\n⚠️ Limite atteinte — travail à poursuivre. Les résultats des outils sont conservés pour la reprise.\n\n';
 
+export const LOOP_STOP_NOTICE =
+  '\n\n🔁 Boucle détectée — même appel ou même erreur répétés après un avertissement. Tour arrêté ; les résultats des outils sont conservés pour la reprise.\n\n';
+
 /** Context assumed when the LLM config leaves contextLength unset (0). */
 export const DEFAULT_CONTEXT_TOKENS = 131072;
 

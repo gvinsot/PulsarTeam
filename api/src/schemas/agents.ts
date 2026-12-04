@@ -12,6 +12,8 @@ export const createAgentSchema = z.object({
   apiKey: z.string().max(500).optional(),
   instructions: z.string().max(50000).optional(),
   reasoningEffort: reasoningEffortSchema.nullable().optional(),
+  // Native tool loop round budget (agentManager/loopGuard.ts); null = default 40.
+  maxToolRounds: z.number().int().min(5).max(200).nullable().optional(),
   temperature: z.number().min(0).max(2).nullable().optional(),
   maxTokens: z.number().int().min(1).max(1000000).optional(),
   contextLength: z.number().int().min(0).optional(),

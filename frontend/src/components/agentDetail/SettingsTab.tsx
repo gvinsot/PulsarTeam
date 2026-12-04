@@ -1,4 +1,6 @@
 import ReasoningEffortSelect from '../ReasoningEffortSelect';
+import MaxToolRoundsInput from '../MaxToolRoundsInput';
+import { parseMaxToolRounds } from '../../types/maxToolRounds';
 import type { ReasoningEffort } from '../../types/reasoningEffort';
 import { isRealtimeLlm, isChatModel, voiceOptions, selectedVoice } from '../../utils/llmConfig';
 import { useState, useEffect } from 'react';
@@ -60,6 +62,8 @@ interface SettingsForm {
   description?: string;
   llmConfigId: string;
   reasoningEffort: ReasoningEffort | null;
+  /** Text of the number input; '' = default (40). */
+  maxToolRounds: string;
   icon?: string;
   color?: string;
   project: string;
@@ -98,6 +102,7 @@ export default function SettingsTab({
     description: agent.description,
     llmConfigId: agent.llmConfigId || '',
     reasoningEffort: agent.reasoningEffort ?? null,
+    maxToolRounds: agent.maxToolRounds != null ? String(agent.maxToolRounds) : '',
     icon: agent.icon,
     color: agent.color,
     project: agent.project || '',
@@ -158,6 +163,7 @@ export default function SettingsTab({
       description: agent.description,
       llmConfigId: agent.llmConfigId || '',
       reasoningEffort: agent.reasoningEffort ?? null,
+      maxToolRounds: agent.maxToolRounds != null ? String(agent.maxToolRounds) : '',
       icon: agent.icon,
       color: agent.color,
       project: agent.project || '',
@@ -242,6 +248,7 @@ export default function SettingsTab({
             ? parseFloat(String(form.costPerOutputToken)) || null
             : null,
         llmConfigId: form.llmConfigId || null,
+        maxToolRounds: parseMaxToolRounds(form.maxToolRounds),
         boardId: form.boardId || null,
         // "Auto" resolves to a concrete runner so the backend (which rejects null/empty) accepts it.
         runner: form.runner || resolveAutoRunner(form.llmConfigId),
@@ -387,6 +394,10 @@ export default function SettingsTab({
         scope="agent"
         value={form.reasoningEffort}
         onChange={value => updateField('reasoningEffort', value)}
+      />
+      <MaxToolRoundsInput
+        value={form.maxToolRounds}
+        onChange={value => updateField('maxToolRounds', value)}
       />
       <div className="grid grid-cols-2 gap-3">
         <div className="col-span-2">
