@@ -1,0 +1,260 @@
+"""Native file API (/fs/*): fs_ops helper + routes_fs subprocess plumbing."""
+
+import asyncio
+import base64
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+import fs_ops  # noqa: E402
+from routes_fs import _restricted_paths, run_fs_helper  # noqa: E402
+
+
+@pytest.fixture
+def ws(tmp_path):
+    root = tmp_path / "projects" / "repo"
+    root.mkdir(parents=True)
+    (tmp_path / "secret.txt").write_text("TOP SECRET")
+    return root
+
+
+def call(root, op, restricted=None, **args):
+    return fs_ops.run({"op": op, "root": str(root), "restricted": restricted or [], "args": args})
+
+
+def code(res):
+    assert res["ok"] is False, res
+    return res["error"]["code"]
+
+
+# ── Paths with spaces, quotes, unicode ───────────────────────────────────────
+
+WEIRD_NAMES = [
+    "dir with spaces/file name.txt",
+    "quotes/it's \"quoted\".md",
+    "unicode/résumé — 日本語 🚀.txt",
+    "shell/$(touch pwned); `id` | rm -rf x.txt",
+    "-leading-dash.txt",
+]
+
+
+@pytest.mark.parametrize("name", WEIRD_NAMES)
+def test_write_read_edit_roundtrip_with_weird_paths(ws, name):
+    content = "héllo 'world' \"x\"\nline2 ✓\n"
+    res = call(ws, "write", path=name, content=content)
+    assert res["ok"], res
+    assert (ws / name).read_text(encoding="utf-8") == content
+    assert call(ws, "read", path=name)["content"] == content
+
+    edited = call(ws, "edit", path=name, old_string="line2 ✓", new_string="ligne 2 ✔")
+    assert edited["ok"] and edited["replacements"] == 1
+    assert "+ligne 2 ✔" in edited["diff"]
+    assert (ws / name).read_text(encoding="utf-8").endswith("ligne 2 ✔\n")
+    assert not (ws.parent.parent / "pwned").exists()
+
+    listing = call(ws, "list", path=os.path.dirname(name) or ".")
+    assert os.path.basename(name) in listing["entries"]
+    assert call(ws, "grep", query="ligne 2", include="*")["matches"][0]["path"] == "./" + name
+
+
+# ── Confinement ──────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("path", [
+    "../secret.txt", "../../secret.txt", "a/../../secret.txt", "/etc/passwd", "..",
+])
+def test_traversal_is_rejected(ws, path):
+    for op, extra in (("read", {}), ("write", {"content": "x"}), ("list", {}),
+                      ("edit", {"old_string": "a", "new_string": "b"})):
+        assert code(call(ws, op, path=path, **extra)) == "PATH_FORBIDDEN", (op, path)
+    assert (ws.parent.parent / "secret.txt").read_text() == "TOP SECRET"
+
+
+def test_symlink_escapes_are_rejected(ws):
+    outside = ws.parent.parent / "secret.txt"
+    (ws / "link.txt").symlink_to(outside)
+    (ws / "linkdir").symlink_to(ws.parent.parent)
+    (ws / "dangling").symlink_to(ws.parent.parent / "new-file")
+    assert code(call(ws, "read", path="link.txt")) == "PATH_FORBIDDEN"
+    assert code(call(ws, "write", path="link.txt", content="pwn")) == "PATH_FORBIDDEN"
+    assert code(call(ws, "read", path="linkdir/secret.txt")) == "PATH_FORBIDDEN"
+    assert code(call(ws, "write", path="linkdir/x", content="pwn")) == "PATH_FORBIDDEN"
+    assert code(call(ws, "write", path="dangling", content="pwn")) == "PATH_FORBIDDEN"
+    assert outside.read_text() == "TOP SECRET"
+    assert not (ws.parent.parent / "new-file").exists()
+    # grep and glob do not descend into the outside link either.
+    assert call(ws, "grep", query="SECRET")["matches"] == []
+    assert "linkdir/secret.txt" not in call(ws, "glob", pattern="**/*.txt")["matches"]
+
+
+def test_symlink_inside_workspace_is_followed(ws):
+    (ws / "real.txt").write_text("a\n")
+    (ws / "alias.txt").symlink_to(ws / "real.txt")
+    assert call(ws, "read", path="alias.txt")["content"] == "a\n"
+    assert call(ws, "edit", path="alias.txt", old_string="a", new_string="b")["ok"]
+    assert (ws / "alias.txt").is_symlink()  # the rename targets the real file
+    assert (ws / "real.txt").read_text() == "b\n"
+
+
+def test_restricted_paths(ws):
+    (ws / "private").mkdir()
+    (ws / "private" / "k").write_text("x")
+    restricted = [str(ws / "private")]
+    assert code(call(ws, "read", restricted, path="private/k")) == "PATH_FORBIDDEN"
+    assert _restricted_paths('{"filesystem": {"restrictedPaths": ["/a", 3]}}') == ["/a"]
+    assert _restricted_paths("not json") == []
+
+
+# ── Typed errors ─────────────────────────────────────────────────────────────
+
+def test_typed_errors(ws, monkeypatch):
+    (ws / "d").mkdir()
+    (ws / "bin").write_bytes(b"\x00\x01\x02")
+    (ws / "f.txt").write_text("foo foo\n")
+    assert code(call(ws, "read", path="missing.txt")) == "NOT_FOUND"
+    assert code(call(ws, "list", path="missing")) == "NOT_FOUND"
+    assert code(call(ws, "read", path="d")) == "IS_DIRECTORY"
+    assert code(call(ws, "write", path="d", content="x")) == "IS_DIRECTORY"
+    assert code(call(ws, "read", path="bin")) == "BINARY"
+    assert code(call(ws, "edit", path="bin", old_string="a", new_string="b")) == "BINARY"
+    assert code(call(ws, "edit", path="f.txt", old_string="bar", new_string="x")) == "NO_MATCH"
+    res = call(ws, "edit", path="f.txt", old_string="foo", new_string="x")
+    assert code(res) == "AMBIGUOUS_MATCH" and res["error"]["occurrences"] == 2
+    assert code(call(ws, "edit", path="f.txt", old_string="", new_string="x")) == "INVALID_ARGUMENT"
+    assert code(call(ws, "nope")) == "INVALID_ARGUMENT"
+    monkeypatch.setattr(fs_ops, "MAX_READ_BYTES", 4)
+    assert code(call(ws, "read", path="f.txt")) == "TOO_LARGE"
+    # Unchanged after failed edits.
+    assert (ws / "f.txt").read_text() == "foo foo\n"
+
+
+def test_edit_replace_all_and_crlf(ws):
+    (ws / "f.txt").write_text("foo foo\n")
+    assert call(ws, "edit", path="f.txt", old_string="foo", new_string="bar",
+                replace_all=True)["replacements"] == 2
+    assert (ws / "f.txt").read_text() == "bar bar\n"
+    (ws / "w.txt").write_bytes(b"a\r\nb\r\n")
+    assert call(ws, "edit", path="w.txt", old_string="a\nb", new_string="x\ny")["ok"]
+    assert (ws / "w.txt").read_bytes() == b"x\r\ny\r\n"
+
+
+def test_edit_is_atomic_and_keeps_mode(ws):
+    p = ws / "run.sh"
+    p.write_text("echo a\n")
+    p.chmod(0o755)
+    assert call(ws, "edit", path="run.sh", old_string="a", new_string="b")["ok"]
+    assert p.stat().st_mode & 0o777 == 0o755
+    assert [n for n in os.listdir(ws) if n.startswith(".pulsar-")] == []
+
+
+# ── Parity with the shell implementation ─────────────────────────────────────
+
+def test_write_creates_parents_and_append(ws):
+    assert call(ws, "write", path="a/b/c.txt", content="1\n")["ok"]
+    assert call(ws, "write", path="a/b/c.txt", content="2\n", append=True)["ok"]
+    assert call(ws, "write", path="a/new.txt", content="x", append=True)["ok"]
+    assert (ws / "a/b/c.txt").read_text() == "1\n2\n"
+    assert (ws / "a/new.txt").read_text() == "x"
+
+
+def test_base64_read_and_write(ws):
+    data = bytes(range(256))
+    assert call(ws, "write", path="img.png", content=base64.b64encode(data).decode(),
+                encoding="base64")["ok"]
+    res = call(ws, "read", path="img.png", encoding="base64")
+    assert base64.b64decode(res["content"]) == data and res["size"] == 256
+
+
+def test_list_matches_ls_1F(ws):
+    (ws / "src").mkdir()
+    (ws / "b.txt").write_text("")
+    (ws / "run.sh").write_text("")
+    (ws / "run.sh").chmod(0o755)
+    (ws / "ln").symlink_to(ws / "b.txt")
+    (ws / ".hidden").write_text("")
+    res = call(ws, "list", path=".")
+    assert res["text"] == "b.txt\nln@\nrun.sh*\nsrc/\n"
+    assert ".hidden" in call(ws, "list", path=".", all=True)["entries"]
+    assert call(ws, "list", path=".", limit=2)["truncated"] is True
+
+
+def test_grep_matches_grep_rni_include(ws):
+    (ws / "src").mkdir()
+    (ws / "src" / "a.py").write_text("x = 1\nprint(Hello)\n")
+    (ws / "src" / "b.js").write_text("hello\n")
+    (ws / ".git").mkdir()
+    (ws / ".git" / "config").write_text("hello\n")
+    res = call(ws, "grep", query="hello", include="*.py")
+    assert res["text"] == "./src/a.py:2:print(Hello)\n"
+    assert call(ws, "grep", query="hello", case_sensitive=True)["text"] == "./src/b.js:1:hello\n"
+    # Invalid regex falls back to a literal search (grep BRE takes "print(" literally).
+    assert call(ws, "grep", query="print(")["matches"][0]["line"] == 2
+    assert call(ws, "grep", query="nothing-here")["matches"] == []
+
+
+def test_glob(ws):
+    for p in ("a.py", "src/b.py", "src/deep/c.py", "src/d.ts", "node/e.py"):
+        (ws / p).parent.mkdir(parents=True, exist_ok=True)
+        (ws / p).write_text("")
+    assert call(ws, "glob", pattern="*.py")["matches"] == [
+        "a.py", "node/e.py", "src/b.py", "src/deep/c.py"]
+    assert call(ws, "glob", pattern="src/**/*.py")["matches"] == ["src/b.py", "src/deep/c.py"]
+    assert call(ws, "glob", pattern="src/*.{py,ts}")["matches"] == ["src/b.py", "src/d.ts"]
+    assert call(ws, "glob", pattern="*.py", path="src")["matches"] == ["src/b.py", "src/deep/c.py"]
+    assert call(ws, "glob", pattern="*.py", limit=1)["truncated"] is True
+
+
+# ── Subprocess plumbing (as used by the route) ───────────────────────────────
+
+def test_helper_subprocess_roundtrip(ws):
+    req = {"op": "write", "root": str(ws), "restricted": [],
+           "args": {"path": "sp ace/ü.txt", "content": "ok"}}
+    res = asyncio.run(run_fs_helper(req, {}, dict(os.environ)))
+    assert res["ok"] and (ws / "sp ace" / "ü.txt").read_text() == "ok"
+    bad = asyncio.run(run_fs_helper({**req, "args": {"path": "../x"}, "op": "read"},
+                                    {}, dict(os.environ)))
+    assert bad["error"]["code"] == "PATH_FORBIDDEN"
+
+
+# ── HTTP surface ─────────────────────────────────────────────────────────────
+
+def test_routes_status_codes_and_health_capability(ws, monkeypatch):
+    import httpx
+    import routes_fs
+    from server import app
+
+    async def fake_user(agent_id, owner_id=None):
+        return None
+
+    monkeypatch.setattr(routes_fs, "ensure_agent_user", fake_user)
+    monkeypatch.setattr(routes_fs, "get_agent_project_dir", lambda _a: str(ws))
+    monkeypatch.setattr(routes_fs, "verify_api_key", lambda _k: None)
+    h = {"X-Agent-Id": "agent-1", "X-Api-Key": "k"}
+    asyncio.run(_exercise_routes(httpx, app, routes_fs, ws, h, monkeypatch))
+
+
+async def _exercise_routes(httpx, app, routes_fs, ws, h, monkeypatch):
+    # TestClient is broken with this repo's starlette/httpx pins; use ASGI directly.
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as client:
+        await _assert_routes(client, routes_fs, ws, h, monkeypatch)
+
+
+async def _assert_routes(client, routes_fs, ws, h, monkeypatch):
+    assert routes_fs.FS_CAPABILITY in (await client.get("/health")).json()["capabilities"]
+    r = await client.post("/fs/write", json={"path": "a b/'q'.txt", "content": "x"}, headers=h)
+    assert r.status_code == 200 and r.json()["ok"]
+    r = await client.post("/fs/read", json={"path": "../../etc/passwd"}, headers=h)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "PATH_FORBIDDEN"
+    r = await client.post("/fs/edit", json={"path": "a b/'q'.txt", "old_string": "zz",
+                                      "new_string": "y"}, headers=h)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "NO_MATCH"
+    r = await client.post("/fs/read", json={"path": "nope"}, headers=h)
+    assert r.status_code == 404 and r.json()["error"]["code"] == "NOT_FOUND"
+
+    monkeypatch.setattr(routes_fs, "get_agent_project_dir", lambda _a: None)
+    r = await client.post("/fs/list", json={}, headers=h)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "NO_WORKSPACE"

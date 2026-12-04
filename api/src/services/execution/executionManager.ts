@@ -8,6 +8,7 @@
 
 import { RunnerExecutionProvider } from './runnerExecutionProvider.js';
 import { ExecutionProvider, GitCredentials, type TaskFileRef } from './executionProvider.js';
+import type { EditFileResult } from './fsErrors.js';
 import { readSecret } from '../../secrets.js';
 import {
   RUNNER_SERVICES,
@@ -365,6 +366,24 @@ export class ExecutionManager {
 
   async searchFiles(agentId: string, pattern: string, query: string): Promise<string> {
     return this._providerFor(agentId).searchFiles(agentId, pattern, query);
+  }
+
+  async editFile(
+    agentId: string,
+    filePath: string,
+    oldString: string,
+    newString: string,
+    replaceAll = false
+  ): Promise<EditFileResult> {
+    return this._providerFor(agentId).editFile(agentId, filePath, oldString, newString, replaceAll);
+  }
+
+  async glob(agentId: string, pattern: string): Promise<string[]> {
+    return this._providerFor(agentId).glob(agentId, pattern);
+  }
+
+  async readFileBase64(agentId: string, filePath: string): Promise<string> {
+    return this._providerFor(agentId).readFileBase64(agentId, filePath);
   }
 
   async exec(

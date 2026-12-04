@@ -237,7 +237,12 @@ def _append_context_file_note(system_prompt: Optional[str], paths: list[str]) ->
 
 @router.get("/health")
 async def health_check():
-    return BACKEND.health()
+    health = BACKEND.health()
+    if isinstance(health, dict):
+        # The API switches its file tools to /fs/* when it sees FS_CAPABILITY.
+        from routes_fs import FS_CAPABILITY
+        health = {**health, "capabilities": [*health.get("capabilities", []), FS_CAPABILITY]}
+    return health
 
 
 @router.get("/docs-openapi")

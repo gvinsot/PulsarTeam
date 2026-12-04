@@ -24,7 +24,7 @@ env var.
 All backends expose the same HTTP surface; capabilities the active
 backend doesn't support return `501`.
 
-- `GET  /health`
+- `GET  /health` — includes `capabilities` (e.g. `fs/v1`)
 - `POST /execute` — sync agent run
 - `POST /stream` — SSE stream
 - `POST /v1/chat/completions` — OpenAI-compatible
@@ -33,6 +33,15 @@ backend doesn't support return `501`.
 - `POST /code/execute` — direct python/shell exec (no LLM)
 - `POST /exec-shell` — shell exec in agent's project workspace
 - `POST /projects/ensure` — clone/refresh per-agent project
+- `POST /fs/read|write|edit|list|glob|grep` — native file API (`routes_fs.py`,
+  `fs_ops.py`). Runs as the agent UID, confined to the agent's project
+  directory (realpath + prefix check, symlinks included). Errors are typed:
+  `{"ok": false, "error": {"code", "message"}}` with `NOT_FOUND`,
+  `IS_DIRECTORY`, `NOT_A_DIRECTORY`, `TOO_LARGE`, `BINARY`, `NO_MATCH`,
+  `AMBIGUOUS_MATCH`, `PATH_FORBIDDEN`, `INVALID_ARGUMENT`,
+  `PERMISSION_DENIED`, `NO_WORKSPACE`, `IO_ERROR`. `/fs/edit` writes a temp
+  file and renames it over the target. The API uses these when `/health`
+  lists `fs/v1` and falls back to `/exec-shell` otherwise.
 
 Auth (claude-code only):
 
@@ -55,6 +64,8 @@ runner-service/
     ├── code_executor.py      python/shell exec
     ├── routes_api.py         agent + shell endpoints
     ├── routes_auth.py        auth endpoints
+    ├── routes_fs.py          /fs/* native file API (runs fs_ops.py as agent UID)
+    ├── fs_ops.py             file-op helper: confinement + typed errors
     ├── entrypoint.sh
     └── backends/
         ├── __init__.py       factory: RUNNER_TYPE → backend instance

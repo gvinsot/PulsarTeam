@@ -112,6 +112,13 @@ concernés : `isCliRunner(agent)` continue de court-circuiter la boucle native.
     clôture.
 13. **API fichiers native du runner** : `/fs/read|write|edit|glob|grep` avec
     erreurs typées, à la place des commandes `sh` construites côté API.
+    *Livré* : `runner-service/src/routes_fs.py` + `fs_ops.py` (plus `/fs/list`),
+    exécution sous l'UID de l'agent, confinement au dossier projet. Côté API,
+    `RunnerExecutionProvider` lit la capacité `fs/v1` dans `/health` et retombe
+    sur les commandes `sh` sinon (`RUNNER_NATIVE_FS=0` force le repli).
+    `ExecutionProvider.editFile` (contrat de `edit_file`) passe par `/fs/edit`
+    (fichier temporaire puis `rename`). Erreurs typées :
+    `api/src/services/execution/fsErrors.ts`.
 14. **Observabilité** : métriques par outil (taux d'erreur, latence), nombre de
     tours par tâche, et part du contexte occupée par les résultats d'outils.
 

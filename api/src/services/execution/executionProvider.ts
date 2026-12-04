@@ -10,6 +10,8 @@
  * these credentials in the agent's HOME so subsequent `git` invocations from
  * the LLM agent (clone, fetch, push, gh CLI, ...) authenticate transparently.
  */
+import { applyEdit, type EditFileResult } from './fsErrors.js';
+
 export interface GitCredentials {
   /** 'github' for now — gitlab/bitbucket can be wired in later. */
   provider: 'github';
@@ -272,6 +274,42 @@ export class ExecutionProvider {
    */
   async searchFiles(_agentId: string, _pattern: string, _query: string): Promise<string> {
     throw new Error('searchFiles() not implemented');
+  }
+
+  /**
+   * Replace `oldString` with `newString` in a file (edit_file, ADR lot 2).
+   * Typed errors (`FsError`): NOT_FOUND, BINARY, NO_MATCH, AMBIGUOUS_MATCH...
+   * Default: read + replace + writeFile. Providers with a native atomic edit
+   * (runner `/fs/edit`) override this.
+   */
+  async editFile(
+    agentId: string,
+    filePath: string,
+    oldString: string,
+    newString: string,
+    replaceAll = false
+  ): Promise<EditFileResult> {
+    const before = await this.readFile(agentId, filePath);
+    const { content, replacements } = applyEdit(before, oldString, newString, replaceAll, filePath);
+    await this.writeFile(agentId, filePath, content);
+    return { path: filePath, replacements, diff: '' };
+  }
+
+  /**
+   * List files matching a glob (`**` supported), relative to the project root.
+   */
+  async glob(_agentId: string, _pattern: string): Promise<string[]> {
+    throw new Error('glob() not implemented');
+  }
+
+  /**
+   * Read a (binary) file as base64, e.g. an image for a vision model.
+   */
+  async readFileBase64(agentId: string, filePath: string): Promise<string> {
+    const result = await this.exec(agentId, `base64 -w0 '${filePath.replace(/'/g, `'"'"'`)}'`, {
+      timeout: 30000,
+    });
+    return (result.stdout || '').trim();
   }
 
   // ── Command execution ─────────────────────────────────────────────────

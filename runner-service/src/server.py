@@ -14,6 +14,7 @@ Layout:
   code_executor.py     — direct python/shell execution
   routes_api.py        — agent execution + shell exec endpoints
   routes_auth.py       — auth endpoints (delegates to backend)
+  routes_fs.py         — native file API (/fs/*), run as the agent UID
   backends/            — backend implementations
 """
 
@@ -29,6 +30,7 @@ from routes_api import router as api_router
 from routes_auth import router as auth_router
 from routes_terminal import router as terminal_router
 from routes_task_files import router as task_files_router
+from routes_fs import router as fs_router
 import pty_session
 
 
@@ -41,6 +43,7 @@ app = FastAPI(
 app.include_router(auth_router)
 app.include_router(api_router)
 app.include_router(task_files_router)
+app.include_router(fs_router)
 # Interactive terminal endpoints. Always mounted; the WS handler returns
 # WS_1003_UNSUPPORTED_DATA when the backend doesn't expose a CLI TUI, so
 # the route is harmless on non-CLI runners.

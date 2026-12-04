@@ -280,12 +280,8 @@ async function toolReadFile(
       };
       const mediaType = mimeMap[ext] || 'image/png';
       try {
-        const result = await provider.exec(
-          agentId,
-          `base64 -w0 "${filePath.replace(/"/g, '\\"')}"`,
-          { timeout: 30000 }
-        );
-        const b64 = ((result.stdout || '') + (result.stderr || '')).trim();
+        // Runner /fs/read (base64) when available; quoted `base64 -w0` otherwise.
+        const b64 = (await provider.readFileBase64(agentId, filePath)).trim();
         if (b64 && b64.length < 10 * 1024 * 1024) {
           return {
             success: true,

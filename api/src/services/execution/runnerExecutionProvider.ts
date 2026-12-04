@@ -11,6 +11,7 @@ import { ExecutionProvider, GitCredentials, type TaskFileRef } from './execution
 import { readSecret } from '../../secrets.js';
 import { errorMessage } from '../../lib/errors.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
+import { FsError, isFsErrorCode, type EditFileResult } from './fsErrors.js';
 
 interface SecondaryRepo {
   provider?: string;
@@ -45,6 +46,45 @@ interface RunnerOptions {
  */
 const ENSURE_PROJECT_TTL_MS = 60_000;
 
+/**
+ * Native file API (ADR sandbox-agentic-loop lot 4 §13). A runner that serves
+ * `/fs/read|write|edit|list|glob|grep` lists this in `GET /health`
+ * `capabilities`; older runners do not, and the provider falls back to the
+ * `sh` commands it used to build. `RUNNER_NATIVE_FS=0` forces the fallback.
+ */
+export const FS_CAPABILITY = 'fs/v1';
+/** How long a /health capability probe is trusted (runners get redeployed). */
+const FS_PROBE_TTL_MS = 5 * 60_000;
+/** A failed probe (runner unreachable) is retried sooner. */
+const FS_PROBE_ERROR_TTL_MS = 30_000;
+
+/** Returned by `_fs()` when the call must be served by the shell fallback. */
+const FS_FALLBACK = Symbol('fs-fallback');
+type FsFallback = typeof FS_FALLBACK;
+
+interface FsReadResponse {
+  content: string;
+  encoding: 'utf-8' | 'base64';
+  size: number;
+}
+interface FsListResponse {
+  entries: string[];
+  text: string;
+  truncated: boolean;
+}
+interface FsGrepResponse {
+  text: string;
+  truncated: boolean;
+}
+interface FsGlobResponse {
+  matches: string[];
+  truncated: boolean;
+}
+interface FsErrorBody {
+  ok?: boolean;
+  error?: { code?: unknown; message?: unknown; [key: string]: unknown };
+}
+
 export class RunnerExecutionProvider extends ExecutionProvider {
   baseUrl: string;
   apiKey: string;
@@ -66,6 +106,9 @@ export class RunnerExecutionProvider extends ExecutionProvider {
    *  primary `project` and preserved (not pruned) by the runner. Sent on EVERY
    *  /projects/ensure so frequent primary-only ensures don't wipe them. */
   secondaryRepos: Map<string, SecondaryRepo[]>;
+  /** Cached /health capability probe for the native file API. */
+  _fsSupport: { value: boolean; expiresAt: number } | null = null;
+  _fsProbe: Promise<boolean> | null = null;
 
   constructor(options: RunnerOptions = {}) {
     super();
@@ -458,7 +501,11 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     if (!entry || !entry.project) return;
 
     try {
-      const { stdout } = await this._execShell(agentId, 'ls -1F . | head -100', 10);
+      const native = await this._fs<FsListResponse>(agentId, 'list', { path: '.', limit: 100 });
+      const stdout =
+        native !== FS_FALLBACK
+          ? native.text
+          : (await this._execShell(agentId, 'ls -1F . | head -100', 10)).stdout;
       const lines = stdout
         .trim()
         .split('\n')
@@ -486,11 +533,24 @@ export class RunnerExecutionProvider extends ExecutionProvider {
   // ── File operations ───────────────────────────────────────────────────
 
   async readFile(agentId: string, filePath: string): Promise<string> {
+    const res = await this._fs<FsReadResponse>(agentId, 'read', { path: filePath });
+    if (res !== FS_FALLBACK) return res.content;
     const { stdout } = await this._execShell(agentId, `cat ${this._sh(filePath)}`, 10);
     return stdout;
   }
 
+  async readFileBase64(agentId: string, filePath: string): Promise<string> {
+    const res = await this._fs<FsReadResponse>(agentId, 'read', {
+      path: filePath,
+      encoding: 'base64',
+    });
+    if (res !== FS_FALLBACK) return res.content;
+    return super.readFileBase64(agentId, filePath);
+  }
+
   async writeFile(agentId: string, filePath: string, content: string): Promise<void> {
+    const res = await this._fs(agentId, 'write', { path: filePath, content });
+    if (res !== FS_FALLBACK) return;
     const dirPath = filePath.substring(0, filePath.lastIndexOf('/'));
     if (dirPath) {
       await this._execShell(agentId, `mkdir -p ${this._sh(dirPath)}`, 10);
@@ -500,6 +560,8 @@ export class RunnerExecutionProvider extends ExecutionProvider {
   }
 
   async appendFile(agentId: string, filePath: string, content: string): Promise<void> {
+    const res = await this._fs(agentId, 'write', { path: filePath, content, append: true });
+    if (res !== FS_FALLBACK) return;
     const dirPath = filePath.substring(0, filePath.lastIndexOf('/'));
     if (dirPath) {
       await this._execShell(agentId, `mkdir -p ${this._sh(dirPath)}`, 10);
@@ -508,7 +570,29 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     await this._execShell(agentId, `echo '${b64}' | base64 -d >> ${this._sh(filePath)}`, 30);
   }
 
+  /** Atomic on the runner (temp file + rename); read+write fallback otherwise. */
+  async editFile(
+    agentId: string,
+    filePath: string,
+    oldString: string,
+    newString: string,
+    replaceAll = false
+  ): Promise<EditFileResult> {
+    const res = await this._fs<EditFileResult>(agentId, 'edit', {
+      path: filePath,
+      old_string: oldString,
+      new_string: newString,
+      replace_all: replaceAll,
+    });
+    if (res !== FS_FALLBACK) {
+      return { path: res.path, replacements: res.replacements, diff: res.diff };
+    }
+    return super.editFile(agentId, filePath, oldString, newString, replaceAll);
+  }
+
   async listDir(agentId: string, dirPath: string): Promise<string> {
+    const res = await this._fs<FsListResponse>(agentId, 'list', { path: dirPath, limit: 200 });
+    if (res !== FS_FALLBACK) return res.text;
     const { stdout } = await this._execShell(
       agentId,
       `ls -1F ${this._sh(dirPath)} | head -200`,
@@ -518,12 +602,39 @@ export class RunnerExecutionProvider extends ExecutionProvider {
   }
 
   async searchFiles(agentId: string, pattern: string, query: string): Promise<string> {
+    const res = await this._fs<FsGrepResponse>(agentId, 'grep', {
+      query,
+      include: pattern || '*',
+      path: '.',
+      max_results: 50,
+    });
+    if (res !== FS_FALLBACK) return res.text;
     const { stdout: matches } = await this._execShell(
       agentId,
       `grep -r -n -i --include ${this._sh(pattern)} -- ${this._sh(query)} . 2>/dev/null | head -50`,
       15
     );
     return matches;
+  }
+
+  async glob(agentId: string, pattern: string): Promise<string[]> {
+    const res = await this._fs<FsGlobResponse>(agentId, 'glob', { pattern });
+    if (res !== FS_FALLBACK) return res.matches;
+    // Approximation: `find -path` lets `*` cross '/', so `**/` collapses to `*`.
+    const clean = pattern.replace(/^\.\//, '');
+    const test = clean.includes('/')
+      ? `-path ${this._sh('./' + clean.replace(/\*\*\//g, '*'))}`
+      : `-name ${this._sh(clean)}`;
+    const { stdout } = await this._execShell(
+      agentId,
+      `find . -path ./.git -prune -o -type f ${test} -print 2>/dev/null | head -500`,
+      15
+    );
+    return stdout
+      .split('\n')
+      .filter(Boolean)
+      .map(l => l.replace(/^\.\//, ''))
+      .sort();
   }
 
   // ── Task attachments (runner-service routes_task_files.py) ───────────
@@ -627,6 +738,74 @@ export class RunnerExecutionProvider extends ExecutionProvider {
         { cause: err }
       );
     }
+  }
+
+  /** True when this runner advertises the native file API in /health. */
+  async _fsAvailable(): Promise<boolean> {
+    if (process.env.RUNNER_NATIVE_FS === '0') return false;
+    if (this._fsSupport && Date.now() < this._fsSupport.expiresAt) return this._fsSupport.value;
+    if (!this._fsProbe) {
+      this._fsProbe = (async () => {
+        try {
+          const res = await fetch(`${this.baseUrl}/health`, { signal: AbortSignal.timeout(5000) });
+          const body: unknown = res.ok ? await res.json().catch(() => null) : null;
+          const caps =
+            body && typeof body === 'object' && 'capabilities' in body
+              ? (body as { capabilities?: unknown }).capabilities
+              : null;
+          const value = Array.isArray(caps) && caps.includes(FS_CAPABILITY);
+          this._fsSupport = { value, expiresAt: Date.now() + FS_PROBE_TTL_MS };
+          return value;
+        } catch {
+          this._fsSupport = { value: false, expiresAt: Date.now() + FS_PROBE_ERROR_TTL_MS };
+          return false;
+        } finally {
+          this._fsProbe = null;
+        }
+      })();
+    }
+    return this._fsProbe;
+  }
+
+  /**
+   * Call `POST /fs/<op>`. Returns the JSON body, throws `FsError` for a typed
+   * runner error, or returns FS_FALLBACK when the shell path must serve the
+   * call (runner without the API, or agent without a project workspace).
+   */
+  async _fs<T = unknown>(
+    agentId: string,
+    op: 'read' | 'write' | 'edit' | 'list' | 'glob' | 'grep',
+    body: Record<string, unknown>
+  ): Promise<T | FsFallback> {
+    if (!(await this._fsAvailable())) return FS_FALLBACK;
+    const res = await this._fetch(`${this.baseUrl}/fs/${op}`, {
+      method: 'POST',
+      headers: this._headers(agentId),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(90_000),
+    });
+    const text = await res.text().catch(() => '');
+    let parsed: unknown = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = null;
+    }
+    const err = parsed && typeof parsed === 'object' ? (parsed as FsErrorBody).error : undefined;
+    if (err && isFsErrorCode(err.code)) {
+      if (err.code === 'NO_WORKSPACE') return FS_FALLBACK;
+      const { code, message, ...details } = err;
+      throw new FsError(err.code, typeof message === 'string' ? message : String(code), details);
+    }
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 405) {
+        // Route missing: the runner was swapped for an older image.
+        this._fsSupport = { value: false, expiresAt: Date.now() + FS_PROBE_TTL_MS };
+        return FS_FALLBACK;
+      }
+      throw new Error(`fs/${op} failed (${res.status})${text ? `: ${text.slice(0, 200)}` : ''}`);
+    }
+    return parsed as T;
   }
 
   /**
