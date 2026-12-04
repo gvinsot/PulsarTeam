@@ -63,6 +63,7 @@ export interface LlmConfig {
   /** '' when unset. */
   endpoint: string;
   isReasoning: boolean;
+  reasoningEffort?: import('./reasoningEffort').ReasoningEffort | null;
   /** Optional: always written by POST and PUT, but a row persisted before the
    *  field existed and never PUT since has the key absent. */
   managesContext?: boolean;

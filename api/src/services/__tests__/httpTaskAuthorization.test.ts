@@ -339,3 +339,16 @@ test('an unavailable hardware profile replaces a legacy binding and can be clear
   assert.equal((await harness().put('/task', { runnerHardware: profile })).status, 409);
   assert.equal(rows.get(task.id)?.runnerHardware, null);
 });
+
+test('task effort persists, survives unrelated edits, clears, and obeys tenant guards', async () => {
+  const task = seedTask('alice-board', null);
+  assert.equal((await harness().put('/task', { reasoningEffort: 'xhigh' })).status, 200);
+  assert.equal(rows.get(task.id)?.reasoningEffort, 'xhigh');
+  assert.equal((await harness().put('/task', { title: 'renamed' })).status, 200);
+  assert.equal(rows.get(task.id)?.reasoningEffort, 'xhigh');
+  assert.equal((await harness().put('/task', { reasoningEffort: null })).status, 200);
+  assert.equal(rows.get(task.id)?.reasoningEffort, null);
+  assert.equal((await harness().put('/task', { reasoningEffort: 'invalid' })).status, 400);
+  seedTask('bob-board', null);
+  assert.equal((await harness().put('/task', { reasoningEffort: 'high' })).status, 403);
+});

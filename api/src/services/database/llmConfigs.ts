@@ -17,6 +17,7 @@ export interface LlmConfig {
   isReasoning?: boolean;
   managesContext?: boolean;
   supportsImages?: boolean;
+  reasoningEffort?: import('../../schemas/reasoningEffort.js').ReasoningEffort | null;
   temperature?: number | null;
   contextSize?: number | null;
   maxOutputTokens?: number | null;

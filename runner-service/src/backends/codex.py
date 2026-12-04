@@ -270,7 +270,11 @@ class CodexBackend(CliBackend):
         cmd = [self.cli_command]
         if self._full_access(self._get_permissions(agent_id) if agent_id else None):
             cmd.append("--dangerously-bypass-approvals-and-sandbox")
-        model = _resolve_codex_model(self._get_llm_config(agent_id))
+        llm_config = self._get_llm_config(agent_id) or {}
+        effort = llm_config.get("reasoningEffort")
+        if effort:
+            cmd += ["-c", f'model_reasoning_effort="{effort}"']
+        model = _resolve_codex_model(llm_config)
         if model:
             cmd += ["--model", model]
 
@@ -509,7 +513,11 @@ class CodexBackend(CliBackend):
         # Pass --model ONLY when the agent explicitly selected one; otherwise
         # let codex use its own (evolving) default rather than pinning a stale
         # model. See _resolve_codex_model.
-        model = _resolve_codex_model(self._get_llm_config(agent_id))
+        llm_config = self._get_llm_config(agent_id) or {}
+        effort = llm_config.get("reasoningEffort")
+        if effort:
+            cmd += ["-c", f'model_reasoning_effort="{effort}"']
+        model = _resolve_codex_model(llm_config)
         if model:
             cmd += ["--model", model]
         # Codex refuses to run outside a git repo unless told otherwise; the

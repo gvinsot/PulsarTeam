@@ -552,6 +552,7 @@ export interface Task {
   /** Trimmed and capped at 500 chars. */
   runnerNode?: string | null;
   runnerHardware?: RunnerHardware | null;
+  reasoningEffort?: import('./reasoningEffort').ReasoningEffort | null;
   storagePath: string | null;
   /** Agent UUID of the executor. Cleared to null on most status moves. */
   assignee: string | null;

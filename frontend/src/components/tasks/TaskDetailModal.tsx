@@ -1,3 +1,4 @@
+import ReasoningEffortSelect from '../ReasoningEffortSelect';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import {
   Trash2,
@@ -1045,6 +1046,14 @@ export default function TaskDetailModal({
                   </label>
                 </div>
 
+                <ReasoningEffortSelect
+                  scope="task"
+                  value={task.reasoningEffort}
+                  onChange={async reasoningEffort => {
+                    await updateTaskById(task.id, { reasoningEffort });
+                    await onRefresh?.();
+                  }}
+                />
                 <RunnerHardwareSelect
                   value={task.runnerHardware || null}
                   legacyNode={task.runnerNode}

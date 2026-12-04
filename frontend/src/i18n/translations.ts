@@ -1,6 +1,24 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'effort.label': { en: 'Reasoning effort', fr: 'Effort de raisonnement' },
+  'effort.inherit.model': { en: 'Model default', fr: 'Défaut du modèle' },
+  'effort.inherit.agent': { en: 'Inherit from LLM config', fr: 'Hériter de la configuration LLM' },
+  'effort.inherit.task': {
+    en: 'Inherit from agent / LLM config',
+    fr: 'Hériter de l’agent / configuration LLM',
+  },
+  'effort.hint': {
+    en: 'Task overrides agent, then LLM config. Supported levels depend on the model and runner. Changes apply on the next turn.',
+    fr: 'La tâche prime sur l’agent, puis sur la configuration LLM. Les niveaux disponibles dépendent du modèle et du runner. Les changements s’appliquent au prochain tour.',
+  },
+  'effort.none': { en: 'None', fr: 'Aucun' },
+  'effort.minimal': { en: 'Minimal', fr: 'Minimal' },
+  'effort.low': { en: 'Low', fr: 'Faible' },
+  'effort.medium': { en: 'Medium', fr: 'Moyen' },
+  'effort.high': { en: 'High', fr: 'Élevé' },
+  'effort.xhigh': { en: 'Extra high', fr: 'Très élevé' },
+  'effort.max': { en: 'Maximum', fr: 'Maximum' },
   'terminal.authError': {
     en: 'Last sign-in error',
     fr: 'Dernière erreur de connexion',

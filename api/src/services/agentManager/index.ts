@@ -1,3 +1,4 @@
+import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
 import type { RunnerHardware } from '../../lib/runnerHardware.js';
 // ─── AgentManager: class shell + constructor + mixin assembly ─────────────────
 import {
@@ -338,6 +339,7 @@ export interface AgentManager {
       secondaryRepos?: any;
       runnerNode?: string | null;
       runnerHardware?: RunnerHardware | null;
+      reasoningEffort?: import('../../schemas/reasoningEffort.js').ReasoningEffort | null;
       storagePath?: string | null;
       storageProvider?: string | null;
       skipAutoRefine?: boolean;
@@ -530,6 +532,7 @@ export interface ActiveStream {
  * rather than testing for existence.
  */
 export interface ResolvedLlmConfig {
+  reasoningEffort: import('../../schemas/reasoningEffort.js').ReasoningEffort | null;
   provider: string;
   model: string;
   endpoint: string;
@@ -697,6 +700,7 @@ export class AgentManager {
           endpoint: config.endpoint || '',
           apiKey: config.apiKey || '',
           isReasoning: config.isReasoning || false,
+          reasoningEffort: resolveReasoningEffort(agent.reasoningEffort, config.reasoningEffort),
           temperature: config.temperature ?? null,
           managesContext: config.managesContext || false,
           supportsImages: config.supportsImages || false,
@@ -717,6 +721,7 @@ export class AgentManager {
       endpoint: '',
       apiKey: '',
       isReasoning: agent.isReasoning || false,
+      reasoningEffort: resolveReasoningEffort(agent.reasoningEffort),
       temperature: agent.temperature ?? null,
       maxTokens: agent.maxTokens || 4096,
       managesContext: false,

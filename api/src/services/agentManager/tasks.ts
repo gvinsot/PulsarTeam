@@ -1,3 +1,5 @@
+import { getActiveTaskForExecutor, getTaskByActionRunningAgent } from '../database.js';
+import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
 import type { RunnerHardware } from '../../lib/runnerHardware.js';
 import { waitForProjectSwitch } from './crud.js';
 import { projectRulesSection } from '../projectRules.js';
@@ -117,13 +119,19 @@ async function requireTaskExecutionAccess(
 export async function bindAgentRunner(manager: any, agent: any): Promise<void> {
   if (!manager.executionManager?.bindAgent || !agent?.id) return;
   const llmConfig = manager.resolveLlmConfig?.(agent) || {};
+  const task =
+    (await getTaskByActionRunningAgent(agent.id)) ?? (await getActiveTaskForExecutor(agent.id));
+  llmConfig.reasoningEffort = resolveReasoningEffort(
+    task?.reasoningEffort,
+    llmConfig.reasoningEffort
+  );
   const providerType = agent.runner || (llmConfig.managesContext ? 'claudecode' : 'sandbox');
   const gitCreds = await resolveAgentGitCredentials(agent);
   manager.executionManager.bindAgent(agent.id, providerType, {
     ownerId: agent.ownerId || null,
     gitCredentials: gitCreds,
     permissions: agent.permissions || null,
-    llmConfig: agent.llmConfigId ? llmConfig : null,
+    llmConfig: agent.llmConfigId || llmConfig.reasoningEffort ? llmConfig : null,
   });
 }
 
@@ -251,6 +259,7 @@ function pickTemplateFields(task: RecurrenceTask) {
     storageProvider: task.storageProvider || null,
     runnerNode: task.runnerNode || null,
     runnerHardware: task.runnerHardware || null,
+    reasoningEffort: task.reasoningEffort ?? null,
     storagePath: task.storagePath || null,
     taskType: task.taskType || null,
     priority: task.priority || undefined,
@@ -275,6 +284,7 @@ export const tasksMethods = {
       secondaryRepos,
       runnerNode,
       runnerHardware,
+      reasoningEffort,
       storagePath,
       storageProvider,
       skipAutoRefine = false,
@@ -291,6 +301,7 @@ export const tasksMethods = {
       secondaryRepos?: any;
       runnerNode?: string | null;
       runnerHardware?: RunnerHardware | null;
+      reasoningEffort?: import('../../schemas/reasoningEffort.js').ReasoningEffort | null;
       storagePath?: string | null;
       storageProvider?: string | null;
       skipAutoRefine?: boolean;
@@ -323,6 +334,7 @@ export const tasksMethods = {
       secondaryRepos: normalizeSecondaryRepos(secondaryRepos, repoFullName || null),
       runnerNode: runnerHardware ? null : runnerNode || null,
       runnerHardware: runnerHardware || null,
+      reasoningEffort: reasoningEffort ?? null,
       storagePath: storagePath || null,
       storageProvider: storagePath ? storageProvider || 'onedrive' : null,
       source: source || null,

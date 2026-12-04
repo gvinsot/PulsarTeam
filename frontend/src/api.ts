@@ -256,6 +256,7 @@ export interface TaskRecurrenceInput {
 export interface TaskUpdateInput {
   runnerNode?: string | null;
   runnerHardware?: RunnerHardware | null;
+  reasoningEffort?: import('./types/reasoningEffort').ReasoningEffort | null;
   title?: string | null;
   description?: string | null;
   /** The destination column id — `status` on the response side. */
@@ -659,6 +660,7 @@ const azure = integration('azure');
 
 export interface NewTaskOptions {
   runnerHardware?: RunnerHardware;
+  reasoningEffort?: import('./types/reasoningEffort').ReasoningEffort | null;
   status?: TaskStatus;
   boardId?: string;
   repoFullName?: string;
@@ -688,6 +690,7 @@ const newTaskBody = (text: string, opts: NewTaskOptions) => {
   return {
     text,
     ...(opts.runnerHardware && { runnerHardware: opts.runnerHardware }),
+    ...(opts.reasoningEffort && { reasoningEffort: opts.reasoningEffort }),
     ...(status && { status }),
     ...(boardId && { boardId }),
     ...(repoFullName && { repoFullName, repoProvider }),

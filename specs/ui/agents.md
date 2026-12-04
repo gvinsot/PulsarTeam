@@ -170,3 +170,12 @@ Reconnecting the same mounted viewer does not redisplay a dismissed identical
 message. An authoritative null diagnostic clears the banner; switching agents
 also clears it. This banner records a previous failure, not the current Google
 account authentication status.
+
+### Reasoning effort override
+
+Agent creation and Settings expose Reasoning effort, inheriting the selected LLM
+config when unset. Task creation/details can override it for one task. Resolution
+is task → agent → LLM config → model default; `none` is an explicit value distinct
+from inheritance. Changing this setting applies on the next execution turn and can
+relaunch a terminal-driven CLI when the requested effort differs. The available
+levels are model/runner dependent (see `specs/api/budget-and-llm.md`).

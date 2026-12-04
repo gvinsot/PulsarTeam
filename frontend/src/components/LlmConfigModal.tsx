@@ -1,3 +1,4 @@
+import ReasoningEffortSelect from './ReasoningEffortSelect';
 import { useState } from 'react';
 import { X, Save, Eye, EyeOff, Cpu } from 'lucide-react';
 import type { LlmConfigDraft } from '../types';
@@ -101,6 +102,7 @@ export default function LlmConfigModal({ config, onSave, onClose, saving }: LlmC
                       model: 'd3-mini',
                       apiKey: '',
                       isReasoning: false,
+                      reasoningEffort: null,
                       managesContext: false,
                       supportsImages: false,
                       temperature: null,
@@ -135,6 +137,13 @@ export default function LlmConfigModal({ config, onSave, onClose, saving }: LlmC
                 required
               />
             </div>
+            {!decision && (
+              <ReasoningEffortSelect
+                scope="model"
+                value={form.reasoningEffort}
+                onChange={reasoningEffort => setForm(f => ({ ...f, reasoningEffort }))}
+              />
+            )}
             <datalist id="voice-model-suggestions">
               {decision && (
                 <>

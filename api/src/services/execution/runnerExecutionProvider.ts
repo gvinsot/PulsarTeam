@@ -193,6 +193,7 @@ export class RunnerExecutionProvider extends ExecutionProvider {
         model: llmConfig.model || null,
         apiKey: llmConfig.apiKey || null,
         endpoint: llmConfig.endpoint || null,
+        reasoningEffort: llmConfig.reasoningEffort || null,
       };
       this.llmConfigs.set(agentId, minimal);
     } else {

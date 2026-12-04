@@ -1,3 +1,4 @@
+import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
 import { waitForProjectSwitch } from './crud.js';
 import {
   replayNativeToolHistory,
@@ -199,7 +200,7 @@ export const chatMethods = {
         // Only forward the LLM config when the agent actually has one
         // assigned. With llmConfigId="" ("Default LLM") the runner is
         // expected to fall back to its built-in credentials.
-        const llmConfigForRunner = agent.llmConfigId ? earlyLlm : null;
+        const llmConfigForRunner = agent.llmConfigId || earlyLlm.reasoningEffort ? earlyLlm : null;
         this.executionManager.bindAgent(id, providerType, {
           ownerId: agent.ownerId || null,
           gitCredentials: gitCreds,
@@ -315,6 +316,11 @@ export const chatMethods = {
 
     try {
       const llmConfig = this.resolveLlmConfig(agent);
+      const effortTask = activeTaskId ? await getTaskById(activeTaskId) : null;
+      llmConfig.reasoningEffort = resolveReasoningEffort(
+        effortTask?.reasoningEffort,
+        llmConfig.reasoningEffort
+      );
       let streamResult = await this._streamAndContinue(
         agent,
         id,
@@ -1465,6 +1471,7 @@ export const chatMethods = {
 
     for await (const chunk of provider.chatStream(messages, {
       temperature: llmConfig.temperature,
+      reasoningEffort: llmConfig.reasoningEffort,
       maxTokens,
       contextLength: llmConfig.contextLength || 0,
       isReasoning: llmConfig.isReasoning || agent.isReasoning || false,
@@ -1573,6 +1580,7 @@ export const chatMethods = {
       runnerNode: agent.runnerNode,
       provider: useCliRunner ? agent.runner : llmConfig.provider,
       model: llmConfig.model,
+      reasoningEffort: llmConfig.reasoningEffort,
       endpoint: llmConfig.endpoint,
       apiKey: llmConfig.apiKey,
       agentId: id,
@@ -1582,12 +1590,13 @@ export const chatMethods = {
       // With llmConfigId="" ("Default LLM") the runner falls back to its
       // built-in credentials.
       llmConfig:
-        useCliRunner && agent.llmConfigId
+        useCliRunner && (agent.llmConfigId || llmConfig.reasoningEffort)
           ? {
               provider: llmConfig.provider,
               model: llmConfig.model,
               apiKey: llmConfig.apiKey,
               endpoint: llmConfig.endpoint || null,
+              reasoningEffort: llmConfig.reasoningEffort,
             }
           : null,
     });

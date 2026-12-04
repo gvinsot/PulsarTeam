@@ -95,3 +95,21 @@ Single config, masked for non-admin.
 
 ### DELETE `/api/llm-configs/:id`
 - **Auth**: `admin`.
+
+### Reasoning effort
+
+LLM configs accept nullable `reasoningEffort`: `none`, `minimal`, `low`, `medium`,
+`high`, `xhigh`, or `max`. Omitting it in a partial update preserves its value;
+`null` restores the provider default. Agents and tasks accept the same field.
+For each execution the priority is **task → agent → LLM config → provider default**.
+An override never modifies the shared configuration or the executor's saved settings.
+Existing records without the field keep their previous behavior.
+
+The UI exposes the default in Edit LLM Config and overrides in agent creation/settings
+and task creation/details, with an explicit inheritance option. Levels depend on the
+model; unsupported levels can be rejected by the provider. Effort is forwarded to
+OpenAI Chat/Responses, Anthropic, OpenAI-compatible endpoints, and the Codex,
+Claude Code and OpenCode runners (other runners retain their own behavior).
+Changes apply on the next model turn. When a terminal-driven task requests a different
+effort, the CLI terminal is relaunched to apply it; browser attachment alone never
+restarts a running task. Clearing the override also clears the runner's cached value.

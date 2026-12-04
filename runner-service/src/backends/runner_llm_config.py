@@ -57,11 +57,12 @@ def _fetch(agent_id: str) -> Optional[dict]:
     if not isinstance(data, dict) or not data.get("configured"):
         return None
     model = (data.get("model") or "").strip()
-    if not model:
+    if not model and not data.get("reasoningEffort"):
         return None
     cfg = {
         "provider": (data.get("provider") or "").strip(),
         "model": model,
+        "reasoningEffort": data.get("reasoningEffort"),
         # Keep camelCase to match the X-LLM-Config header shape that
         # set_agent_llm_config caches and that _agent_env / the backends read.
         "apiKey": (data.get("apiKey") or "").strip(),

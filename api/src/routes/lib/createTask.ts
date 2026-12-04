@@ -84,6 +84,7 @@ export async function createTaskFromRequest(
     secondaryRepos: secondaryRepos,
     runnerNode: req.body.runnerNode || null,
     runnerHardware: req.body.runnerHardware || null,
+    reasoningEffort: req.body.reasoningEffort ?? null,
     storagePath: resolvedStoragePath,
     storageProvider: resolvedStorageProvider,
     recurrence: recurrence || undefined,

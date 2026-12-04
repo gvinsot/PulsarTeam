@@ -114,6 +114,14 @@ def _llm_config_fingerprint(header: Optional[str]) -> Optional[str]:
         return header.strip() or None
 
 
+def _effort_from_config(header: Optional[str]) -> Optional[str]:
+    try:
+        config = json.loads(header) if header else None
+        return config.get("reasoningEffort") if isinstance(config, dict) else None
+    except (ValueError, TypeError):
+        return None
+
+
 @router.get("/terminal/sessions")
 def list_terminal_sessions(authorization: Optional[str] = Header(None)) -> JSONResponse:
     _check_api_key(authorization, None)
@@ -187,13 +195,20 @@ async def send_terminal_input(
     _maybe_set_permissions(agent_id, x_agent_permissions)
     existing = pty_session.get_session(agent_id)
     session_was_alive = bool(existing and existing.is_alive())
-    if session_was_alive:
-        # A task prompt should be pasted into the current interactive TUI, not
-        # restart it because the API's config header differs from the browser's.
+    effort_changed = bool(
+        session_was_alive
+        and x_llm_config is not None
+        and _effort_from_config(existing.config_fingerprint) != _effort_from_config(x_llm_config)
+    )
+    if session_was_alive and not effort_changed:
+        # Preserve the terminal's model/auth choices. An explicit effort change
+        # needs a fresh CLI process so the next task receives its own setting.
         config_fingerprint = existing.config_fingerprint
     else:
         _maybe_set_llm_config(agent_id, x_llm_config)
         config_fingerprint = _llm_config_fingerprint(x_llm_config)
+        if effort_changed:
+            session_was_alive = False
 
     async def factory() -> dict:
         return await BACKEND.prepare_interactive(agent_id=agent_id, owner_id=x_owner_id)

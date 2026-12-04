@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reasoningEffortSchema } from './reasoningEffort.js';
 
 // Schema for creating a new agent
 export const createAgentSchema = z.object({
@@ -10,6 +11,7 @@ export const createAgentSchema = z.object({
   endpoint: z.string().max(500).optional(),
   apiKey: z.string().max(500).optional(),
   instructions: z.string().max(50000).optional(),
+  reasoningEffort: reasoningEffortSchema.nullable().optional(),
   temperature: z.number().min(0).max(2).nullable().optional(),
   maxTokens: z.number().int().min(1).max(1000000).optional(),
   contextLength: z.number().int().min(0).optional(),

@@ -45,6 +45,7 @@ export interface Agent {
   // the ceiling when it does) — see AgentManager.resolveLlmConfig.
   maxTokens?: number;
   isReasoning?: boolean;
+  reasoningEffort?: import('../../schemas/reasoningEffort.js').ReasoningEffort | null;
   temperature?: number | null;
   costPerInputToken?: number | null;
   costPerOutputToken?: number | null;

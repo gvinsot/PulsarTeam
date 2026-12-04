@@ -1,3 +1,5 @@
+import ReasoningEffortSelect from '../ReasoningEffortSelect';
+import type { ReasoningEffort } from '../../types/reasoningEffort';
 import { isRealtimeLlm, isChatModel, voiceOptions, selectedVoice } from '../../utils/llmConfig';
 import { useState, useEffect } from 'react';
 import { Save, Trash2, RotateCw, Power, Users } from 'lucide-react';
@@ -57,6 +59,7 @@ interface SettingsForm {
   role?: string;
   description?: string;
   llmConfigId: string;
+  reasoningEffort: ReasoningEffort | null;
   icon?: string;
   color?: string;
   project: string;
@@ -94,6 +97,7 @@ export default function SettingsTab({
     role: agent.role,
     description: agent.description,
     llmConfigId: agent.llmConfigId || '',
+    reasoningEffort: agent.reasoningEffort ?? null,
     icon: agent.icon,
     color: agent.color,
     project: agent.project || '',
@@ -153,6 +157,7 @@ export default function SettingsTab({
       role: agent.role,
       description: agent.description,
       llmConfigId: agent.llmConfigId || '',
+      reasoningEffort: agent.reasoningEffort ?? null,
       icon: agent.icon,
       color: agent.color,
       project: agent.project || '',
@@ -378,6 +383,11 @@ export default function SettingsTab({
         </div>
       )}
 
+      <ReasoningEffortSelect
+        scope="agent"
+        value={form.reasoningEffort}
+        onChange={value => updateField('reasoningEffort', value)}
+      />
       <div className="grid grid-cols-2 gap-3">
         <div className="col-span-2">
           <label className="block text-xs text-dark-400 mb-1.5">Name</label>

@@ -138,6 +138,7 @@ class ClaudeCodeBackend(PersistedConfigMixin, RunnerBackend):
 
     def __init__(self):
         self._permissions: dict[str, dict] = {}
+        self._llm_configs: dict[str, dict] = {}
 
     def _resolve_cwd(self, agent_id: Optional[str]) -> str:
         """The directory the CLI is spawned in: the agent's cloned project when
@@ -148,6 +149,20 @@ class ClaudeCodeBackend(PersistedConfigMixin, RunnerBackend):
         if agent_project_dir and os.path.isdir(agent_project_dir):
             return agent_project_dir
         return CLI_CWD
+
+    def set_agent_llm_config(self, agent_id: str, llm_config: Optional[dict]) -> None:
+        # An explicit null header clears a previous task's effort without
+        # rehydrating stale settings from the runner's HTTP cache.
+        self._llm_configs[agent_id] = llm_config or {}
+
+    def _get_llm_config(self, agent_id: Optional[str]) -> Optional[dict]:
+        if not agent_id:
+            return None
+        if agent_id in self._llm_configs:
+            return self._llm_configs[agent_id]
+        from .runner_llm_config import fetch_agent_llm_config
+        self._llm_configs[agent_id] = fetch_agent_llm_config(agent_id) or {}
+        return self._llm_configs[agent_id]
 
     def _sanitize_persisted_config(self, name: str, raw: str) -> Optional[str]:
         """Persist settings.json without `permissions`.
@@ -539,7 +554,7 @@ class ClaudeCodeBackend(PersistedConfigMixin, RunnerBackend):
                 f"agent_id={agent_id[:12] if agent_id else None} spawn_uid={spawn_uid} parent_uid={os.getuid()}"
             )
 
-        # NO --model / --effort. The CLI documents --model as "Model for the
+        # No implicit --model or --effort. The CLI documents --model as "Model for the
         # current session", and a session flag beats the `model` key the TUI
         # writes to ~/.claude/settings.json — so pinning RUNNER_MODEL here
         # (claude-opus-4-8 in the swarm env) silently reverted the user's
@@ -550,6 +565,9 @@ class ClaudeCodeBackend(PersistedConfigMixin, RunnerBackend):
         # reasoning as HermesBackend._common_chat_args, which dropped its
         # --model pin for exactly this bug.
         cmd = ["claude"]
+        effort = (self._get_llm_config(agent_id) or {}).get("reasoningEffort")
+        if effort:
+            cmd += ["--effort", effort]
         if skip_permissions:
             cmd.append("--dangerously-skip-permissions")
 

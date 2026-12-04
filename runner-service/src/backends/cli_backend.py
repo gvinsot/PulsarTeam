@@ -231,7 +231,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         if llm_config:
             self._llm_configs[agent_id] = llm_config
         else:
-            self._llm_configs.pop(agent_id, None)
+            self._llm_configs[agent_id] = {}
 
     def _get_llm_config(self, agent_id: Optional[str]) -> Optional[dict]:
         if not agent_id:

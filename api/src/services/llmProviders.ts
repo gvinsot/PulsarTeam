@@ -652,6 +652,7 @@ export class ClaudeProvider {
       max_tokens: options.maxTokens || 4096,
       ...tempParam(options),
       messages: sanitized,
+      ...(options.reasoningEffort ? { output_config: { effort: options.reasoningEffort } } : {}),
     };
     if (systemMsg) params.system = systemMsg.content;
     if (Array.isArray(options.tools) && options.tools.length > 0) {
@@ -688,6 +689,7 @@ export class ClaudeProvider {
       max_tokens: options.maxTokens || 4096,
       ...tempParam(options),
       messages: sanitized,
+      ...(options.reasoningEffort ? { output_config: { effort: options.reasoningEffort } } : {}),
       stream: true,
     };
     if (systemMsg) params.system = systemMsg.content;
@@ -859,6 +861,7 @@ export class OpenAIProvider {
       model: this.model,
       messages: this._mapMessages(messages, options),
       max_completion_tokens: options.maxTokens || 4096,
+      ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
     };
     if (Array.isArray(options.tools) && options.tools.length > 0) {
       params.tools = options.tools;
@@ -890,6 +893,7 @@ export class OpenAIProvider {
       model: this.model,
       input,
       max_output_tokens: options.maxTokens || 4096,
+      ...(options.reasoningEffort ? { reasoning: { effort: options.reasoningEffort } } : {}),
     };
     if (systemMsg) {
       params.instructions = systemMsg.content;
@@ -978,6 +982,7 @@ export class OpenAIProvider {
       model: this.model,
       messages: this._mapMessages(messages, options),
       max_completion_tokens: options.maxTokens || 4096,
+      ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
       stream: true,
       stream_options: { include_usage: true },
     };
@@ -1005,6 +1010,7 @@ export class OpenAIProvider {
       model: this.model,
       input,
       max_output_tokens: options.maxTokens || 4096,
+      ...(options.reasoningEffort ? { reasoning: { effort: options.reasoningEffort } } : {}),
       stream: true,
     };
     if (systemMsg) {
@@ -1171,6 +1177,7 @@ export class VLLMProvider {
       if (llmConfig.model) minimal.model = llmConfig.model;
       if (llmConfig.apiKey) minimal.apiKey = llmConfig.apiKey;
       if (llmConfig.endpoint) minimal.endpoint = llmConfig.endpoint;
+      if (llmConfig.reasoningEffort) minimal.reasoningEffort = llmConfig.reasoningEffort;
       if (Object.keys(minimal).length) headers['X-LLM-Config'] = JSON.stringify(minimal);
     } else if (agentId && llmConfig === null) {
       headers['X-LLM-Config'] = 'null';
@@ -1184,6 +1191,7 @@ export class VLLMProvider {
       model: this.model,
       messages: mapOpenAIMessages(messages),
       ...tempParam(options),
+      ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
       max_tokens: options.maxTokens || 4096,
     };
     if (Array.isArray(options.tools) && options.tools.length > 0) {
@@ -1222,6 +1230,7 @@ export class VLLMProvider {
       model: this.model,
       messages: mapOpenAIMessages(messages),
       ...tempParam(options),
+      ...(options.reasoningEffort ? { reasoning_effort: options.reasoningEffort } : {}),
       max_tokens: options.maxTokens || 4096,
       stream: true,
       stream_options: { include_usage: true },
@@ -1351,7 +1360,8 @@ export function createProvider(config: any): any {
         readSecret('CODER_API_KEY'),
         config.agentId || null,
         config.ownerId || null,
-        config.permissions || null
+        config.permissions || null,
+        config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : null
       );
     case 'mistral':
       return new MistralProvider(config.apiKey, config.model);

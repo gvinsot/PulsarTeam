@@ -1,3 +1,5 @@
+import ReasoningEffortSelect from './ReasoningEffortSelect';
+import type { ReasoningEffort } from '../types/reasoningEffort';
 import { useState, useEffect } from 'react';
 import { X, Cpu, Search, FolderCode, Crown, Mic, LayoutGrid, Users } from 'lucide-react';
 import { api } from '../api';
@@ -28,6 +30,7 @@ interface AddAgentForm {
   description: string;
   instructions: string;
   llmConfigId: string;
+  reasoningEffort: ReasoningEffort | null;
   runner: string;
   icon: string;
   color: string;
@@ -74,6 +77,7 @@ export default function AddAgentModal({
     description: '',
     instructions: 'You are a helpful AI assistant.',
     llmConfigId: '',
+    reasoningEffort: null,
     runner: 'opencode',
     icon: '🤖',
     color: '#6366f1',
@@ -660,6 +664,13 @@ export default function AddAgentModal({
                   </p>
                 </div>
 
+                <div className="col-span-2">
+                  <ReasoningEffortSelect
+                    scope="agent"
+                    value={form.reasoningEffort}
+                    onChange={value => updateField('reasoningEffort', value)}
+                  />
+                </div>
                 <div className="col-span-2">
                   {(() => {
                     // CLI runners ship with their own LLM, so "Default LLM" is a valid choice

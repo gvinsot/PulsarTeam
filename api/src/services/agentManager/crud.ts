@@ -30,6 +30,7 @@ const AGENT_UPDATE_FIELDS = [
   'costPerInputToken',
   'costPerOutputToken',
   'llmConfigId',
+  'reasoningEffort',
   'ownerId',
   'boardId',
   'permissions',
@@ -38,7 +39,7 @@ const AGENT_UPDATE_FIELDS = [
   'toolHooks',
 ];
 
-const LLM_FIELDS = ['llmConfigId'];
+const LLM_FIELDS = ['llmConfigId', 'reasoningEffort'];
 
 // Fields that define how a batch member runs. These are propagated to every
 // member in the same batch; runtime state (history, sessions, metrics, tasks)
@@ -176,6 +177,7 @@ export const crudMethods = {
       costPerInputToken: config.costPerInputToken ?? null,
       costPerOutputToken: config.costPerOutputToken ?? null,
       llmConfigId: config.llmConfigId || null,
+      reasoningEffort: config.reasoningEffort ?? null,
       ownerId: config.ownerId || null,
       boardId: config.boardId || null,
       permissions: config.permissions || null,

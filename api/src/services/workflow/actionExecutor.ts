@@ -1,3 +1,5 @@
+import { getActiveTaskForExecutor, getTaskByActionRunningAgent } from '../database.js';
+import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
 import { createHash } from 'node:crypto';
 import { ToolBudgetReachedError } from '../agentManager/nativeToolHistory.js';
 import { waitForProjectSwitch } from '../agentManager/crud.js';
@@ -127,13 +129,19 @@ export interface ModeRunContext {
 async function bindAgentRunner(agentManager: AgentManager, agent: Agent) {
   if (!agentManager.executionManager?.bindAgent || !agent?.id) return;
   const llmConfig = agentManager.resolveLlmConfig?.(agent) || {};
+  const task =
+    (await getTaskByActionRunningAgent(agent.id)) ?? (await getActiveTaskForExecutor(agent.id));
+  llmConfig.reasoningEffort = resolveReasoningEffort(
+    task?.reasoningEffort,
+    llmConfig.reasoningEffort
+  );
   const providerType = agent.runner || (llmConfig.managesContext ? 'claudecode' : 'sandbox');
   const gitCreds = await resolveAgentGitCredentials(agent);
   agentManager.executionManager.bindAgent(agent.id, providerType, {
     ownerId: agent.ownerId || null,
     gitCredentials: gitCreds,
     permissions: agent.permissions || null,
-    llmConfig: agent.llmConfigId ? llmConfig : null,
+    llmConfig: agent.llmConfigId || llmConfig.reasoningEffort ? llmConfig : null,
   });
 }
 

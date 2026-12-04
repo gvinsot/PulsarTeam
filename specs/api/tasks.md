@@ -144,3 +144,12 @@ the old binding. Recurring tasks inherit the same selection. At launch the
 executor probes matching endpoints, reuses a healthy current node, and reports
 a placement error if none are reachable. Its PTY and workspace stay on the
 chosen endpoint for the run.
+
+### Reasoning effort per task
+
+Task creation and `PUT /api/tasks/:id` accept nullable `reasoningEffort` (`none`,
+`minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Reads return the stored override;
+omission on update preserves it and `null` restores inheritance from the executor's
+agent/LLM configuration. It is also copied to recurring occurrences. Existing task
+edit permissions apply. The effective effort is resolved for each execution without
+changing the agent's saved settings.

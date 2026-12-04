@@ -229,7 +229,7 @@ export const toolsMethods = {
         const providerType = agent.runner || (llmCfg.managesContext ? 'claudecode' : 'sandbox');
         const { getGitHubCredentialsForAgent } = await import('../../routes/github.js');
         const gitCreds = await getGitHubCredentialsForAgent(agentId, agent.boardId || null);
-        const llmConfigForRunner = agent.llmConfigId ? llmCfg : null;
+        const llmConfigForRunner = agent.llmConfigId || llmCfg.reasoningEffort ? llmCfg : null;
         this.executionManager.bindAgent(agentId, providerType, {
           ownerId: agent.ownerId || null,
           gitCredentials: gitCreds,

@@ -324,6 +324,10 @@ async function applyTaskFieldEdits(
   } = body;
   const editedFields: string[] = [];
 
+  if (body.reasoningEffort !== undefined && body.reasoningEffort !== task.reasoningEffort) {
+    task.reasoningEffort = body.reasoningEffort;
+    editedFields.push('reasoningEffort');
+  }
   if (body.runnerHardware !== undefined || body.runnerNode !== undefined) {
     const hardware = body.runnerHardware || null;
     const node = body.runnerHardware !== undefined ? null : body.runnerNode || null;

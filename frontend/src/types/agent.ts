@@ -430,6 +430,7 @@ export interface Agent {
   isLeader: boolean;
   isVoice: boolean;
   isReasoning: boolean;
+  reasoningEffort?: import('./reasoningEffort').ReasoningEffort | null;
   /** OpenAI realtime voice id, default 'alloy'; zod is an open string. */
   voice: string;
   /** null for non-voice agents. */

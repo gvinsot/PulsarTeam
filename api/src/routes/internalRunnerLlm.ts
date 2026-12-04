@@ -1,3 +1,5 @@
+import { getActiveTaskForExecutor, getTaskByActionRunningAgent } from '../services/database.js';
+import { resolveReasoningEffort } from '../schemas/reasoningEffort.js';
 import express from 'express';
 import { getLlmConfig, getAllLlmConfigs } from '../services/database.js';
 import { getSettings } from '../services/configManager.js';
@@ -103,7 +105,7 @@ export function internalRunnerLlmRoutes(agentManager: AgentManager) {
     })
   );
 
-  router.get('/agents/:agentId', (req, res) => {
+  router.get('/agents/:agentId', async (req, res) => {
     try {
       const agent = agentManager.getById(req.params.agentId);
       if (!agent) {
@@ -113,9 +115,13 @@ export function internalRunnerLlmRoutes(agentManager: AgentManager) {
 
       const cfg = agentManager.resolveLlmConfig(agent) || {};
       const model = (cfg.model || '').toString().trim();
+      const task =
+        (await getTaskByActionRunningAgent(req.params.agentId)) ??
+        (await getActiveTaskForExecutor(req.params.agentId));
+      const reasoningEffort = resolveReasoningEffort(task?.reasoningEffort, cfg.reasoningEffort);
       // No model resolved (no named config) → let the runner keep its
       // RUNNER_MODEL default instead of pinning an empty model.
-      if (!model) {
+      if (!model && !reasoningEffort) {
         res.json({ configured: false });
         return;
       }
@@ -124,6 +130,7 @@ export function internalRunnerLlmRoutes(agentManager: AgentManager) {
         configured: true,
         provider: cfg.provider || '',
         model,
+        reasoningEffort,
         apiKey: cfg.apiKey || '',
         endpoint: cfg.endpoint || '',
       });

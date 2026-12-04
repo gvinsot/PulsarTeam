@@ -1,3 +1,5 @@
+import ReasoningEffortSelect from '../ReasoningEffortSelect';
+import type { ReasoningEffort } from '../../types/reasoningEffort';
 import { useState, useRef, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { Paperclip, Plus, X, GitBranch, Cloud, Repeat, Layers, Hand } from 'lucide-react';
@@ -50,6 +52,7 @@ export default function CreateTaskModal({
       : CREATE_STATUSES[0]?.value || 'backlog';
   const [text, setText] = useState('');
   const [status, setStatus] = useState(initialStatus);
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort | null>(null);
   const [runnerHardware, setRunnerHardware] = useState<RunnerHardware | null>(null);
   const [taskType, setTaskType] = useState('');
   const [isManual, setIsManual] = useState(false);
@@ -188,6 +191,7 @@ export default function CreateTaskModal({
             : undefined,
         recurrence,
         runnerHardware: runnerHardware || undefined,
+        reasoningEffort,
         taskType: taskType || undefined,
         isManual: isManual || undefined,
         storagePath: storagePath || null,
@@ -258,6 +262,12 @@ export default function CreateTaskModal({
             />
           </div>
 
+          <ReasoningEffortSelect
+            scope="task"
+            value={reasoningEffort}
+            onChange={setReasoningEffort}
+            disabled={saving || !!createdTaskId}
+          />
           <RunnerHardwareSelect
             value={runnerHardware}
             onChange={setRunnerHardware}

@@ -35,8 +35,13 @@ import { URL } from 'url';
 import { readSecret } from '../secrets.js';
 import { isOriginAllowed, logRejectedOrigin } from '../middleware/corsConfig.js';
 import { resolveSessionToken, verifySessionToken } from '../middleware/session.js';
-import { getAgentById } from '../services/database.js';
-import { getLlmConfig } from '../services/database/llmConfigs.js';
+import {
+  getAgentById,
+  getLlmConfig,
+  getTaskByActionRunningAgent,
+  getActiveTaskForExecutor,
+} from '../services/database.js';
+import { resolveReasoningEffort } from '../schemas/reasoningEffort.js';
 import { getGitHubCredentialsForAgent } from './github.js';
 import { ensureTerminalWorkspace } from '../services/execution/agentWorkspace.js';
 import { isCliRunner } from '../services/runners.js';
@@ -78,12 +83,13 @@ interface TerminalRunnerContext {
   llmConfig?: any | null;
 }
 
-async function buildRunnerContext(agent: any): Promise<TerminalRunnerContext> {
+export async function buildRunnerContext(agent: any): Promise<TerminalRunnerContext> {
   let llmConfig: any = null;
   if (agent.llmConfigId) {
     const cfg = await getLlmConfig(agent.llmConfigId);
     if (cfg) {
       llmConfig = {
+        reasoningEffort: cfg.reasoningEffort ?? null,
         provider: cfg.provider || null,
         model: cfg.model || null,
         apiKey: cfg.apiKey || agent.apiKey || null,
@@ -91,6 +97,14 @@ async function buildRunnerContext(agent: any): Promise<TerminalRunnerContext> {
       };
     }
   }
+  const task =
+    (await getTaskByActionRunningAgent(agent.id)) ?? (await getActiveTaskForExecutor(agent.id));
+  const reasoningEffort = resolveReasoningEffort(
+    task?.reasoningEffort,
+    agent.reasoningEffort,
+    llmConfig?.reasoningEffort
+  );
+  if (llmConfig || reasoningEffort) llmConfig = { ...llmConfig, reasoningEffort };
   return {
     runnerNode: agent.runnerNode,
     permissions: agent.permissions || null,

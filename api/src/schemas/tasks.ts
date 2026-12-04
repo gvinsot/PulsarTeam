@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reasoningEffortSchema } from './reasoningEffort.js';
 
 import { runnerPools } from '../services/execution/runnerRegistry.js';
 
@@ -13,6 +14,7 @@ export const runnerHardwareSchema = z
   );
 
 export const taskPlacementSchema = z.object({
+  reasoningEffort: reasoningEffortSchema.nullable().optional(),
   runnerHardware: runnerHardwareSchema.nullable().optional(),
   runnerNode: z
     .string()

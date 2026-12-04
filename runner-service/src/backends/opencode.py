@@ -377,6 +377,14 @@ class OpenCodeBackend(CliBackend):
         # config file could not be written (no HOME / unwritable dir).
         env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
         llm_config = self._get_llm_config(agent_id)
+        effort = (llm_config or {}).get("reasoningEffort")
+        if effort:
+            # The TUI has no --variant flag. An inline, per-process overlay
+            # selects the built-in agent variant without persisting a task's
+            # override in the user's model.json or config.json.
+            env["OPENCODE_CONFIG_CONTENT"] = json.dumps({
+                "agent": {name: {"variant": effort} for name in ("build", "plan")}
+            })
         model = _resolve_opencode_model(llm_config)
         managed = _opencode_provider_config(llm_config, model)
         # Inject the operator's local vLLM/Ollama models as extra providers so
@@ -484,6 +492,9 @@ class OpenCodeBackend(CliBackend):
         cmd = [self.cli_command, "run"]
         if model:
             cmd += ["--model", model]
+        effort = (llm_config or {}).get("reasoningEffort")
+        if effort:
+            cmd += ["--variant", effort]
         cmd += ["--format", "json"]  # opencode has no separate stream-json — JSON events on stdout
         # Permissions are configured via ~/.config/opencode/config.json and
         # OPENCODE_PERMISSION in _agent_env, as a {tool: "allow"} object

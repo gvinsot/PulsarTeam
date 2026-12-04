@@ -1,4 +1,6 @@
 import express from 'express';
+import { llmConfigEffortBodySchema } from '../schemas/reasoningEffort.js';
+import { validateBody } from '../lib/validate.js';
 import { v4 as uuidv4 } from 'uuid';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { decisionConfigSchema } from '../schemas/decision.js';
@@ -44,6 +46,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
   router.post(
     '/',
     requireRole('admin'),
+    validateBody(llmConfigEffortBodySchema),
     asyncHandler(async (req, res) => {
       const config = {
         id: uuidv4(),
@@ -55,6 +58,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
         isReasoning: req.body.isReasoning || false,
         managesContext: !!req.body.managesContext,
         supportsImages: !!req.body.supportsImages,
+        reasoningEffort: req.body.reasoningEffort ?? null,
         temperature: req.body.temperature ?? null,
         contextSize: req.body.contextSize ?? null,
         maxOutputTokens: req.body.maxOutputTokens ?? null,
@@ -67,6 +71,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
         if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
         Object.assign(config, parsed.data, {
           isReasoning: false,
+          reasoningEffort: null,
           managesContext: false,
           supportsImages: false,
         });
@@ -81,6 +86,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
   router.put(
     '/:id',
     requireRole('admin'),
+    validateBody(llmConfigEffortBodySchema),
     asyncHandler(async (req, res) => {
       const existing = await getLlmConfig(req.params.id);
       if (!existing) return res.status(404).json({ error: 'Not found' });
@@ -105,6 +111,10 @@ export function llmConfigRoutes(agentManager: AgentManager) {
           req.body.supportsImages !== undefined
             ? !!req.body.supportsImages
             : existing.supportsImages || false,
+        reasoningEffort:
+          'reasoningEffort' in req.body
+            ? req.body.reasoningEffort
+            : (existing.reasoningEffort ?? null),
         temperature: 'temperature' in req.body ? req.body.temperature : existing.temperature,
         contextSize: 'contextSize' in req.body ? req.body.contextSize : existing.contextSize,
         maxOutputTokens:
@@ -117,6 +127,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
         if (!parsed.success) return res.status(400).json(formatZodError(parsed.error));
         Object.assign(config, parsed.data, {
           isReasoning: false,
+          reasoningEffort: null,
           managesContext: false,
           supportsImages: false,
         });
