@@ -330,6 +330,8 @@ _READY_RECIPES: dict[str, _ReadyRecipe] = {
     ),
     # Codex 0.154.0 keeps the placeholder visible while working, so the
     # interrupt footer must veto it. The old generic caret (▌) is not rendered.
+    # Codex 0.174.0 boxes the composer between two `─` rules (footer directly
+    # under the bottom rule); `_codex_draft` accepts both layouts.
     "codex": _ReadyRecipe(
         hints=("ask codex to do anything", "? for shortcuts"),
         busy=("esc to interrupt", "esc to cancel"),
@@ -417,22 +419,50 @@ def _clean_terminal_text(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.splitlines()).strip()
 
 
+# A footer line rendered directly under the Codex composer.
+_CODEX_FOOTER_RE = re.compile(
+    r"^\s+(?:gpt-\S+|\? for shortcuts|← for agents|tab to queue message|\d+% context left|/[a-z]+\s{2,})",
+    re.I,
+)
+# Codex >= 0.174 boxes the composer between two full-width rules:
+#     ─────────────────────────
+#     › Ask Codex to do anything
+#     ─────────────────────────
+#       GPT-6.2-Sol default · /path
+#       ← for agents · ? for shortcuts
+_CODEX_RULE_RE = re.compile(r"^\s*─{8,}\s*$")
+
+
 def _codex_draft(screen: str) -> Optional[str]:
     # Read continuation lines too: the first line can be empty while another
     # line contains an administrator's draft. Never confuse transcript prompts
     # with a composer whose footer is absent (e.g. a modal or partial redraw).
+    #
+    # Two layouts end the composer, and both must be followed by a footer:
+    #   • <= 0.173: a blank line, then the footer;
+    #   • >= 0.174: a horizontal rule, then the footer (no blank line).
+    # A transcript echo of a submitted prompt is followed by the turn's output
+    # (`• Working…`), never by a rule + footer, so it still cannot match.
     lines = screen.splitlines()
     starts = [i for i, line in enumerate(lines) if re.match(r"^\s*›", line)]
     if not starts:
         return None
     start = starts[-1]
+
+    def body(end: int) -> str:
+        parts = [re.sub(r"^\s*› ?", "", lines[start])]
+        parts.extend(line[2:] if line.startswith("  ") else line for line in lines[start + 1:end])
+        return "\n".join(parts).strip()
+
     for end in range(start + 1, len(lines)):
+        if _CODEX_RULE_RE.match(lines[end]):
+            if end + 1 < len(lines) and _CODEX_FOOTER_RE.match(lines[end + 1]):
+                return body(end)
+            return None
         if lines[end - 1].strip():
             continue
-        if re.match(r"^\s+(?:gpt-\S+|\? for shortcuts|tab to queue message|\d+% context left|/[a-z]+\s{2,})", lines[end], re.I):
-            body = [re.sub(r"^\s*› ?", "", lines[start])]
-            body.extend(line[2:] if line.startswith("  ") else line for line in lines[start + 1:end])
-            return "\n".join(body).strip()
+        if _CODEX_FOOTER_RE.match(lines[end]):
+            return body(end)
     return None
 
 

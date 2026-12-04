@@ -97,6 +97,44 @@ def test_parser_includes_continuation_lines_and_ignores_transcript():
     assert _codex_draft('› /status\n\n  /status      show current session\n') == '/status'
 
 
+# Codex 0.174.0 (2026-12-04) boxes the composer between two rules, with the
+# footer right under the bottom rule. Frames captured from the real CLI in tmux.
+RULE = '─' * 85
+IDLE_174 = (
+    f'{RULE}\n› Ask Codex to do anything\n{RULE}\n'
+    '  GPT-6.2-Sol default · /tmp/cxw\n'
+    '  ← for agents · ? for shortcuts                            ⚠ 1 warning · f2 to view\n'
+)
+COLD_174 = f'{RULE}\n› Ask Codex to do anything\n{RULE}\n  ? for shortcuts\n'
+DRAFT_174 = (
+    f'{RULE}\n› first line\n  second line\n{RULE}\n'
+    '  GPT-6.2-Sol default · /tmp/cxw\n                    ⚠ 1 warning · f2 to view\n'
+)
+BUSY_174 = (
+    '› first line\n  second line\n'
+    '• Reconnecting... 2/5 (0s • esc to interrupt)\n'
+    '  └ Unexpected status 401 Unauthorized\n' + IDLE_174
+)
+
+
+@pytest.mark.parametrize('frame,ready', [
+    (IDLE_174, True), (COLD_174, True), (DRAFT_174, False), (BUSY_174, False),
+    # A rule with no footer under it is a partial redraw, not a composer.
+    (f'{RULE}\n› Ask Codex to do anything\n{RULE}\n', False),
+])
+def test_codex_0174_boxed_composer_frames(frame, ready):
+    assert screen_is_input_ready(frame.lower(), _ready_recipe(['codex'])) is ready
+
+
+def test_parser_reads_codex_0174_boxed_composer():
+    assert _codex_draft(IDLE_174) == 'Ask Codex to do anything'
+    assert _codex_draft(IDLE_174.lower()) == 'ask codex to do anything'
+    assert _codex_draft(DRAFT_174) == 'first line\nsecond line'
+    # The transcript echo of the submitted prompt is not the live composer.
+    assert _codex_draft(BUSY_174) == 'Ask Codex to do anything'
+    assert _codex_draft(f'{RULE}\n› x\n{RULE}\n') is None
+
+
 @pytest.mark.asyncio
 async def test_readiness_uses_current_full_pane_not_stale_stream(monkeypatch):
     s = session(monkeypatch)
