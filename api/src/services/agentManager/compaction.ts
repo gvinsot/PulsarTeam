@@ -361,7 +361,12 @@ export const compactionMethods = {
           for (const trace of nativeToolTrace) {
             const args = trace?.arguments || {};
             if (trace?.name === 'read_file' && args.path) filesRead.add(String(args.path));
-            if ((trace?.name === 'write_file' || trace?.name === 'append_file') && args.path) {
+            if (
+              (trace?.name === 'write_file' ||
+                trace?.name === 'edit_file' ||
+                trace?.name === 'append_file') &&
+              args.path
+            ) {
               filesWritten.add(String(args.path));
             }
             if (trace?.name === 'run_command' && args.command) {
@@ -369,7 +374,9 @@ export const compactionMethods = {
             }
             if (
               trace?.name &&
-              !['read_file', 'write_file', 'append_file', 'run_command'].includes(trace.name)
+              !['read_file', 'write_file', 'edit_file', 'append_file', 'run_command'].includes(
+                trace.name
+              )
             ) {
               toolCalls.push(trace.name);
             }

@@ -51,7 +51,7 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
     'read_file',
     'Read a text file from the current project. Paths are relative to the project root. ' +
       'Output is numbered like `cat -n`: each line is prefixed with its line number and a tab. ' +
-      'These numbers are NOT part of the file: never include them in write_file content. ' +
+      'These numbers are NOT part of the file: never include them in edit_file old_string/new_string or write_file content. ' +
       'Files over 500 lines are truncated; the marker tells you the start_line to read next.',
     object(
       {
@@ -63,8 +63,29 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
     )
   ),
   tool(
+    'edit_file',
+    'Replace an exact string in an existing file. PREFER THIS over write_file to modify a file: ' +
+      'it sends only the changed part and cannot lose the end of a long file. ' +
+      'old_string must match the file exactly (whitespace and indentation included, no read_file line numbers) ' +
+      'and be unique: include enough surrounding lines, or set replace_all to change every occurrence. ' +
+      'Read the file first. Returns a unified diff of the change.',
+    object(
+      {
+        path: string('Relative file path.'),
+        old_string: string('Exact text to replace. Must not be empty.'),
+        new_string: string('Replacement text (must differ from old_string). Empty to delete.'),
+        replace_all: {
+          type: 'boolean',
+          description:
+            'Replace every occurrence instead of requiring a unique match. Default false.',
+        },
+      },
+      ['path', 'old_string', 'new_string']
+    )
+  ),
+  tool(
     'write_file',
-    'Create or replace a text file in the current project. Read a file before modifying it.',
+    'Create a new file, or replace a file entirely. To modify part of an existing file, use edit_file instead. Read a file before replacing it.',
     object({ path: string('Relative file path.'), content: string('Complete file contents.') }, [
       'path',
       'content',
@@ -299,6 +320,14 @@ export function toExecutionToolCall(call: NativeToolCall): ExecutionToolCall {
     case 'write_file':
     case 'append_file':
       args = [asString(pick('path', 'file')), asString(pick('content'))];
+      break;
+    case 'edit_file':
+      args = [
+        asString(pick('path', 'file', 'file_path', 'filename')),
+        asString(pick('old_string', 'oldString', 'old')),
+        asString(pick('new_string', 'newString', 'new')),
+        asString(pick('replace_all', 'replaceAll')),
+      ];
       break;
     case 'list_dir':
       args = [asString(pick('path', 'directory', 'dir')) || '.'];

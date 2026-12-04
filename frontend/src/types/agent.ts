@@ -322,7 +322,8 @@ export interface AgentToolHookRule {
   /** Regex SOURCE string, not a RegExp. */
   pattern: string;
   action: 'block' | 'warn';
-  /** The UI offers run_command / write_file / append_file / mcp_call, but the
+  /** The UI offers run_command / write_file / edit_file / append_file / mcp_call
+   *  (a write_file rule also covers edit_file, see api toolHooks.ts), but the
    *  schema is an open string array. */
   tools: string[];
   description?: string;

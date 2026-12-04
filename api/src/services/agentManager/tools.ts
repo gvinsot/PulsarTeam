@@ -286,7 +286,7 @@ export const toolsMethods = {
         }
         // Per-tool handler table (handlers.ts). A handler returns the result
         // object to push, or null to push nothing (in-response dedup early-outs).
-        // Tools without a handler (read_file/write_file/append_file/search_files/
+        // Tools without a handler (read_file/write_file/edit_file/append_file/search_files/
         // run_command + the list_dir cache pre-check) fall through to the generic
         // executeTool path below.
         // Restricted profile of an external task (security/externalRunProfile.ts):
@@ -344,6 +344,7 @@ export const toolsMethods = {
         try {
           const toolLabels: Record<string, (a: any[]) => string> = {
             write_file: a => `Writing ${a[0] || ''}`,
+            edit_file: a => `Editing ${a[0] || ''}`,
             append_file: a => `Appending to ${a[0] || ''}`,
             read_file: a => `Reading ${a[0] || ''}`,
             list_dir: a => `Listing ${a[0] || '.'}`,
@@ -399,9 +400,13 @@ export const toolsMethods = {
           // Schedule code index re-indexation for file modifications
           if (
             result.success &&
-            (call.tool === 'write_file' || call.tool === 'append_file') &&
+            (call.tool === 'write_file' ||
+              call.tool === 'edit_file' ||
+              call.tool === 'append_file') &&
             agent.project
           ) {
+            // Only write_file knows the full new content; edit_file and
+            // append_file let the indexer read the file back.
             const filePath = result.meta?.path || call.args[0];
             const content = call.tool === 'write_file' ? call.args[1] : undefined;
             if (filePath) {

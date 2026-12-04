@@ -371,7 +371,7 @@ const BUILTIN_RULES: AgentToolHookRule[] = [
   },
 ];
 
-const TOOL_OPTIONS = ['run_command', 'write_file', 'append_file', 'mcp_call'];
+const TOOL_OPTIONS = ['run_command', 'write_file', 'edit_file', 'append_file', 'mcp_call'];
 
 const BUILTIN_RULE_IDS = new Set(BUILTIN_RULES.map(r => r.id));
 

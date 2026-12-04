@@ -33,7 +33,7 @@ export function checkToolHooks(
   for (const rule of config.rules) {
     if (!rule.enabled) continue;
 
-    if (!rule.tools.includes('*') && !rule.tools.includes(toolName)) continue;
+    if (!ruleAppliesTo(rule, toolName)) continue;
 
     try {
       const regex = new RegExp(rule.pattern, 'i');
@@ -61,6 +61,20 @@ export function checkToolHooks(
   }
 
   return { allowed: true };
+}
+
+/**
+ * Tools a rule written for one tool also covers. edit_file modifies a file
+ * like write_file does, so a rule protecting paths from write_file must not be
+ * bypassed by switching to edit_file (rules created before edit_file existed).
+ */
+const TOOL_ALIASES: Record<string, string[]> = {
+  edit_file: ['write_file'],
+};
+
+function ruleAppliesTo(rule: ToolHookRule, toolName: string): boolean {
+  if (rule.tools.includes('*') || rule.tools.includes(toolName)) return true;
+  return (TOOL_ALIASES[toolName] || []).some(alias => rule.tools.includes(alias));
 }
 
 function buildCheckString(toolName: string, args: string[]): string {

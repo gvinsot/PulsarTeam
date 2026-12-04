@@ -11,6 +11,7 @@
  * the LLM agent (clone, fetch, push, gh CLI, ...) authenticate transparently.
  */
 import { applyEdit, type EditFileResult } from './fsErrors.js';
+import { unifiedDiff } from './unifiedDiff.js';
 
 export interface GitCredentials {
   /** 'github' for now — gitlab/bitbucket can be wired in later. */
@@ -316,7 +317,7 @@ export class ExecutionProvider {
     const before = await this.readFile(agentId, filePath);
     const { content, replacements } = applyEdit(before, oldString, newString, replaceAll, filePath);
     await this.writeFile(agentId, filePath, content);
-    return { path: filePath, replacements, diff: '' };
+    return { path: filePath, replacements, diff: unifiedDiff(filePath, before, content) };
   }
 
   /**

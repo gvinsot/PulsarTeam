@@ -117,7 +117,8 @@ Use the structured tools supplied with the request for every action. Never write
 - read_file: path, optional start_line and end_line. Examine existing code before changing it.
 - list_dir: path. Explore the project structure first.
 - list_projects: list the available projects.
-- write_file: path and complete content. Follow the existing style.
+- edit_file: path, old_string, new_string, optional replace_all. Preferred way to modify an existing file: old_string must match the file exactly and be unique (add surrounding lines). Follow the existing style.
+- write_file: path and complete content. Only to create a file or replace it entirely.
 - search_files: query and optional pattern. Find relevant code before editing.
 - run_command: command. Run builds, tests, and Git commands.
 - list_my_tasks: list assigned tasks and their statuses.
@@ -132,14 +133,14 @@ Use run_command for Git operations. Commit and push completed work, including th
 WORKFLOW
 1. Explore the structure and study existing conventions.
 2. Read affected files before modifying them.
-3. Make each change with write_file.
+3. Make each change with edit_file (write_file only for new files).
 4. Read back changes and run the relevant tests or builds.
 5. Commit and push the verified work.
 6. Use update_task to move the assigned task to its final column and record a useful summary.
 
 CRITICAL RULES
 - Work one step at a time and wait for each tool result.
-- Do not claim a file changed unless write_file completed successfully.
+- Do not claim a file changed unless edit_file or write_file completed successfully.
 - Keep working until the task is genuinely complete.
 - For a question task, research first, then put the full answer in update_task.comment while moving it to the final column.
 

@@ -1,6 +1,7 @@
 import { errorMessage } from '../lib/errors.js';
 import { truncateMiddle } from '../lib/truncateMiddle.js';
 import type { ExecutionProvider } from './execution/executionProvider.js';
+import { FsError, closestMatchHint } from './execution/fsErrors.js';
 import { formatReadFile } from './readFileFormat.js';
 
 // Tool definitions that will be injected into agent prompts
@@ -218,6 +219,18 @@ export async function executeTool(
       case 'write_file':
         return await toolWriteFile(provider, agentId, normalizePath(cleanArgs[0]), cleanArgs[1]);
 
+      case 'edit_file':
+        // old/new strings are taken raw: sanitizeArg would trim indentation and
+        // trailing newlines, and strip quotes from a literal like "x".
+        return await toolEditFile(
+          provider,
+          agentId,
+          normalizePath(cleanArgs[0]),
+          args[1] ?? '',
+          args[2] ?? '',
+          isTrue(cleanArgs[3])
+        );
+
       case 'list_dir':
         return await toolListDir(provider, agentId, normalizePath(cleanArgs[0] || '.'));
 
@@ -356,6 +369,59 @@ async function toolWriteFile(
     result: `File written: ${filePath} (${content.length} bytes)`,
     meta: { path: filePath, size: content.length },
   };
+}
+
+function isTrue(value: string | undefined): boolean {
+  return /^(true|1|yes)$/i.test((value || '').trim());
+}
+
+/**
+ * edit_file (ADR sandbox-agentic-loop lot 2 §5): exact string replacement
+ * through ExecutionProvider.editFile (runner /fs/edit, or readFile + writeFile).
+ * Errors are typed FsErrors; NO_MATCH gets the closest file lines appended so
+ * the model can fix its old_string without a full re-read.
+ */
+async function toolEditFile(
+  provider: ExecutionProvider,
+  agentId: string,
+  filePath: string,
+  oldString: string,
+  newString: string,
+  replaceAll: boolean
+): Promise<ToolResult> {
+  if (filePath === '__blocked_path__') {
+    return { success: false, error: 'Path blocked: detected path traversal attempt' };
+  }
+  if (!filePath || filePath === '.') {
+    return { success: false, error: 'INVALID_ARGUMENT: path is required' };
+  }
+  try {
+    const res = await provider.editFile(agentId, filePath, oldString, newString, replaceAll);
+    const summary = `File edited: ${res.path} (${res.replacements} replacement${res.replacements === 1 ? '' : 's'})`;
+    return {
+      success: true,
+      result: res.diff ? `${summary}\n${res.diff}` : summary,
+      meta: { path: res.path, replacements: res.replacements },
+    };
+  } catch (err) {
+    if (err instanceof FsError) {
+      let error = err.message;
+      if (err.code === 'NO_MATCH') {
+        const hint = await provider
+          .readFile(agentId, filePath)
+          .then(content => closestMatchHint(content, oldString))
+          .catch(() => '');
+        error += hint
+          ? `\n${hint}`
+          : '\nRead the file again and copy old_string exactly as it appears.';
+      }
+      return { success: false, error, meta: { path: filePath, code: err.code } };
+    }
+    if (/No such file/i.test(errorMessage(err))) {
+      return { success: false, error: `NOT_FOUND: file not found: ${filePath}` };
+    }
+    throw err;
+  }
 }
 
 async function toolListDir(provider: ExecutionProvider, agentId: string, dirPath: string) {

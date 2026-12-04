@@ -229,7 +229,7 @@ def op_write(root, restricted, args) -> dict:
 def _short_diff(rel: str, before: str, after: str) -> str:
     diff = "".join(difflib.unified_diff(
         before.splitlines(keepends=True), after.splitlines(keepends=True),
-        fromfile=f"a/{rel}", tofile=f"b/{rel}", n=2,
+        fromfile=f"a/{rel}", tofile=f"b/{rel}", n=3,
     ))
     if len(diff) > MAX_DIFF_CHARS:
         diff = diff[:MAX_DIFF_CHARS] + "\n… (diff truncated)\n"

@@ -73,6 +73,20 @@ concernés : `isCliRunner(agent)` continue de court-circuiter la boucle native.
    - renvoie un diff unifié court ;
    - implémenté côté API sur `readFile`/`writeFile`, puis migré vers `/fs/edit`
      au lot 4.
+
+   *Livré le 2026-12-04* : outil natif `edit_file` (`nativeTools.ts`,
+   `agentTools.ts › toolEditFile`) sur `ExecutionProvider.editFile` (runner
+   `/fs/edit`, sinon `readFile` + `applyEdit` + `writeFile`). Diff unifié
+   ±3 lignes (`execution/unifiedDiff.ts` côté API, `difflib` n=3 côté runner),
+   plafonné à 4 000 caractères. `NO_MATCH` liste les lignes les plus proches
+   (`closestMatchHint`), `AMBIGUOUS_MATCH` donne le nombre d'occurrences ;
+   `old_string` vide ou identique à `new_string` refusé ; un fichier CRLF reste
+   CRLF. `old_string`/`new_string` ne passent pas par `sanitizeArg` (pas de trim
+   ni de retrait de guillemets). Réindexation du code, libellé « Editing … »,
+   profil de sécurité et tool hooks comme `write_file` : une règle de hook
+   déclarée pour `write_file` couvre aussi `edit_file`. Les descriptions
+   d'outils et la compétence « Native tools » préfèrent `edit_file` pour
+   modifier un fichier existant.
 6. **Rejouer les résultats d'outils** : `_assembleMessages` convertit
    `nativeToolTrace` en paires `assistant{toolCalls}` + `tool{toolCallId}`.
    - Les K derniers résultats (par défaut 8) sont gardés en entier.
