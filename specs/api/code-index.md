@@ -84,3 +84,6 @@ The symbols calling a function/method/class constructor.
 
 ### ALL `/api/code-index/mcp`
 JSON-RPC MCP endpoint that exposes the same operations as tools, for agents to invoke directly (including `find_references`, `find_callers`, and the freshness tools `ensure_indexed`, `sync` and `check_freshness`, the raw-code grep `search_fulltext`, the file finder `find_files`, and a `pathPrefix` prefix/glob filter on every search; search responses carry a `freshness` block). Tool reference: `api/src/services/codeSearch/README.md`.
+
+### Steering agents towards the index
+Agents tend to fall back to `grep`/`find`. When the Code Index server is attached, the same directive from `api/src/services/codeIndexGuidance.ts` tells them to prefer it and names the shell command each tool replaces. It reaches agents in four places: the MCP server `instructions` (read by MCP-native clients), a `--- Code Search ---` block after the `--- MCP Tools ---` prompt section (chat agents), a `code_search` field in the gateway's `list_mcps` result (CLI runner agents), and the built-in `Code Index` / coding skills. The tool descriptions of `ensure_indexed`, `search_fulltext`, `find_files`, `search_symbols`, `search_semantic`, `find_references` and `get_file_outline` also say which shell search they replace.

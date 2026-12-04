@@ -33,6 +33,7 @@ import { LoopMetricsRecorder, toolCallMetric, type LoopTurnMetrics } from './loo
 import { buildRepoCloneUrl } from '../repoUrl.js';
 import { getGitHubCredentialsForAgent } from '../../routes/github.js';
 import { simplifyMcpSchema } from './helpers.js';
+import { CODE_INDEX_PREFERENCE_DIRECTIVE, hasCodeIndexTool } from '../codeIndexGuidance.js';
 import { getAgentBoardScope, agentsVisibleTo } from '../../lib/agentScope.js';
 import { createHashedEmbedding, cosineSimilarity } from '../codeSearch/embedding.js';
 import { effectiveCredentials, isAgentConfined } from '../security/externalRunProfile.js';
@@ -978,6 +979,9 @@ export const chatMethods = {
         for (const t of mcpTools) {
           const schema = simplifyMcpSchema(t.inputSchema);
           systemContent += `${t.serverName}.${t.name}(${schema}) - ${t.description || ''}\n`;
+        }
+        if (hasCodeIndexTool(mcpTools)) {
+          systemContent += `\n--- Code Search ---\n${CODE_INDEX_PREFERENCE_DIRECTIVE}\n`;
         }
       }
       if (mcpUnavailable.length > 0) {

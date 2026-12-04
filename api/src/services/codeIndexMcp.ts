@@ -9,6 +9,7 @@ import type {
   IndexFreshness,
   SyncResult,
 } from './codeIndexService.js';
+import { CODE_INDEX_SERVER_INSTRUCTIONS } from './codeIndexGuidance.js';
 
 /**
  * The repo-header fields rendered below. Two different results reach them:
@@ -306,10 +307,13 @@ function summarizeCallers(result: RenderedCallers) {
 }
 
 export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
-  const server = new McpServer({
-    name: 'Code Index',
-    version: '1.0.0',
-  });
+  const server = new McpServer(
+    {
+      name: 'Code Index',
+      version: '1.0.0',
+    },
+    { instructions: CODE_INDEX_SERVER_INSTRUCTIONS }
+  );
 
   server.tool(
     'index_folder',
@@ -491,7 +495,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
 
   server.tool(
     'get_file_outline',
-    'Get the symbol outline for a specific indexed file.',
+    'Get the symbol outline (classes, functions, methods with line ranges) of one file. Read it before opening a large file, then fetch only the symbol you need.',
     {
       ...REPO_SELECTOR,
       filePath: z.string().describe('Indexed file path, relative to repo root'),
@@ -590,7 +594,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
 
   server.tool(
     'search_symbols',
-    'Perform lexical symbol search by name/signature/summary. The response starts with the index freshness (age, git commit, files changed since indexing); when it says STALE, run sync first.',
+    'Find where classes, functions and methods are defined, by name/signature/summary. Use it instead of grep for a definition. The response starts with the index freshness (age, git commit, files changed since indexing); when it says STALE, run sync first.',
     {
       ...REPO_SELECTOR,
       query: z.string().describe('Search query'),
@@ -620,7 +624,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
 
   server.tool(
     'search_semantic',
-    'Perform semantic code search over indexed symbols. The response starts with the index freshness (age, git commit, files changed since indexing); when it says STALE, run sync first.',
+    'Find relevant code by meaning ("where is the JWT check?", "rate limiting") when you do not know the exact name. Use it instead of guessing grep patterns. The response starts with the index freshness (age, git commit, files changed since indexing); when it says STALE, run sync first.',
     {
       ...REPO_SELECTOR,
       query: z.string().describe('Semantic search query'),
@@ -672,7 +676,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
 
   server.tool(
     'search_fulltext',
-    'Grep-like full-text search over the raw content of every indexed file, read live from disk: string literals, error messages, variable names, comments, config, code outside symbols. Literal by default, or a JavaScript regex with regex: true; matches are per line. Each hit has file, line, column, the line preview and the enclosing symbol. The response starts with the index freshness; files added since indexing are not searched until sync.',
+    'Use this INSTEAD of grep/rg. Full-text search over the raw content of every indexed file, read live from disk: string literals, error messages, variable names, comments, config, code outside symbols. Literal by default, or a JavaScript regex with regex: true; matches are per line. Each hit has file, line, column, the line preview and the enclosing symbol. The response starts with the index freshness; files added since indexing are not searched until sync.',
     {
       ...REPO_SELECTOR,
       query: z
@@ -733,7 +737,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
 
   server.tool(
     'find_files',
-    'Find indexed files by name or glob. A plain string is a case-insensitive substring of the path ("authService"); a glob without "/" is matched against the file name ("*.test.ts", "use*.tsx"); a glob with "/" against the whole path ("api/**/routes/*.ts"). Exact file-name matches come first.',
+    'Use this INSTEAD of find/ls -R. Find indexed files by name or glob. A plain string is a case-insensitive substring of the path ("authService"); a glob without "/" is matched against the file name ("*.test.ts", "use*.tsx"); a glob with "/" against the whole path ("api/**/routes/*.ts"). Exact file-name matches come first.',
     {
       ...REPO_SELECTOR,
       pattern: z.string().min(1).describe('File name, path fragment or glob'),
@@ -781,7 +785,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
 
   server.tool(
     'find_references',
-    'Find every place that references a symbol (call sites, imports, other uses), resolved through the import/call graph built at indexing. Use it before renaming or changing a signature to see what would break. Each hit has file, line, kind (call/import/reference), confidence (high/medium/low) and the enclosing symbol.',
+    'Use this INSTEAD of grepping for usages. Find every place that references a symbol (call sites, imports, other uses), resolved through the import/call graph built at indexing. Use it before renaming or changing a signature to see what would break. Each hit has file, line, kind (call/import/reference), confidence (high/medium/low) and the enclosing symbol.',
     {
       ...REPO_SELECTOR,
       symbolId: z.string().describe('Symbol ID returned by outline/search calls'),
@@ -835,7 +839,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
 
   server.tool(
     'ensure_indexed',
-    'One call to make a folder searchable and get its repoId: indexes it if no index exists for that folder, syncs it incrementally if files changed (or git HEAD moved) since, otherwise does nothing. Idempotent — call it at the start of a task instead of list_repos + index_folder.',
+    'Call this FIRST, before exploring code with any other tool or with grep. One call to make a folder searchable and get its repoId: indexes it if no index exists for that folder, syncs it incrementally if files changed (or git HEAD moved) since, otherwise does nothing. Idempotent — call it at the start of a task instead of list_repos + index_folder.',
     {
       path: z
         .string()

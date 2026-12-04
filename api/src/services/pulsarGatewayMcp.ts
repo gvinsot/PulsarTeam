@@ -9,6 +9,7 @@ import { jsonOk, jsonError, taskMutationSharedShape } from './mcpResponses.js';
 import { confinedTaskId, isAgentConfined } from './security/externalRunProfile.js';
 import { readAnswerFile, removeAnswerFile, submitLlmAnswer } from './llmAnswers.js';
 import { errorMessage } from '../lib/errors.js';
+import { CODE_INDEX_PREFERENCE_DIRECTIVE, hasCodeIndexTool } from './codeIndexGuidance.js';
 
 /**
  * Pulsar Gateway MCP — the SINGLE MCP server injected into every CLI runner
@@ -231,6 +232,8 @@ export function createPulsarGatewayMcpServer(
       return jsonOk({
         count: mcps.length,
         mcps,
+        // Agents otherwise default to grep/find; spell out the preference.
+        ...(hasCodeIndexTool(tools) ? { code_search: CODE_INDEX_PREFERENCE_DIRECTIVE } : {}),
         unavailable: (unavailable || []).map((u: any) => ({
           server: u.serverName,
           server_id: u.serverId,

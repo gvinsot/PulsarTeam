@@ -116,7 +116,7 @@ function makeFakeAgentManager() {
   };
 }
 
-function makeFakeMcpManager() {
+function makeFakeMcpManager(extraTools: any[] = []) {
   const calls: any = { callToolByNameForAgent: [] };
   return {
     servers: new Map<string, any>([
@@ -133,6 +133,7 @@ function makeFakeMcpManager() {
             description: 'List boards',
             inputSchema: { type: 'object', properties: {} },
           },
+          ...extraTools,
         ],
         unavailable: [],
       };
@@ -317,6 +318,29 @@ test('list_mcps groups tools by server and includes input schemas', async () => 
     body.mcps[0].tools[0].input_schema,
     'schema must be surfaced for correct argument construction'
   );
+  assert.equal(body.code_search, undefined, 'no Code Index guidance without Code Index');
+});
+
+test('list_mcps tells agents to prefer Code Index over grep when it is attached', async () => {
+  const server = createPulsarGatewayMcpServer(
+    makeFakeAgentManager() as any,
+    makeFakeMcpManager([
+      {
+        serverName: 'Code Index',
+        serverId: 'mcp-code-index',
+        name: 'search_fulltext',
+        description: 'Full-text search',
+        inputSchema: { type: 'object', properties: {} },
+      },
+    ]) as any,
+    fakeSkillManager as any,
+    'agent-1',
+    'board-1'
+  );
+  const body = parseResult(await getToolHandler(server, 'list_mcps')({}));
+  assert.equal(body.count, 2);
+  assert.match(body.code_search, /INSTEAD of grep/);
+  assert.match(body.code_search, /ensure_indexed/);
 });
 
 test('call_mcp_tool proxies an available server', async () => {
