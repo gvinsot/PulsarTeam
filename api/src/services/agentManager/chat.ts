@@ -382,7 +382,8 @@ export const chatMethods = {
             streamResult.toolCalls,
             streamCallback,
             delegationDepth,
-            abortController.signal
+            abortController.signal,
+            nativeToolTrace
           )
         );
         const resultsByCallId = new Map<string, any>(

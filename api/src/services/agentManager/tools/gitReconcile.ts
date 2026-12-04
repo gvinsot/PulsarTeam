@@ -284,6 +284,37 @@ export async function detectCommits(
   return commits;
 }
 
+/** Working-tree state of the agent's primary clone, read before a terminal
+ *  update_task (completionGuard.ts). `dirty` = `git status --porcelain` lines,
+ *  `unpushed` = local commits on no remote-tracking ref (same query as
+ *  detectCommits' pushed flag; skipped when the repo has no remote, where every
+ *  commit would count). null = no git repo or the query failed: unknown, which
+ *  must never block a task. */
+export interface WorktreeState {
+  dirty: string[];
+  unpushed: string[];
+}
+
+export async function readWorktreeState(
+  executionManager: unknown,
+  agentId: string
+): Promise<WorktreeState | null> {
+  const inside = await _execGit(executionManager, agentId, 'git rev-parse --is-inside-work-tree');
+  if (inside !== 'true') return null;
+  const status = await _execGit(executionManager, agentId, 'git status --porcelain');
+  if (status === null) return null;
+  const lines = (out: string | null) => (out ? out.split('\n').filter(l => l.trim()) : []);
+  const remotes = await _execGit(executionManager, agentId, 'git remote');
+  const unpushed = lines(remotes).length
+    ? await _execGit(
+        executionManager,
+        agentId,
+        'git log HEAD --branches --not --remotes --format="%h %s"'
+      )
+    : null;
+  return { dirty: lines(status), unpushed: lines(unpushed) };
+}
+
 export interface ReconcileOptions {
   baselineHead?: string | null;
   startedAt?: string | null;

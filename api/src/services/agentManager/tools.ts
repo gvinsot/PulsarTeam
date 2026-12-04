@@ -201,7 +201,8 @@ export const toolsMethods = {
     nativeToolCalls: NativeToolCall[],
     streamCallback: any,
     depth: number = 0,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    inFlightTrace: unknown[] = []
   ): Promise<any[]> {
     throwIfStopped(signal);
     const agent = this.agents.get(agentId);
@@ -303,7 +304,17 @@ export const toolsMethods = {
 
         const handler = HANDLERS[call.tool];
         if (handler) {
-          const ctx: HandlerCtx = { mgr: this, agent, agentId, call, streamCallback, dedup, depth };
+          const ctx: HandlerCtx = {
+            mgr: this,
+            agent,
+            agentId,
+            call,
+            streamCallback,
+            dedup,
+            depth,
+            inFlightTrace,
+            batchResults: results,
+          };
           const r = await handler(ctx);
           throwIfStopped(signal);
           if (r) results.push(r);

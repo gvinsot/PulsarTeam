@@ -110,6 +110,15 @@ concernés : `isCliRunner(agent)` continue de court-circuiter la boucle native.
     n'est pas vide, ou si le dernier `run_command` de test a `exit_code ≠ 0`, le
     premier appel renvoie un avertissement au modèle. Un second appel force la
     clôture.
+    *Livré le 2026-12-04* : `agentManager/completionGuard.ts`, appelé par le
+    handler natif `update_task` pour un appel terminal (complétion, colonne
+    finale ou mode workflow) d'un agent qui a un projet. État git lu par
+    `gitReconcile.readWorktreeState` (fichiers modifiés + commits locaux non
+    poussés). Dernier test/build retrouvé dans le `nativeToolTrace` de la tâche
+    (historique, tour en cours, lot courant ; runs en arrière-plan via
+    `read_output`). Le second appel identique (même tâche, même statut) clôt et
+    ajoute l'avertissement au commentaire. Sans dépôt, ou si une requête git
+    échoue, rien n'est bloqué.
 13. **API fichiers native du runner** : `/fs/read|write|edit|glob|grep` avec
     erreurs typées, à la place des commandes `sh` construites côté API.
     *Livré* : `runner-service/src/routes_fs.py` + `fs_ops.py` (plus `/fs/list`),

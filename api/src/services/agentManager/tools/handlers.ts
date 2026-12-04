@@ -21,7 +21,9 @@ import {
   updateTaskFields,
   getTasksByAgent,
   getTaskByIdPrefix,
+  appendTaskComment,
 } from '../../database.js';
+import { errorMessage } from '../../../lib/errors.js';
 import { getWorkflowForBoard } from '../../configManager.js';
 import { applyTaskUpdate } from '../../swarmApiMcp.js';
 import { checkToolHooks } from '../../toolHooks.js';
@@ -41,6 +43,7 @@ import {
   taskPlanProgress,
 } from '../taskPlan.js';
 import { renderTaskPlan } from '../promptSections.js';
+import { checkTerminalUpdate } from '../completionGuard.js';
 
 export interface HandlerCtx {
   mgr: any;
@@ -50,6 +53,10 @@ export interface HandlerCtx {
   streamCallback: any;
   dedup: Record<string, boolean>;
   depth: number;
+  /** nativeToolTrace of the turn in progress (earlier rounds of this sendMessage). */
+  inFlightTrace?: unknown[];
+  /** Results of the earlier calls of the current batch. */
+  batchResults?: unknown[];
 }
 
 export type ToolHandler = (ctx: HandlerCtx) => Promise<any | null>;
@@ -124,14 +131,42 @@ const handleReportError: ToolHandler = async ({ mgr, agent, agentId, call, strea
   };
 };
 
+/** Persist the forced-closure warning as a task comment when the update_task
+ *  carries no comment of its own (status-only move). */
+async function recordGuardNote(
+  task: { id: string; history?: unknown[] },
+  agent: { name: string },
+  agentId: string,
+  note: string
+) {
+  const historyBefore = (task.history || []).length;
+  const added = appendTaskNote(task, agent.name, note, false, { authorId: agentId });
+  if (!added) return;
+  try {
+    await appendTaskComment(task.id, added);
+    await updateTaskFields(task.id, { historyAppend: (task.history || []).slice(historyBefore) });
+  } catch (err: unknown) {
+    console.warn(`⚠️ [UpdateTask] Failed to persist completion-check note: ${errorMessage(err)}`);
+  }
+}
+
 // ── update_task ──
 // The task tool: change status AND/OR record completion. Args are
 // (taskId, status?, comment?, commits?). Passing a comment (or commits) appends
 // the summary, links commits, and fires the execute-mode completion signal. A
 // status move to a non-active column finishes workflow waits, so the common
 // A native update_task call moves the task to its next column and records the summary.
-const handleUpdateTask: ToolHandler = async ({ mgr, agent, agentId, call }) => {
-  const [taskId, rawStatus, comment, commits] = call.args;
+const handleUpdateTask: ToolHandler = async ({
+  mgr,
+  agent,
+  agentId,
+  call,
+  inFlightTrace,
+  batchResults,
+}) => {
+  const [taskId, rawStatus] = call.args;
+  let [, , comment] = call.args;
+  const commits = call.args[3];
   // Resolve DB-first (by id or unique prefix), regardless of owner.
   const found = await mgr._resolveTaskRef(taskId);
   const task: any = found?.task || null;
@@ -194,6 +229,7 @@ const handleUpdateTask: ToolHandler = async ({ mgr, agent, agentId, call }) => {
   // so "Resolution" still resolves to "resolution". Strict: if we can't
   // confirm the status is a valid column we reject.
   let newStatus = rawStatus;
+  let isFinalColumn = false;
   if (hasStatus) {
     if (!task.boardId) {
       return {
@@ -238,6 +274,36 @@ const handleUpdateTask: ToolHandler = async ({ mgr, agent, agentId, call }) => {
       console.log(`[UpdateTask] Normalizing status "${rawStatus}" → "${match.id}"`);
     }
     newStatus = match.id;
+    isFinalColumn = wf.columns[wf.columns.length - 1].id === match.id;
+  }
+
+  // Completion pre-check (completionGuard.ts, ADR Lot 4 §12): a terminal call
+  // of an agent with a project is warned once about uncommitted/unpushed work
+  // or a failed last test; the same call again closes and records the warning.
+  const willBeTerminal =
+    hasCompletion || (hasStatus && (Boolean(task.actionRunningMode) || isFinalColumn));
+  if (willBeTerminal) {
+    const decision = await checkTerminalUpdate({
+      mgr,
+      agent,
+      agentId,
+      task,
+      status: hasStatus ? String(newStatus) : '',
+      inFlightTrace,
+      batchResults,
+    });
+    if (decision.action === 'warn') {
+      console.log(`🧪 [UpdateTask] Completion check warned "${agent.name}" on task ${task.id}`);
+      return { tool: 'update_task', args: call.args, success: false, error: decision.warning };
+    }
+    if (decision.action === 'force') {
+      console.log(`🧪 [UpdateTask] "${agent.name}" forced closure of task ${task.id}`);
+      if (hasCompletion) {
+        comment = `${String(comment || '').trim()}\n\n${decision.note}`.trim();
+      } else {
+        await recordGuardNote(task, agent, agentId, decision.note);
+      }
+    }
   }
 
   // Completion bookkeeping FIRST (while the task is still active): append the

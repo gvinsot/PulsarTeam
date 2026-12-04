@@ -42,6 +42,10 @@ mock.module('../database.js', {
     // agentManager/taskPlan.js (todo_write handler); never called here.
     getActiveTaskForExecutor: async () => null,
     getTaskByActionRunningAgent: async () => null,
+    // update_task completion check (completionGuard → gitReconcile); never called here.
+    appendTaskComment: async () => {},
+    getTaskById: async () => null,
+    clearTaskCommitRun: async () => {},
     // lib/agentScope.js → lib/boardAccess.js
     getBoardsByUser: async (userId: string) => (userId === 'user-1' ? [BOARD_A] : []),
     // the board-scoped repo list the agent surfaces must use…

@@ -316,7 +316,8 @@ export interface AgentManager {
     nativeToolCalls: NativeToolCall[],
     streamCallback: any,
     depth?: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    inFlightTrace?: unknown[]
   ): Promise<any[]>;
 
   // ── parsing.ts ──
