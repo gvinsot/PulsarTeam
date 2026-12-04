@@ -104,6 +104,12 @@ concernés : `isCliRunner(agent)` continue de court-circuiter la boucle native.
    `list_dir`, `search_files` et `glob` sont exécutés avec `Promise.all`. Les
    écritures et les commandes restent séquentielles, et l'ordre des résultats est
    conservé.
+   *Livré le 2026-12-04* : `agentManager/parallelTools.ts` (`planToolBatches`,
+   `mapWithConcurrency`, concurrence plafonnée à 6). `_processToolCalls` garde
+   `bindAgent`/`ensureProject` une seule fois par tour, puis exécute chaque appel
+   via `_executeToolCall` (profil de sécurité, tool hooks, cache `list_dir`,
+   événements `agent:tool:*` et `toolCallId`/`durationMs` par appel inchangés).
+   Toute autre famille d'outils sert de barrière.
 9. **`run_command` v2** : `timeout_s` (plafonné à 30 min), `background: true` qui
    renvoie un `command_id`, et les outils `read_output(command_id)` et
    `kill(command_id)`.

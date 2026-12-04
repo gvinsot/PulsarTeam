@@ -11,6 +11,20 @@ import { restrictedToolRefusal } from '../security/externalRunProfile.js';
 import { getTaskCommitRun, reconcileTaskCommits } from './tools/gitReconcile.js';
 import { HANDLERS, appendTaskNote, HandlerCtx } from './tools/handlers.js';
 import { enrichAssignee } from '../taskMutations.js';
+import { errorMessage } from '../../lib/errors.js';
+
+/** One result produced by a native tool call (the envelope the chat loop reads). */
+interface ToolCallOutput {
+  tool?: string;
+  args?: unknown;
+  success?: boolean;
+  error?: string;
+  result?: unknown;
+  toolCallId?: string;
+  durationMs?: number;
+  [key: string]: unknown;
+}
+import { planToolBatches, mapWithConcurrency, READ_CONCURRENCY } from './parallelTools.js';
 
 /** @this {import('./index.js').AgentManager} */
 export const toolsMethods = {
@@ -273,227 +287,237 @@ export const toolsMethods = {
     }
 
     const results: any[] = [];
-    for (const call of toolCalls) {
+    const runOne = (call: (typeof toolCalls)[number]) =>
+      toolsMethods._executeToolCall.call(
+        this,
+        { agent, agentId, call, streamCallback, dedup, depth, inFlightTrace, signal },
+        results
+      );
+    // Consecutive read-only calls run concurrently (capped); anything else is a
+    // barrier and runs alone, in order. Results keep the calls' order.
+    for (const batch of planToolBatches(toolCalls)) {
       throwIfStopped(signal);
-      const resultStart = results.length;
-      // Wall time of this call, stamped on its result(s) for the loop metrics
-      // (loopMetrics.ts). Not sent to the model.
-      const callStartedAt = Date.now();
+      const batchResults = batch.parallel
+        ? await mapWithConcurrency(batch.calls, READ_CONCURRENCY, runOne)
+        : [await runOne(batch.calls[0])];
+      for (const out of batchResults) results.push(...out);
+    }
+
+    return results;
+  },
+
+  /** Run ONE native tool call and return the result(s) it produced, stamped
+   *  with its toolCallId and wall time. `priorResults` = results of the calls
+   *  before it in the turn (read by handlers, e.g. update_task's completion
+   *  check); never mutated here. */
+  async _executeToolCall(
+    this: any,
+    {
+      agent,
+      agentId,
+      call,
+      streamCallback,
+      dedup,
+      depth,
+      inFlightTrace,
+      signal,
+    }: {
+      agent: any;
+      agentId: string;
+      call: ReturnType<typeof toExecutionToolCall>;
+      streamCallback: ((chunk: string) => void) | null | undefined;
+      dedup: Record<string, boolean>;
+      depth: number;
+      inFlightTrace: unknown[];
+      signal?: AbortSignal;
+    },
+    priorResults: unknown[]
+  ): Promise<ToolCallOutput[]> {
+    const out: ToolCallOutput[] = [];
+    throwIfStopped(signal);
+    // Wall time of this call, stamped on its result(s) for the loop metrics
+    // (loopMetrics.ts). Not sent to the model.
+    const callStartedAt = Date.now();
+    try {
+      if (call.error) {
+        out.push({ tool: call.tool, args: call.args, success: false, error: call.error });
+        return out;
+      }
+      // Per-tool handler table (handlers.ts). A handler returns the result
+      // object to push, or null to push nothing (in-response dedup early-outs).
+      // Tools without a handler (read_file/write_file/edit_file/append_file/search_files/
+      // run_command + the list_dir cache pre-check) fall through to the generic
+      // executeTool path below.
+      // Restricted profile of an external task (security/externalRunProfile.ts):
+      // checked BEFORE the handler table, because mcp_call, ask_agent and
+      // update_task are handlers and would otherwise never reach the hooks.
+      const profileRefusal = restrictedToolRefusal(agent, call.tool, call.args || []);
+      if (profileRefusal) {
+        console.log(`🛡️ [SecurityProfile] Blocked ${call.tool} for agent "${agent.name}"`);
+        out.push({ tool: call.tool, args: call.args, success: false, error: profileRefusal });
+        if (streamCallback) {
+          streamCallback(`\n✗ ${call.tool} — blocked by the external-task security profile\n`);
+        }
+        return out;
+      }
+
+      const handler = HANDLERS[call.tool];
+      if (handler) {
+        const ctx: HandlerCtx = {
+          mgr: this,
+          agent,
+          agentId,
+          call,
+          streamCallback,
+          dedup,
+          depth,
+          inFlightTrace,
+          batchResults: priorResults,
+        };
+        const r = await handler(ctx);
+        throwIfStopped(signal);
+        if (r) out.push(r);
+        return out;
+      }
+
+      // Cross-turn dedup for list_dir: skip if the same path was listed recently (within 30s)
+      if (call.tool === 'list_dir') {
+        const dirPath = call.args[0] || '.';
+        const ldNow = Date.now();
+        if (!agent._lastListDirCache) agent._lastListDirCache = {};
+        const cached = agent._lastListDirCache[dirPath];
+        if (cached && ldNow - cached.at < 30000) {
+          console.log(
+            `[Dedup] Skipping list_dir(${dirPath}) from "${agent.name}" — listed ${Math.round((ldNow - cached.at) / 1000)}s ago`
+          );
+          out.push({
+            tool: 'list_dir',
+            args: call.args,
+            success: true,
+            result: cached.result,
+          });
+          return out;
+        }
+      }
+
       try {
-        if (call.error) {
-          results.push({ tool: call.tool, args: call.args, success: false, error: call.error });
-          continue;
-        }
-        // Per-tool handler table (handlers.ts). A handler returns the result
-        // object to push, or null to push nothing (in-response dedup early-outs).
-        // Tools without a handler (read_file/write_file/edit_file/append_file/search_files/
-        // run_command + the list_dir cache pre-check) fall through to the generic
-        // executeTool path below.
-        // Restricted profile of an external task (security/externalRunProfile.ts):
-        // checked BEFORE the handler table, because mcp_call, ask_agent and
-        // update_task are handlers and would otherwise never reach the hooks.
-        const profileRefusal = restrictedToolRefusal(agent, call.tool, call.args || []);
-        if (profileRefusal) {
-          console.log(`🛡️ [SecurityProfile] Blocked ${call.tool} for agent "${agent.name}"`);
-          results.push({ tool: call.tool, args: call.args, success: false, error: profileRefusal });
+        const toolLabels: Record<string, (a: string[]) => string> = {
+          write_file: a => `Writing ${a[0] || ''}`,
+          edit_file: a => `Editing ${a[0] || ''}`,
+          append_file: a => `Appending to ${a[0] || ''}`,
+          read_file: a => `Reading ${a[0] || ''}`,
+          list_dir: a => `Listing ${a[0] || '.'}`,
+          search_files: a => `Searching ${a[0] || '*'} for "${a[1] || ''}"`,
+          run_command: a => `Running: ${(a[0] || '').slice(0, 80)}`,
+          read_output: a => `Reading output of ${a[0] || ''}`,
+          kill: a => `Stopping ${a[0] || ''}`,
+        };
+        const labelFn = toolLabels[call.tool];
+        const toolLabel = labelFn ? labelFn(call.args) : call.tool;
+        agent.currentThinking = toolLabel;
+        this._emit('agent:thinking', { agentId, thinking: agent.currentThinking });
+
+        this._emit('agent:tool:start', {
+          agentId,
+          agentName: agent.name,
+          project: agent.project || null,
+          tool: call.tool,
+          args: call.args,
+        });
+
+        // ── Tool Hooks: pre-execution check ──
+        const hookResult = checkToolHooks(agent.toolHooks, call.tool, call.args);
+        if (!hookResult.allowed) {
+          console.log(
+            `🛡️ [ToolHook] Blocked ${call.tool} for agent "${agent.name}": ${hookResult.message}`
+          );
+          out.push({
+            tool: call.tool,
+            args: call.args,
+            success: false,
+            error: hookResult.message,
+          });
           if (streamCallback) {
-            streamCallback(`\n✗ ${call.tool} — blocked by the external-task security profile\n`);
+            streamCallback(`\n✗ ${call.tool} — blocked by security rule\n`);
           }
-          continue;
+          return out;
+        }
+        if (hookResult.matchedRule && hookResult.message) {
+          console.log(`🛡️ ${hookResult.message}`);
         }
 
-        const handler = HANDLERS[call.tool];
-        if (handler) {
-          const ctx: HandlerCtx = {
-            mgr: this,
-            agent,
-            agentId,
-            call,
-            streamCallback,
-            dedup,
-            depth,
-            inFlightTrace,
-            batchResults: results,
-          };
-          const r = await handler(ctx);
-          throwIfStopped(signal);
-          if (r) results.push(r);
-          continue;
+        const commandCommitRun = getTaskCommitRun(this, agentId);
+        const result = await executeTool(
+          call.tool,
+          call.args,
+          agent.project,
+          this.executionManager,
+          agentId
+        );
+
+        throwIfStopped(signal);
+        // Schedule code index re-indexation for file modifications
+        if (
+          result.success &&
+          (call.tool === 'write_file' ||
+            call.tool === 'edit_file' ||
+            call.tool === 'append_file') &&
+          agent.project
+        ) {
+          // Only write_file knows the full new content; edit_file and
+          // append_file let the indexer read the file back.
+          const filePath = result.meta?.path || call.args[0];
+          const content = call.tool === 'write_file' ? call.args[1] : undefined;
+          if (filePath) {
+            this.scheduleCodeIndexUpdate(agent.project, filePath, content);
+          }
         }
 
-        // Cross-turn dedup for list_dir: skip if the same path was listed recently (within 30s)
-        if (call.tool === 'list_dir') {
-          const dirPath = call.args[0] || '.';
-          const ldNow = Date.now();
-          if (!agent._lastListDirCache) agent._lastListDirCache = {};
-          const cached = agent._lastListDirCache[dirPath];
-          if (cached && ldNow - cached.at < 30000) {
-            console.log(
-              `[Dedup] Skipping list_dir(${dirPath}) from "${agent.name}" — listed ${Math.round((ldNow - cached.at) / 1000)}s ago`
-            );
-            results.push({
-              tool: 'list_dir',
-              args: call.args,
-              success: true,
-              result: cached.result,
+        // A failed command may still have created commits (commit && push).
+        // Never associate push tips or terminal text with a guessed task.
+        if (call.tool === 'run_command' && commandCommitRun && /\bgit\b/.test(call.args[0] || '')) {
+          try {
+            await reconcileTaskCommits(this, agentId, commandCommitRun.taskId, {
+              ...commandCommitRun,
+              label: 'RunCommand',
             });
-            continue;
+          } catch (error: unknown) {
+            console.warn(`⚠️ [Commit] Command reconcile failed: ${errorMessage(error)}`);
           }
         }
 
-        try {
-          const toolLabels: Record<string, (a: any[]) => string> = {
-            write_file: a => `Writing ${a[0] || ''}`,
-            edit_file: a => `Editing ${a[0] || ''}`,
-            append_file: a => `Appending to ${a[0] || ''}`,
-            read_file: a => `Reading ${a[0] || ''}`,
-            list_dir: a => `Listing ${a[0] || '.'}`,
-            search_files: a => `Searching ${a[0] || '*'} for "${a[1] || ''}"`,
-            run_command: a => `Running: ${(a[0] || '').slice(0, 80)}`,
-            read_output: a => `Reading output of ${a[0] || ''}`,
-            kill: a => `Stopping ${a[0] || ''}`,
-          };
-          const labelFn = toolLabels[call.tool];
-          const toolLabel = labelFn ? labelFn(call.args) : call.tool;
-          agent.currentThinking = toolLabel;
-          this._emit('agent:thinking', { agentId, thinking: agent.currentThinking });
+        out.push({ tool: call.tool, args: call.args, ...result });
 
-          this._emit('agent:tool:start', {
+        // Cache list_dir results for cross-turn dedup
+        if (call.tool === 'list_dir' && result.success) {
+          if (!agent._lastListDirCache) agent._lastListDirCache = {};
+          agent._lastListDirCache[call.args[0] || '.'] = {
+            result: result.result,
+            at: Date.now(),
+          };
+        }
+
+        if (streamCallback) {
+          const statusIcon = result.success ? '✓' : '✗';
+          streamCallback(`\n${statusIcon} ${toolLabel}\n`);
+        }
+
+        if (result.success) {
+          this._emit('agent:tool:result', {
             agentId,
             agentName: agent.name,
             project: agent.project || null,
             tool: call.tool,
             args: call.args,
+            success: true,
+            // Optional chain, not an assertion: `result` is declared optional on
+            // ToolResult because the failure branch may omit it.
+            preview: result.result?.slice(0, 300),
           });
-
-          // ── Tool Hooks: pre-execution check ──
-          const hookResult = checkToolHooks(agent.toolHooks, call.tool, call.args);
-          if (!hookResult.allowed) {
-            console.log(
-              `🛡️ [ToolHook] Blocked ${call.tool} for agent "${agent.name}": ${hookResult.message}`
-            );
-            results.push({
-              tool: call.tool,
-              args: call.args,
-              success: false,
-              error: hookResult.message,
-            });
-            if (streamCallback) {
-              streamCallback(`\n✗ ${call.tool} — blocked by security rule\n`);
-            }
-            continue;
-          }
-          if (hookResult.matchedRule && hookResult.message) {
-            console.log(`🛡️ ${hookResult.message}`);
-          }
-
-          const commandCommitRun = getTaskCommitRun(this, agentId);
-          const result = await executeTool(
-            call.tool,
-            call.args,
-            agent.project,
-            this.executionManager,
-            agentId
+        } else {
+          console.warn(
+            `⚠️  [Tool Error] Agent "${agent.name}" — ${call.tool}(${(call.args[0] || '').slice(0, 80)}): ${result.error}`
           );
-
-          throwIfStopped(signal);
-          // Schedule code index re-indexation for file modifications
-          if (
-            result.success &&
-            (call.tool === 'write_file' ||
-              call.tool === 'edit_file' ||
-              call.tool === 'append_file') &&
-            agent.project
-          ) {
-            // Only write_file knows the full new content; edit_file and
-            // append_file let the indexer read the file back.
-            const filePath = result.meta?.path || call.args[0];
-            const content = call.tool === 'write_file' ? call.args[1] : undefined;
-            if (filePath) {
-              this.scheduleCodeIndexUpdate(agent.project, filePath, content);
-            }
-          }
-
-          // A failed command may still have created commits (commit && push).
-          // Never associate push tips or terminal text with a guessed task.
-          if (
-            call.tool === 'run_command' &&
-            commandCommitRun &&
-            /\bgit\b/.test(call.args[0] || '')
-          ) {
-            try {
-              await reconcileTaskCommits(this, agentId, commandCommitRun.taskId, {
-                ...commandCommitRun,
-                label: 'RunCommand',
-              });
-            } catch (error: any) {
-              console.warn(`⚠️ [Commit] Command reconcile failed: ${error.message}`);
-            }
-          }
-
-          results.push({ tool: call.tool, args: call.args, ...result });
-
-          // Cache list_dir results for cross-turn dedup
-          if (call.tool === 'list_dir' && result.success) {
-            if (!agent._lastListDirCache) agent._lastListDirCache = {};
-            agent._lastListDirCache[call.args[0] || '.'] = {
-              result: result.result,
-              at: Date.now(),
-            };
-          }
-
-          if (streamCallback) {
-            const statusIcon = result.success ? '✓' : '✗';
-            streamCallback(`\n${statusIcon} ${toolLabel}\n`);
-          }
-
-          if (result.success) {
-            this._emit('agent:tool:result', {
-              agentId,
-              agentName: agent.name,
-              project: agent.project || null,
-              tool: call.tool,
-              args: call.args,
-              success: true,
-              // Optional chain, not an assertion: `result` is declared optional on
-              // ToolResult because the failure branch may omit it.
-              preview: result.result?.slice(0, 300),
-            });
-          } else {
-            console.warn(
-              `⚠️  [Tool Error] Agent "${agent.name}" — ${call.tool}(${(call.args[0] || '').slice(0, 80)}): ${result.error}`
-            );
-
-            this._emit('agent:tool:error', {
-              agentId,
-              agentName: agent.name,
-              project: agent.project || null,
-              tool: call.tool,
-              args: call.args,
-              error: result.error || 'Unknown error',
-              output: result.result || null,
-              timestamp: new Date().toISOString(),
-            });
-
-            if (streamCallback) {
-              const outputSnippet = result.result
-                ? `\n\`\`\`\n${result.result.slice(0, 500)}\n\`\`\``
-                : '';
-              streamCallback(
-                `\n\n⚠️ **Tool error** \`${call.tool}(${(call.args[0] || '').slice(0, 100)})\`: ${result.error}${outputSnippet}\n`
-              );
-            }
-          }
-        } catch (err: any) {
-          throwIfStopped(signal);
-          console.error(`❌ [Tool Crash] Agent "${agent.name}" — ${call.tool}: ${err.message}`);
-
-          results.push({
-            tool: call.tool,
-            args: call.args,
-            success: false,
-            error: err.message,
-          });
 
           this._emit('agent:tool:error', {
             agentId,
@@ -501,25 +525,54 @@ export const toolsMethods = {
             project: agent.project || null,
             tool: call.tool,
             args: call.args,
-            error: err.message,
+            error: result.error || 'Unknown error',
+            output: result.result || null,
             timestamp: new Date().toISOString(),
           });
 
           if (streamCallback) {
+            const outputSnippet = result.result
+              ? `\n\`\`\`\n${result.result.slice(0, 500)}\n\`\`\``
+              : '';
             streamCallback(
-              `\n\n❌ **Tool crashed** \`${call.tool}(${(call.args[0] || '').slice(0, 100)})\`: ${err.message}\n`
+              `\n\n⚠️ **Tool error** \`${call.tool}(${(call.args[0] || '').slice(0, 100)})\`: ${result.error}${outputSnippet}\n`
             );
           }
         }
-      } finally {
-        const durationMs = Date.now() - callStartedAt;
-        for (const result of results.slice(resultStart)) {
-          result.toolCallId = call.id;
-          result.durationMs = durationMs;
+      } catch (err: any) {
+        throwIfStopped(signal);
+        console.error(`❌ [Tool Crash] Agent "${agent.name}" — ${call.tool}: ${err.message}`);
+
+        out.push({
+          tool: call.tool,
+          args: call.args,
+          success: false,
+          error: err.message,
+        });
+
+        this._emit('agent:tool:error', {
+          agentId,
+          agentName: agent.name,
+          project: agent.project || null,
+          tool: call.tool,
+          args: call.args,
+          error: err.message,
+          timestamp: new Date().toISOString(),
+        });
+
+        if (streamCallback) {
+          streamCallback(
+            `\n\n❌ **Tool crashed** \`${call.tool}(${(call.args[0] || '').slice(0, 100)})\`: ${err.message}\n`
+          );
         }
       }
+    } finally {
+      const durationMs = Date.now() - callStartedAt;
+      for (const result of out) {
+        result.toolCallId = call.id;
+        result.durationMs = durationMs;
+      }
     }
-
-    return results;
+    return out;
   },
 };
