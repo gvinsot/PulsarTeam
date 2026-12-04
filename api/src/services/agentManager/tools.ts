@@ -338,6 +338,8 @@ export const toolsMethods = {
             list_dir: a => `Listing ${a[0] || '.'}`,
             search_files: a => `Searching ${a[0] || '*'} for "${a[1] || ''}"`,
             run_command: a => `Running: ${(a[0] || '').slice(0, 80)}`,
+            read_output: a => `Reading output of ${a[0] || ''}`,
+            kill: a => `Stopping ${a[0] || ''}`,
           };
           const labelFn = toolLabels[call.tool];
           const toolLabel = labelFn ? labelFn(call.args) : call.tool;

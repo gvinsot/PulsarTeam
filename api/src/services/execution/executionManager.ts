@@ -394,6 +394,22 @@ export class ExecutionManager {
     return this._providerFor(agentId).exec(agentId, command, options);
   }
 
+  async startBackground(agentId: string, command: string, options: { cwd?: string } = {}) {
+    return this._providerFor(agentId).startBackground(agentId, command, options);
+  }
+
+  async readBackgroundOutput(agentId: string, commandId: string, since = 0, maxBytes?: number) {
+    return this._providerFor(agentId).readBackgroundOutput(agentId, commandId, since, maxBytes);
+  }
+
+  async killBackground(agentId: string, commandId: string) {
+    return this._providerFor(agentId).killBackground(agentId, commandId);
+  }
+
+  async killAllBackground(agentId: string): Promise<number> {
+    return this._providerFor(agentId).killAllBackground(agentId);
+  }
+
   // ── Backward compatibility aliases ────────────────────────────────────
 
   /** @deprecated Use ensureProject() */

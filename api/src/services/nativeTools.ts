@@ -92,8 +92,40 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   ),
   tool(
     'run_command',
-    'Run a shell command in the current project directory. The result starts with `exit_code=N` (0 = success, non-zero = the command failed, even when it printed output) and the JSON carries `exit_code` and `truncated` (output capped at 10,000 chars). Always check exit_code before assuming a build or test passed.',
-    object({ command: string('Shell command to run.') }, ['command'])
+    'Run a shell command in the current project directory (or `cwd`). The result starts with `exit_code=N` (0 = success, non-zero = the command failed, even when it printed output) and the JSON carries `exit_code` and `truncated` (output capped at 10,000 chars). Always check exit_code before assuming a build or test passed.',
+    object(
+      {
+        command: string('Shell command to run.'),
+        timeout_s: integer(
+          'Optional timeout in seconds for a foreground command (default 300, max 1800). On timeout the command is killed and an error is returned.'
+        ),
+        background: {
+          type: 'boolean',
+          description:
+            'Run in the background (dev server, long test suite) and return a command_id immediately. Poll with read_output, stop with kill. Background commands are killed when the task ends.',
+        },
+        cwd: string(
+          'Optional working directory relative to the project root (e.g. "frontend"). ".." and absolute paths are refused.'
+        ),
+      },
+      ['command']
+    )
+  ),
+  tool(
+    'read_output',
+    'Read the output of a background command started with run_command(background: true). Returns its state (running/exited), exit_code once exited, and next_offset: pass it as `since` on the next call to get only new output.',
+    object(
+      {
+        command_id: string('command_id returned by run_command.'),
+        since: integer('Byte offset to read from (next_offset of the previous call). Default 0.'),
+      },
+      ['command_id']
+    )
+  ),
+  tool(
+    'kill',
+    'Stop a background command (and every process it started) by its command_id.',
+    object({ command_id: string('command_id returned by run_command.') }, ['command_id'])
   ),
   tool(
     'todo_write',
@@ -275,7 +307,18 @@ export function toExecutionToolCall(call: NativeToolCall): ExecutionToolCall {
       args = [asString(pick('pattern', 'glob')) || '*', asString(pick('query', 'search'))];
       break;
     case 'run_command':
-      args = [asString(pick('command', 'cmd'))];
+      args = [
+        asString(pick('command', 'cmd')),
+        asString(pick('timeout_s', 'timeout')),
+        asString(pick('background')),
+        asString(pick('cwd', 'workdir')),
+      ];
+      break;
+    case 'read_output':
+      args = [asString(pick('command_id', 'commandId', 'id')), asString(pick('since', 'offset'))];
+      break;
+    case 'kill':
+      args = [asString(pick('command_id', 'commandId', 'id'))];
       break;
     case 'update_task':
       args = [

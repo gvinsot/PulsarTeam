@@ -225,7 +225,17 @@ export async function executeTool(
         return await toolSearchFiles(provider, agentId, cleanArgs[0], cleanArgs[1]);
 
       case 'run_command':
-        return await toolRunCommand(provider, agentId, cleanArgs[0]);
+        return await toolRunCommand(provider, agentId, cleanArgs[0], {
+          timeoutS: cleanArgs[1],
+          background: cleanArgs[2],
+          cwd: cleanArgs[3],
+        });
+
+      case 'read_output':
+        return await toolReadOutput(provider, agentId, cleanArgs[0], cleanArgs[1]);
+
+      case 'kill':
+        return await toolKill(provider, agentId, cleanArgs[0]);
 
       case 'append_file':
         return await toolAppendFile(provider, agentId, normalizePath(cleanArgs[0]), cleanArgs[1]);
@@ -510,10 +520,80 @@ function runCommandFailure(command: string, err: unknown, extraMeta: Record<stri
     : runCommandResult(command, exitCode, '', extraMeta, errorMessage(err));
 }
 
+/** run_command's `timeout_s`: default, and ceiling (the runner enforces the same 30 min). */
+export const RUN_COMMAND_DEFAULT_TIMEOUT_S = 300;
+export const RUN_COMMAND_MAX_TIMEOUT_S = 1800;
+
+/** Bytes of background output returned per read_output call (keeps the result under budget). */
+const READ_OUTPUT_CHUNK_BYTES = 8000;
+
+export interface RunCommandOptions {
+  /** Raw `timeout_s` argument (string from the positional args, may be empty). */
+  timeoutS?: string;
+  /** Raw `background` argument: "true"/"1" start it in the background. */
+  background?: string;
+  /** Raw `cwd` argument, relative to the project root. */
+  cwd?: string;
+}
+
+/** `timeout_s` → seconds, or an error message. Above the ceiling is clamped, not refused. */
+export function parseTimeoutS(raw: string | undefined): { seconds: number } | { error: string } {
+  if (raw === undefined || raw.trim() === '') return { seconds: RUN_COMMAND_DEFAULT_TIMEOUT_S };
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    return { error: `Invalid timeout_s "${raw}": expected a positive number of seconds` };
+  }
+  return { seconds: Math.min(Math.ceil(n), RUN_COMMAND_MAX_TIMEOUT_S) };
+}
+
+/**
+ * run_command's `cwd` → a clean project-relative path ('' = project root), or an
+ * error. Refused rather than silently rewritten (unlike normalizePath): running
+ * `rm -rf build` somewhere other than where the model asked is worse than an
+ * error. The runner re-checks after resolving symlinks (resolve_exec_cwd).
+ */
+export function parseCommandCwd(raw: string | undefined): { cwd: string } | { error: string } {
+  if (raw === undefined) return { cwd: '' };
+  const p = raw.trim();
+  if (!p || p === '.' || p === './') return { cwd: '' };
+  if (p.includes('\0')) return { error: 'Invalid cwd: contains a NUL byte' };
+  if (p.startsWith('/') || p.startsWith('~') || /^[a-zA-Z]:[\\/]/.test(p)) {
+    return { error: `Invalid cwd "${p}": must be relative to the project root` };
+  }
+  const segments = p.split(/[\\/]+/).filter(seg => seg !== '' && seg !== '.');
+  if (segments.some(seg => seg === '..')) {
+    return { error: `Invalid cwd "${p}": ".." is not allowed (stay inside the project)` };
+  }
+  return { cwd: segments.join('/') };
+}
+
+const isTruthy = (raw: string | undefined) => /^(true|1|yes)$/i.test((raw || '').trim());
+
+const TIMEOUT_RE = /timed out after (\d+)s/i;
+
+/** A synchronous run that hit its timeout_s: clear error, exit code 124 like `timeout(1)`. */
+function runCommandTimeout(
+  command: string,
+  err: unknown,
+  timeoutS: number,
+  extraMeta: Record<string, unknown>
+): ToolResult {
+  const partial = execFailure(err).stdout;
+  return runCommandResult(
+    command,
+    124,
+    partial,
+    { ...extraMeta, timedOut: true, timeoutS },
+    `Command timed out after ${timeoutS}s (timeout_s) and was killed. ` +
+      `Re-run it with a larger timeout_s (max ${RUN_COMMAND_MAX_TIMEOUT_S}) or with background: true and poll read_output.`
+  );
+}
+
 async function toolRunCommand(
   provider: ExecutionProvider,
   agentId: string,
-  command: string
+  command: string,
+  options: RunCommandOptions = {}
 ): Promise<ToolResult> {
   // Accident guardrail, not a boundary — the runner's UID/capability isolation is
   // what actually contains this command. See BLOCKED_COMMAND_PATTERNS above.
@@ -521,9 +601,27 @@ async function toolRunCommand(
   if (blockReason) {
     return { success: false, error: `🛡️ ${blockReason}` };
   }
+  const parsedCwd = parseCommandCwd(options.cwd);
+  if ('error' in parsedCwd) return { success: false, error: `🛡️ ${parsedCwd.error}` };
+  const cwd = parsedCwd.cwd || undefined;
 
-  // 5 minutes — long-running commands like npm install, builds, test suites
-  const COMMAND_TIMEOUT = 5 * 60 * 1000;
+  if (isTruthy(options.background)) {
+    const started = await provider.startBackground(agentId, command, { cwd });
+    return {
+      success: true,
+      result:
+        `command_id=${started.command_id}\nstate=${started.state}\n` +
+        'Started in the background. Poll it with read_output(command_id, since) and stop it with kill(command_id). ' +
+        'It is killed automatically when the task ends.',
+      meta: { command, background: true, commandId: started.command_id, cwd: cwd || '.' },
+    };
+  }
+
+  const parsedTimeout = parseTimeoutS(options.timeoutS);
+  if ('error' in parsedTimeout) return { success: false, error: parsedTimeout.error };
+  const timeoutS = parsedTimeout.seconds;
+  const execOptions = { timeout: timeoutS * 1000, ...(cwd ? { cwd } : {}) };
+  const cwdMeta = cwd ? { cwd } : {};
 
   // Try RTK-rewritten command first, fall back to original on failure
   const rewritten = rtkRewrite(command);
@@ -535,26 +633,90 @@ async function toolRunCommand(
   }
 
   try {
-    const { stdout, stderr } = await provider.exec(agentId, effectiveCommand, {
-      timeout: COMMAND_TIMEOUT,
-    });
-    return runCommandResult(command, 0, joinStreams(stdout, stderr), { rtk: useRtk });
+    const { stdout, stderr } = await provider.exec(agentId, effectiveCommand, execOptions);
+    return runCommandResult(command, 0, joinStreams(stdout, stderr), { rtk: useRtk, ...cwdMeta });
   } catch (err) {
-    if (!useRtk) return runCommandFailure(command, err, { rtk: false });
+    // A timeout is not retried: the fallback would just burn timeout_s again.
+    if (TIMEOUT_RE.test(errorMessage(err))) {
+      return runCommandTimeout(command, err, timeoutS, { rtk: useRtk, ...cwdMeta });
+    }
+    if (!useRtk) return runCommandFailure(command, err, { rtk: false, ...cwdMeta });
     // If RTK command failed, retry with original command
     console.log(
       `⚡ [RTK] Rewritten command failed, falling back to original: "${command.slice(0, 80)}"`
     );
-    const fallbackMeta = { rtk: false, rtkFallback: true };
+    const fallbackMeta = { rtk: false, rtkFallback: true, ...cwdMeta };
     try {
-      const { stdout, stderr } = await provider.exec(agentId, command, {
-        timeout: COMMAND_TIMEOUT,
-      });
+      const { stdout, stderr } = await provider.exec(agentId, command, execOptions);
       return runCommandResult(command, 0, joinStreams(stdout, stderr), fallbackMeta);
     } catch (fallbackErr) {
+      if (TIMEOUT_RE.test(errorMessage(fallbackErr))) {
+        return runCommandTimeout(command, fallbackErr, timeoutS, fallbackMeta);
+      }
       return runCommandFailure(command, fallbackErr, fallbackMeta);
     }
   }
+}
+
+async function toolReadOutput(
+  provider: ExecutionProvider,
+  agentId: string,
+  commandId: string,
+  sinceRaw: string | undefined
+): Promise<ToolResult> {
+  if (!commandId) return { success: false, error: 'command_id is required' };
+  const since = sinceRaw ? Number(sinceRaw) : 0;
+  if (!Number.isInteger(since) || since < 0) {
+    return {
+      success: false,
+      error: `Invalid since "${sinceRaw}": expected next_offset from a previous read_output`,
+    };
+  }
+  const out = await provider.readBackgroundOutput(
+    agentId,
+    commandId,
+    since,
+    READ_OUTPUT_CHUNK_BYTES
+  );
+  const header = [
+    `command_id=${out.command_id}`,
+    `state=${out.state}`,
+    `exit_code=${out.exit_code ?? 'null'}`,
+    `next_offset=${out.next_offset}`,
+    ...(out.more ? ['more=true (call read_output again with since=next_offset)'] : []),
+    ...(out.killed ? [`killed=${out.killed}`] : []),
+    ...(out.detached_children
+      ? ['detached_children=true (the shell exited, a child it started still runs)']
+      : []),
+    ...(out.dropped_bytes > 0
+      ? [`dropped_bytes=${out.dropped_bytes} (older output no longer buffered)`]
+      : []),
+  ].join('\n');
+  return {
+    success: true,
+    result: `${header}\n---\n${out.output || '(no new output)'}`,
+    meta: {
+      commandId: out.command_id,
+      state: out.state,
+      exitCode: out.exit_code,
+      nextOffset: out.next_offset,
+      more: out.more,
+    },
+  };
+}
+
+async function toolKill(
+  provider: ExecutionProvider,
+  agentId: string,
+  commandId: string
+): Promise<ToolResult> {
+  if (!commandId) return { success: false, error: 'command_id is required' };
+  const st = await provider.killBackground(agentId, commandId);
+  return {
+    success: true,
+    result: `command_id=${st.command_id}\nstate=${st.state}\nexit_code=${st.exit_code ?? 'null'}${st.killed ? `\nkilled=${st.killed}` : ''}`,
+    meta: { commandId: st.command_id, state: st.state, exitCode: st.exit_code },
+  };
 }
 
 async function toolAppendFile(

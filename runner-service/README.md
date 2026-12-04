@@ -31,7 +31,14 @@ backend doesn't support return `501`.
 - `POST /v1/completions`
 - `GET  /v1/models`
 - `POST /code/execute` — direct python/shell exec (no LLM)
-- `POST /exec-shell` — shell exec in agent's project workspace
+- `POST /exec-shell` — shell exec in agent's project workspace (`timeout` ≤ 1800 s;
+  a relative `cwd` is resolved inside the project; on timeout the whole process group is killed)
+- `POST /exec-bg/start` — start a background command (same UID/env isolation as
+  `/exec-shell`), returns `command_id`. `GET /exec-bg/{id}/output?since=` reads
+  output incrementally with `state`/`exit_code`/`next_offset`; `POST /exec-bg/{id}/kill`
+  kills its process group; `POST /exec-bg/kill-all` kills all of the agent's
+  (end of task). Limits: `BG_COMMANDS_MAX_PER_AGENT` (5), `BG_COMMANDS_MAX_LIFETIME_S`
+  (3600), finished records kept `BG_COMMANDS_RETENTION_S` (900). See `src/background_commands.py`.
 - `POST /projects/ensure` — clone/refresh per-agent project
 - `POST /fs/read|write|edit|list|glob|grep` — native file API (`routes_fs.py`,
   `fs_ops.py`). Runs as the agent UID, confined to the agent's project

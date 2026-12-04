@@ -71,6 +71,7 @@ import {
 import { isCliRunner } from '../runners.js';
 import { deliverTaskAttachments } from '../execution/taskAttachmentDelivery.js';
 import { errorMessage } from '../../lib/errors.js';
+import { killTaskBackgroundCommands } from '../agentManager/tools/backgroundCleanup.js';
 import {
   getTaskCommitRun,
   startTaskCommitRun,
@@ -1086,6 +1087,7 @@ async function executeRunAgent(
       if (commitRunStarted) {
         await finishTaskCommitRun(agentManager, agent.id, task.id, 'RunEndReconcile');
       }
+      await killTaskBackgroundCommands(agentManager, agent.id, 'RunEnd');
     }
   } finally {
     if (claim?.ok) {

@@ -52,6 +52,13 @@ class ShellExecRequest(BaseModel):
     max_output: int = 10000
 
 
+class BackgroundExecRequest(BaseModel):
+    """`run_command(background: true)`: start a command that outlives the request."""
+    command: str
+    # Relative to the agent's project dir (resolved and confined by routes_api).
+    cwd: Optional[str] = None
+
+
 class SecondaryRepo(BaseModel):
     """An extra repo to clone alongside the primary project. The same git
     credentials installed in the agent HOME cover every repo, so only the

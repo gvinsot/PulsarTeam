@@ -16,7 +16,7 @@ from config import RUNNER_MODEL, PROJECTS_DIR, CLI_CWD, logger
 from models import (
     MessageRequest, CodeRequest, ExecutionResponse,
     OpenAIChatCompletionRequest, OpenAICompletionRequest,
-    ShellExecRequest, EnsureProjectRequest, InstallGitCredentialsRequest,
+    ShellExecRequest, BackgroundExecRequest, EnsureProjectRequest, InstallGitCredentialsRequest,
     chunk_text, messages_to_prompt,
 )
 from security import extract_api_key, verify_api_key
@@ -26,6 +26,7 @@ from agent_user import (
 )
 from code_executor import execute_python, execute_shell
 from command_security import validate_command, sanitize_env
+import background_commands
 from backends import BACKEND
 from backends.claude_token_store import get_subprocess_kwargs
 import pty_session
@@ -446,6 +447,85 @@ def default_exec_cwd() -> str:
     return PROJECTS_DIR if os.path.isdir(PROJECTS_DIR) else CLI_CWD
 
 
+# Hard ceiling of a synchronous /exec-shell (run_command's `timeout_s` max).
+EXEC_SHELL_MAX_TIMEOUT_S = 1800
+
+
+def resolve_exec_cwd(base: str, requested: Optional[str]) -> str:
+    """Working directory of a command: `requested` relative to `base`.
+
+    An absolute `requested` is kept as-is (API-internal callers). A relative
+    one comes from the agent (run_command's `cwd`) and must stay inside `base`
+    once symlinks are resolved — `..`, an absolute-looking segment or a link
+    pointing outside the project raise ValueError.
+    """
+    if not requested:
+        return base
+    if "\0" in requested:
+        raise ValueError("cwd contains a NUL byte")
+    if os.path.isabs(requested):
+        return requested
+    root = os.path.realpath(base)
+    target = os.path.realpath(os.path.join(root, requested))
+    if os.path.commonpath([root, target]) != root:
+        raise ValueError(f"cwd '{requested}' escapes the project directory")
+    return target
+
+
+class _ExecRefused(Exception):
+    """A refusal reported to the caller as an error response."""
+
+
+async def _prepare_exec(
+    command: str,
+    requested_cwd: Optional[str],
+    x_api_key: Optional[str],
+    authorization: Optional[str],
+    x_agent_id: Optional[str],
+    x_owner_id: Optional[str],
+    x_agent_permissions: Optional[str],
+):
+    """Auth + permission + guardrail + cwd + UID/env checks shared by
+    /exec-shell and /exec-bg/start, so both paths isolate commands the same way.
+    Returns (cwd, safe_env, subprocess_kwargs, agent_user)."""
+    api_key = extract_api_key(x_api_key, authorization)
+    verify_api_key(api_key)
+
+    perms = _resolve_permissions(x_agent_id, x_agent_permissions)
+    exec_perms = perms.get("execution") or {}
+    if exec_perms.get("shellAccess", True) is False:
+        raise _ExecRefused("🛡️ execution.shellAccess is disabled for this agent")
+
+    # Accident guardrail (not a boundary): the per-agent UID, cap_drop: ALL and
+    # sanitize_env() below are what actually contain this command.
+    block_reason = validate_command(command)
+    if block_reason:
+        raise _ExecRefused(f"🛡️ {block_reason}")
+
+    base = (get_agent_project_dir(x_agent_id) if x_agent_id else None) or default_exec_cwd()
+    try:
+        cwd = resolve_exec_cwd(base, requested_cwd)
+    except ValueError as e:
+        raise _ExecRefused(f"🛡️ {e}")
+    if not os.path.isdir(cwd):
+        raise _ExecRefused(f"Directory not found: {requested_cwd or cwd}")
+
+    # Block cwd that falls under any restrictedPaths.
+    fs_perms = perms.get("filesystem") or {}
+    restricted = fs_perms.get("restrictedPaths") or []
+    if restricted and _path_is_under_restricted(cwd, restricted):
+        raise _ExecRefused(f"🛡️ cwd '{cwd}' is under a restricted path")
+
+    # Ensure the agent's HOME exists so credential helpers, ~/.gitconfig and
+    # ~/.git-credentials installed by /projects/ensure are picked up.
+    agent_user = await ensure_agent_user(x_agent_id, owner_id=x_owner_id) if x_agent_id else None
+
+    # Security: use sanitized environment to prevent secret leakage
+    safe_env = sanitize_env(os.environ, agent_user=agent_user)
+    subprocess_kwargs = get_subprocess_kwargs(agent_user)
+    return cwd, safe_env, subprocess_kwargs, agent_user
+
+
 @router.post("/exec-shell")
 async def exec_shell(
     request: ShellExecRequest,
@@ -456,63 +536,32 @@ async def exec_shell(
     x_agent_permissions: Optional[str] = Header(None),
 ):
     """Execute a shell command in the agent's project context."""
-    api_key = extract_api_key(x_api_key, authorization)
-    verify_api_key(api_key)
-
-    perms = _resolve_permissions(x_agent_id, x_agent_permissions)
-    exec_perms = perms.get("execution") or {}
-    if exec_perms.get("shellAccess", True) is False:
-        return ExecutionResponse(
-            status="error", output="",
-            error="🛡️ execution.shellAccess is disabled for this agent",
+    try:
+        cwd, safe_env, subprocess_kwargs, agent_user = await _prepare_exec(
+            request.command, request.cwd, x_api_key, authorization,
+            x_agent_id, x_owner_id, x_agent_permissions,
         )
+    except _ExecRefused as e:
+        return ExecutionResponse(status="error", output="", error=str(e))
 
-    # Accident guardrail (not a boundary): the per-agent UID, cap_drop: ALL and
-    # sanitize_env() below are what actually contain this command.
-    block_reason = validate_command(request.command)
-    if block_reason:
-        return ExecutionResponse(status="error", output="", error=f"🛡️ {block_reason}")
-
-    cwd = request.cwd
-    if not cwd and x_agent_id:
-        cwd = get_agent_project_dir(x_agent_id)
-    if not cwd:
-        cwd = default_exec_cwd()
-    if not os.path.isdir(cwd):
-        return ExecutionResponse(status="error", output="", error=f"Directory not found: {cwd}")
-
-    # Block cwd that falls under any restrictedPaths.
-    fs_perms = perms.get("filesystem") or {}
-    restricted = fs_perms.get("restrictedPaths") or []
-    if restricted and _path_is_under_restricted(cwd, restricted):
-        return ExecutionResponse(
-            status="error", output="",
-            error=f"🛡️ cwd '{cwd}' is under a restricted path",
-        )
-
-    timeout = min(request.timeout, 120)
+    timeout = max(1, min(request.timeout, EXEC_SHELL_MAX_TIMEOUT_S))
     # Clamp the caller-requested output cap to a 32 MiB server-side
     # ceiling. This covers a 20 MB attachment after base64 inflation
     # (~33%) while still bounding worst-case memory use.
     output_ceiling = 32 * 1024 * 1024
     max_out = max(1, min(request.max_output, output_ceiling))
-
-    # Ensure the agent's HOME exists so credential helpers, ~/.gitconfig and
-    # ~/.git-credentials installed by /projects/ensure are picked up.
-    agent_user = await ensure_agent_user(x_agent_id, owner_id=x_owner_id) if x_agent_id else None
-
-    # Security: use sanitized environment to prevent secret leakage
-    safe_env = sanitize_env(os.environ, agent_user=agent_user)
-    subprocess_kwargs = get_subprocess_kwargs(agent_user)
+    uid = (agent_user or {}).get("uid")
 
     try:
+        # Own session/process group: a timeout kills `npm test`'s children too,
+        # not just the bash wrapper (they used to be left running as orphans).
         proc = await asyncio.create_subprocess_exec(
             "bash", "-c", request.command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=cwd,
             env=safe_env,
-            **subprocess_kwargs,
+            **background_commands.new_session_kwargs(subprocess_kwargs),
         )
         stdout_parts = []
         stderr_parts = []
@@ -558,16 +607,106 @@ async def exec_shell(
             )
         return ExecutionResponse(status="success", output=output[:max_out])
     except asyncio.TimeoutError:
-        if "proc" in locals() and proc.returncode is None:
+        if "proc" in locals():
             try:
-                proc.kill()
-                await proc.wait()
+                await background_commands.terminate_group(proc, uid)
             except Exception:
                 pass
-        return ExecutionResponse(status="error", output="", error=f"Command timed out after {timeout}s")
+        partial = b"".join(stdout_parts + stderr_parts).decode("utf-8", errors="replace") \
+            if "stdout_parts" in locals() else ""
+        return ExecutionResponse(
+            status="error",
+            output=partial[-max_out:],
+            error=f"Command timed out after {timeout}s and was killed",
+        )
     except Exception as e:
         logger.error(f"exec-shell error: {e}")
         return ExecutionResponse(status="error", output="", error=str(e))
+
+
+# =============================================================================
+# Background commands (run_command background:true, read_output, kill)
+# =============================================================================
+
+def _require_agent(x_agent_id: Optional[str]) -> str:
+    if not x_agent_id:
+        raise HTTPException(status_code=400, detail="X-Agent-Id header is required")
+    return x_agent_id
+
+
+def _owned_command(agent_id: str, command_id: str):
+    cmd = background_commands.get(agent_id, command_id)
+    if cmd is None:
+        # Same answer for "unknown" and "another agent's": no id probing.
+        raise HTTPException(status_code=404, detail=f"Unknown command_id '{command_id}'")
+    return cmd
+
+
+@router.post("/exec-bg/start")
+async def exec_bg_start(
+    request: BackgroundExecRequest,
+    x_api_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_agent_id: Optional[str] = Header(None),
+    x_owner_id: Optional[str] = Header(None),
+    x_agent_permissions: Optional[str] = Header(None),
+):
+    """Start a command in the background in the agent's sandbox (same
+    isolation as /exec-shell) and return its command_id."""
+    agent_id = _require_agent(x_agent_id)
+    try:
+        cwd, safe_env, subprocess_kwargs, agent_user = await _prepare_exec(
+            request.command, request.cwd, x_api_key, authorization,
+            agent_id, x_owner_id, x_agent_permissions,
+        )
+        cmd = await background_commands.start(
+            agent_id, request.command, cwd, safe_env, subprocess_kwargs,
+            (agent_user or {}).get("uid"),
+        )
+    except (_ExecRefused, background_commands.BackgroundCommandError) as e:
+        return {"status": "error", "error": str(e)}
+    except Exception as e:
+        logger.error(f"exec-bg start error: {e}")
+        return {"status": "error", "error": str(e)}
+    return {"status": "success", **background_commands.status(cmd)}
+
+
+@router.get("/exec-bg/{command_id}/output")
+async def exec_bg_output(
+    command_id: str,
+    since: int = 0,
+    max_bytes: int = background_commands.READ_CHUNK_MAX,
+    x_api_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_agent_id: Optional[str] = Header(None),
+):
+    verify_api_key(extract_api_key(x_api_key, authorization))
+    cmd = _owned_command(_require_agent(x_agent_id), command_id)
+    return {"status": "success", **background_commands.read(cmd, since, max_bytes)}
+
+
+@router.post("/exec-bg/{command_id}/kill")
+async def exec_bg_kill(
+    command_id: str,
+    x_api_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_agent_id: Optional[str] = Header(None),
+):
+    verify_api_key(extract_api_key(x_api_key, authorization))
+    cmd = _owned_command(_require_agent(x_agent_id), command_id)
+    return {"status": "success", **(await background_commands.kill(cmd, "user"))}
+
+
+@router.post("/exec-bg/kill-all")
+async def exec_bg_kill_all(
+    x_api_key: Optional[str] = Header(None),
+    authorization: Optional[str] = Header(None),
+    x_agent_id: Optional[str] = Header(None),
+):
+    """Kill every background command of the agent (end of a task run)."""
+    verify_api_key(extract_api_key(x_api_key, authorization))
+    killed = await background_commands.kill_agent(_require_agent(x_agent_id), "task_end")
+    return {"status": "success", "killed": killed}
 
 
 # =============================================================================

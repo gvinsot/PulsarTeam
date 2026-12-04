@@ -77,6 +77,7 @@ import {
   startTaskCommitRun,
   finishTaskCommitRun,
 } from './tools/gitReconcile.js';
+import { killTaskBackgroundCommands } from './tools/backgroundCleanup.js';
 import { normalizeSecondaryRepos } from '../taskRepos.js';
 import { ensureAgentWorkspace, resolveAgentGitCredentials } from '../execution/agentWorkspace.js';
 import { copyTaskAttachments } from '../database/taskAttachments.js';
@@ -2600,6 +2601,7 @@ export const tasksMethods = {
         // gets. Idempotent.
         if (commitRunStarted)
           await finishTaskCommitRun(this, executorId, task.id, 'ResumeEndReconcile');
+        await killTaskBackgroundCommands(this, executorId, 'ResumeEnd');
         this._emit('agent:stream:end', { agentId: executorId });
         this._emit('agent:updated', this._sanitize(executor));
       }

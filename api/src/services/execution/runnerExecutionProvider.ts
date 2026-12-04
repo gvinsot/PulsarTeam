@@ -7,7 +7,13 @@
 // handled by the runner-service itself; this provider is a thin HTTP shim
 // over /exec-shell, /projects/ensure, ...
 
-import { ExecutionProvider, GitCredentials, type TaskFileRef } from './executionProvider.js';
+import {
+  ExecutionProvider,
+  GitCredentials,
+  type BackgroundCommandOutput,
+  type BackgroundCommandStatus,
+  type TaskFileRef,
+} from './executionProvider.js';
 import { readSecret } from '../../secrets.js';
 import { errorMessage } from '../../lib/errors.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
@@ -84,6 +90,9 @@ interface FsErrorBody {
   ok?: boolean;
   error?: { code?: unknown; message?: unknown; [key: string]: unknown };
 }
+
+/** Ceiling of one synchronous /exec-shell (runner's EXEC_SHELL_MAX_TIMEOUT_S). */
+const EXEC_MAX_TIMEOUT_S = 1800;
 
 export class RunnerExecutionProvider extends ExecutionProvider {
   baseUrl: string;
@@ -691,9 +700,82 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     command: string,
     options: { cwd?: string; timeout?: number; maxOutput?: number } = {}
   ): Promise<{ stdout: string; stderr: string }> {
-    const timeout = Math.min(Math.ceil((options.timeout || 300000) / 1000), 120);
-    const { stdout, stderr } = await this._execShell(agentId, command, timeout, options.maxOutput);
+    // Default 120s (historical behaviour of internal callers); run_command's
+    // timeout_s can raise it up to the runner's 30 min ceiling.
+    const timeout = Math.min(
+      Math.max(1, Math.ceil((options.timeout || 120_000) / 1000)),
+      EXEC_MAX_TIMEOUT_S
+    );
+    const { stdout, stderr } = await this._execShell(
+      agentId,
+      command,
+      timeout,
+      options.maxOutput,
+      options.cwd
+    );
     return { stdout, stderr };
+  }
+
+  async startBackground(
+    agentId: string,
+    command: string,
+    options: { cwd?: string } = {}
+  ): Promise<BackgroundCommandStatus> {
+    const body: Record<string, unknown> = { command };
+    if (options.cwd) body.cwd = options.cwd;
+    const data = await this._bgCall(agentId, 'POST', '/exec-bg/start', body);
+    if (data.status !== 'success') throw new Error(String(data.error || 'Background start failed'));
+    return data as unknown as BackgroundCommandStatus;
+  }
+
+  async readBackgroundOutput(
+    agentId: string,
+    commandId: string,
+    since = 0,
+    maxBytes?: number
+  ): Promise<BackgroundCommandOutput> {
+    const qs = new URLSearchParams({ since: String(Math.max(0, Math.floor(since))) });
+    if (maxBytes && maxBytes > 0) qs.set('max_bytes', String(Math.floor(maxBytes)));
+    const path = `/exec-bg/${encodeURIComponent(commandId)}/output?${qs.toString()}`;
+    return (await this._bgCall(agentId, 'GET', path)) as unknown as BackgroundCommandOutput;
+  }
+
+  async killBackground(agentId: string, commandId: string): Promise<BackgroundCommandStatus> {
+    const path = `/exec-bg/${encodeURIComponent(commandId)}/kill`;
+    return (await this._bgCall(agentId, 'POST', path)) as unknown as BackgroundCommandStatus;
+  }
+
+  async killAllBackground(agentId: string): Promise<number> {
+    const data = await this._bgCall(agentId, 'POST', '/exec-bg/kill-all');
+    return typeof data.killed === 'number' ? data.killed : 0;
+  }
+
+  /** JSON call to a runner /exec-bg endpoint; a non-2xx becomes an Error with the runner's detail. */
+  async _bgCall(
+    agentId: string,
+    method: 'GET' | 'POST',
+    path: string,
+    body?: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const res = await this._fetch(`${this.baseUrl}${path}`, {
+      method,
+      headers: this._headers(agentId),
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let detail = text;
+      try {
+        const parsed: unknown = JSON.parse(text);
+        if (parsed && typeof parsed === 'object' && 'detail' in parsed) {
+          detail = String((parsed as { detail: unknown }).detail);
+        }
+      } catch {}
+      if (res.status === 404 && !detail) detail = 'endpoint not found (runner too old?)';
+      throw new Error(`${detail.slice(0, 300) || `runner error ${res.status}`}`);
+    }
+    return (await res.json()) as Record<string, unknown>;
   }
 
   // ── Private HTTP helpers ──────────────────────────────────────────────
@@ -815,9 +897,11 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     agentId: string,
     command: string,
     timeoutSecs: number = 60,
-    maxOutput?: number
+    maxOutput?: number,
+    cwd?: string
   ): Promise<{ stdout: string; stderr: string }> {
     const body: Record<string, unknown> = { command, timeout: timeoutSecs };
+    if (cwd) body.cwd = cwd;
     if (typeof maxOutput === 'number' && Number.isFinite(maxOutput) && maxOutput > 0) {
       body.max_output = Math.floor(maxOutput);
     }

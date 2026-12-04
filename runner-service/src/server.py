@@ -32,6 +32,7 @@ from routes_terminal import router as terminal_router
 from routes_task_files import router as task_files_router
 from routes_fs import router as fs_router
 import pty_session
+import background_commands
 
 
 app = FastAPI(
@@ -59,6 +60,7 @@ async def lifespan(application: FastAPI):
     # Tear down any live PTY sessions BEFORE the backend shuts down so the
     # subprocesses get a chance to receive Ctrl-C / SIGTERM cleanly.
     await pty_session.close_all_sessions()
+    await background_commands.shutdown()
     await BACKEND.shutdown()
 
 

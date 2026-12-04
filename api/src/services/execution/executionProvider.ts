@@ -21,6 +21,30 @@ export interface GitCredentials {
   username?: string | null;
 }
 
+/** State of a background command, as the runner reports it. */
+export interface BackgroundCommandStatus {
+  command_id: string;
+  command: string;
+  state: 'running' | 'exited';
+  /** The shell exited but a process it left behind (`cmd &`) still runs. */
+  detached_children: boolean;
+  exit_code: number | null;
+  /** Why it was killed ("user", "task_end", "max_lifetime"…), null otherwise. */
+  killed: string | null;
+  runtime_s: number;
+}
+
+export interface BackgroundCommandOutput extends BackgroundCommandStatus {
+  output: string;
+  since: number;
+  /** Pass as `since` on the next read to get only new output. */
+  next_offset: number;
+  /** More buffered output is available right now past next_offset. */
+  more: boolean;
+  /** Bytes between `since` and the oldest retained byte (rolling buffer). */
+  dropped_bytes: number;
+}
+
 /** An attachment as the runner identifies it: on-disk name + content hash. */
 export interface TaskFileRef {
   name: string;
@@ -323,8 +347,39 @@ export class ExecutionProvider {
   async exec(
     _agentId: string,
     _command: string,
-    _options: { cwd?: string; timeout?: number } = {}
+    _options: { cwd?: string; timeout?: number; maxOutput?: number } = {}
   ): Promise<{ stdout: string; stderr: string }> {
     throw new Error('exec() not implemented');
+  }
+
+  // ── Background commands (run_command background:true) ─────────────────
+
+  /** Start a command that outlives the call; resolves with its status. */
+  async startBackground(
+    _agentId: string,
+    _command: string,
+    _options: { cwd?: string } = {}
+  ): Promise<BackgroundCommandStatus> {
+    throw new Error('Background commands are not supported by this execution provider');
+  }
+
+  /** Output of a background command from byte offset `since`, plus its state. */
+  async readBackgroundOutput(
+    _agentId: string,
+    _commandId: string,
+    _since = 0,
+    _maxBytes?: number
+  ): Promise<BackgroundCommandOutput> {
+    throw new Error('Background commands are not supported by this execution provider');
+  }
+
+  /** Stop a background command (its whole process group). */
+  async killBackground(_agentId: string, _commandId: string): Promise<BackgroundCommandStatus> {
+    throw new Error('Background commands are not supported by this execution provider');
+  }
+
+  /** Stop every background command of the agent (end of a task run). Returns the count. */
+  async killAllBackground(_agentId: string): Promise<number> {
+    return 0;
   }
 }
