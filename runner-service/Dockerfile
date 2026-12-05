@@ -15,7 +15,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     ca-certificates \
     jq \
-    ripgrep \
     netcat-openbsd \
     dnsutils \
     postgresql-client \
@@ -301,6 +300,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
             -frames:v 5 -c:v libx264 -threads 1 -pix_fmt yuv420p "$clip"; \
         test "$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name \
             -of csv=p=0 "$clip")" = h264; rm "$clip"'
+
+# ripgrep backs the native /fs/grep and /fs/glob (fs_ops.py). It lives in its
+# own late layer on purpose: adding a package to the first apt layer above
+# invalidates every layer after it, so each swarm node re-downloads the whole
+# multi-GB image and the runner services miss the deploy convergence window
+# (QA 1.0.1337 rolled back that way). Add small system tools here, not above.
+RUN apt-get update && apt-get install -y --no-install-recommends ripgrep \
+    && rm -rf /var/lib/apt/lists/* \
+    && rg --version
 
 # Copy server code (modular Python files) and entrypoint
 COPY runner-service/src/*.py .
