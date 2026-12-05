@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
+import { useState, useRef, useCallback, useMemo, useEffect, memo } from 'react';
 import type { DragEvent } from 'react';
 import type { Socket } from 'socket.io-client';
 import {
@@ -102,7 +102,7 @@ interface TasksBoardProps {
   projectFilter?: string;
 }
 
-export default function TasksBoard({
+function TasksBoard({
   agents,
   onRefresh,
   user,
@@ -1534,3 +1534,7 @@ export default function TasksBoard({
     </div>
   );
 }
+
+// Memoized: agent streams and thinking updates re-render the parents many times
+// per second; the board only needs to render when its own props change.
+export default memo(TasksBoard);

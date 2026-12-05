@@ -1,4 +1,4 @@
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, memo } from 'react';
 import {
   Trash2,
   Clock,
@@ -64,7 +64,7 @@ interface TouchDragState {
   scrollContainer?: Element | null;
 }
 
-export default function TaskCard({
+function TaskCard({
   task,
   onDelete,
   onStop,
@@ -707,3 +707,7 @@ export default function TaskCard({
     </div>
   );
 }
+
+// Memoized: agent streams and thinking updates re-render the parents many times
+// per second; the card only needs to render when its own props change.
+export default memo(TaskCard);

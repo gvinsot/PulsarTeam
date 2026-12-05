@@ -83,3 +83,36 @@ test('a capped server snapshot preserves an intact local transcript', t => {
   emit(WsEvents.STREAM_RESUME, { streams: [{ agentId: 'a', buffer: '…' + full.slice(-199_999) }] });
   assert.equal(cells[2].value.a, full);
 });
+
+test('stream chunks are applied in one batch per flush window, END applies the tail', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  cells.length = sent.length = 0;
+  const hook = useAgentsSocket({ current: () => {} });
+  t.after(hook.teardown);
+  hook.initSocket();
+  emit(WsEvents.STREAM_START, { agentId: 'a' });
+  const buffers = cells[2];
+  let updates = 0;
+  let last = buffers.value;
+  const count = () => {
+    if (buffers.value !== last) updates++;
+    last = buffers.value;
+  };
+  for (const chunk of ['Hel', 'lo', ' wor', 'ld']) {
+    emit(WsEvents.STREAM_CHUNK, { agentId: 'a', chunk });
+    count();
+  }
+  assert.equal(buffers.value.a, '', 'no re-render per chunk');
+  t.mock.timers.tick(100);
+  count();
+  assert.equal(buffers.value.a, 'Hello world');
+  assert.equal(updates, 1);
+  emit(WsEvents.STREAM_CHUNK, { agentId: 'a', chunk: '!' });
+  emit(WsEvents.STREAM_END, { agentId: 'a' });
+  assert.equal(buffers.value.a, 'Hello world!');
+  // A new stream drops chunks still queued for the previous one.
+  emit(WsEvents.STREAM_CHUNK, { agentId: 'a', chunk: 'stale' });
+  emit(WsEvents.STREAM_START, { agentId: 'a' });
+  t.mock.timers.tick(100);
+  assert.equal(buffers.value.a, '');
+});

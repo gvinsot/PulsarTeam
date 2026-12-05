@@ -4,6 +4,7 @@ import { connectSocket, getSocket } from '../socket';
 import { WsEvents } from '../socketEvents';
 import type { Agent, AgentTaskPlan, ShowToastFn } from '../types';
 import { createChatStreamLifecycle } from './chatStreamLifecycle';
+import { appendChunks, createChunkBatcher, type ChunkBatcher } from './streamChunkBatcher';
 
 const SOCKET_EVENTS = [
   WsEvents.AGENTS_LIST,
@@ -44,6 +45,8 @@ export function useAgentsSocket(showToastRef: MutableRefObject<ShowToastFn>) {
   const [streamBuffers, setStreamBuffers] = useState<Record<string, string>>({});
   const streamLifecycle = useRef<ReturnType<typeof createChatStreamLifecycle> | null>(null);
   const lastAgentJson = useRef(new Map<string, string>()); // Dedup: last JSON per agentId
+  // Stream chunks are applied in batches (streamChunkBatcher.ts), not per frame.
+  const chunkBatcher = useRef<ChunkBatcher | null>(null);
 
   // Safety: clear stale thinking state for agents that are no longer busy.
   // Handles edge cases where socket events (STREAM_END) were lost due to
@@ -75,6 +78,11 @@ export function useAgentsSocket(showToastRef: MutableRefObject<ShowToastFn>) {
     const clearStreamBuffer = (agentId: string) =>
       setStreamBuffers(prev => withoutKey(prev, agentId));
     streamLifecycle.current?.dispose();
+    chunkBatcher.current?.dispose();
+    const batcher = createChunkBatcher({
+      apply: batch => setStreamBuffers(prev => appendChunks(prev, batch)),
+    });
+    chunkBatcher.current = batcher;
     const lifecycle = createChatStreamLifecycle(() => {
       // Do not queue snapshot requests while disconnected; connectSocket asks
       // again on reconnect. The watchdog covers missed events without reconnects.
@@ -144,15 +152,14 @@ export function useAgentsSocket(showToastRef: MutableRefObject<ShowToastFn>) {
 
     sock.on(WsEvents.STREAM_START, ({ agentId }) => {
       lifecycle.start(agentId);
+      // Chunks still queued belong to the previous stream of this agent.
+      batcher.discard(agentId);
       setStreamBuffers(prev => ({ ...prev, [agentId]: '' }));
     });
 
     sock.on(WsEvents.STREAM_CHUNK, ({ agentId, chunk }) => {
       lifecycle.start(agentId);
-      setStreamBuffers(prev => ({
-        ...prev,
-        [agentId]: (prev[agentId] || '') + chunk,
-      }));
+      batcher.push(agentId, chunk);
     });
 
     // STREAM_RESUME is the server's response to REQ_STREAM_STATE on
@@ -171,6 +178,9 @@ export function useAgentsSocket(showToastRef: MutableRefObject<ShowToastFn>) {
       // If status was lost along with END, refresh it too (without guessing
       // idle: the agent may already be doing another kind of work).
       if (ended.length && sock.connected) sock.emit(WsEvents.REQ_REFRESH);
+      // Apply queued chunks first: the reconciliation below compares the local
+      // transcript with the (possibly capped) server snapshot.
+      batcher.flush();
       setStreamBuffers(prev => {
         const next: Record<string, string> = {};
         for (const s of list) {
@@ -189,11 +199,14 @@ export function useAgentsSocket(showToastRef: MutableRefObject<ShowToastFn>) {
     });
 
     sock.on(WsEvents.STREAM_END, ({ agentId }) => {
+      // Show the tail of the answer right away rather than at the next tick.
+      batcher.flush();
       lifecycle.end(agentId);
       clearThinking(agentId);
     });
 
     sock.on(WsEvents.STREAM_ERROR, ({ agentId, error }) => {
+      batcher.flush();
       console.error(`Stream error for ${agentId}:`, error);
       lifecycle.remove(agentId);
       const errorLower = (error || '').toLowerCase();
@@ -240,6 +253,8 @@ export function useAgentsSocket(showToastRef: MutableRefObject<ShowToastFn>) {
   const teardown = useCallback(() => {
     streamLifecycle.current?.dispose();
     streamLifecycle.current = null;
+    chunkBatcher.current?.dispose();
+    chunkBatcher.current = null;
     const sock = getSocket();
     if (sock) SOCKET_EVENTS.forEach(ev => sock.off(ev));
   }, []);

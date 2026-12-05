@@ -299,12 +299,18 @@ export default function Dashboard({
     [setActiveView]
   );
 
-  // Sort agents with 'Swarm Leaders' role first
-  const sortedAgents = [...agents].sort((a, b) => {
-    if (a.role === 'Swarm Leaders' && b.role !== 'Swarm Leaders') return -1;
-    if (a.role !== 'Swarm Leaders' && b.role === 'Swarm Leaders') return 1;
-    return 0;
-  });
+  // Sort agents with 'Swarm Leaders' role first. Memoized: a fresh array on
+  // every render (each streamed chunk re-renders Dashboard) would defeat the
+  // memo on TasksBoard and re-render the whole board.
+  const sortedAgents = useMemo(
+    () =>
+      [...agents].sort((a, b) => {
+        if (a.role === 'Swarm Leaders' && b.role !== 'Swarm Leaders') return -1;
+        if (a.role !== 'Swarm Leaders' && b.role === 'Swarm Leaders') return 1;
+        return 0;
+      }),
+    [agents]
+  );
 
   // Apply the global project filter first (a project groups one or more boards)
   const projectScopedAgents = useMemo(() => {
