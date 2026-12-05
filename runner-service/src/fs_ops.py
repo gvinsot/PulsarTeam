@@ -24,7 +24,9 @@ check-then-open window (TOCTOU) is accepted: whoever could swap a path
 component in between is the agent itself, and it only reaches what its own UID
 can reach anyway.
 
-Pure Python standard library only: it must run under ``python -I``.
+Pure Python standard library only: it must run under ``python -I``. grep and
+glob shell out to ``rg`` (ripgrep) when it is on PATH, and fall back to a
+Python walk otherwise.
 """
 
 import base64
@@ -33,7 +35,9 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 
@@ -57,7 +61,10 @@ MAX_WALK_ENTRIES = 200_000
 MAX_GREP_LINE_CHARS = 500
 MAX_DIFF_CHARS = 4000
 BINARY_SNIFF_BYTES = 8192
-SKIP_DIRS = frozenset({".git"})
+#: Never walked by the Python fallback (rg excludes the same two by default).
+SKIP_DIRS = frozenset({".git", "node_modules"})
+MAX_GREP_RESULTS = 500
+MAX_GREP_CONTEXT = 10
 
 
 class FsError(Exception):
@@ -398,62 +405,124 @@ def _walk(base: str, restricted_bases=()):
             return
 
 
-def op_glob(root, restricted, args) -> dict:
-    pattern = args.get("pattern") or ""
-    if not pattern:
-        raise FsError(INVALID_ARGUMENT, "pattern is required")
-    rel = args.get("path") or "."
-    base = resolve_path(root, rel, restricted)
-    if not os.path.isdir(base):
-        _stat(base, rel)
-        raise FsError(NOT_A_DIRECTORY, f"not a directory: {rel}")
-    limit = max(1, min(int(args.get("limit") or 500), 5000))
-    if pattern.startswith("./"):
-        pattern = pattern[2:]
-    # Like .gitignore: a pattern without '/' matches the basename at any depth.
-    basename_only = "/" not in pattern
-    rx = glob_to_regex(pattern)
-    include_dirs = bool(args.get("include_dirs"))
-    matches, truncated = [], False
-    for dirpath, filenames, dirnames in _walk(base, _restricted_bases(root, restricted)):
-        names = filenames + (dirnames if include_dirs else [])
-        for name in names:
-            full = os.path.join(dirpath, name)
-            rel_to_base = os.path.relpath(full, base)
-            subject = name if basename_only else rel_to_base
-            if rx.match(subject):
-                if len(matches) >= limit:
+# ── ripgrep (preferred) ──────────────────────────────────────────────────────
+#
+# ``rg`` respects .gitignore/.ignore (even outside a git repo with
+# --no-require-git), is much faster than the Python walk, and is shipped in the
+# runner image. When it is missing (older image, local dev) every op falls back
+# to the pure-Python walk below, which only skips SKIP_DIRS.
+
+def _rg_binary():
+    """Path of ``rg``, or None. Tests monkeypatch this to force the fallback."""
+    return shutil.which("rg")
+
+
+def _rg_target(root: str, base: str) -> str:
+    rel = os.path.relpath(base, os.path.realpath(root))
+    return "." if rel == "." else "./" + rel
+
+
+def _rg_common(rel: str, include: str = "") -> list:
+    """Flags shared by grep and glob: hidden files yes, .git and (unless the
+    caller explicitly targets it) node_modules no, user config ignored.
+
+    rg override globs beat .gitignore and the last matching one wins, so the
+    caller's ``include`` goes first and the exclusions after it."""
+    args = ["--no-config", "--hidden", "--no-require-git"]
+    if include and include != "*":
+        args += ["--glob", include]
+    args += ["--glob", "!.git"]
+    if "node_modules" not in rel.replace("\\", "/").split("/"):
+        args += ["--glob", "!node_modules"]
+    return args
+
+
+def _rg_text(obj) -> str:
+    if not isinstance(obj, dict):
+        return ""
+    if "text" in obj:
+        return obj["text"]
+    try:
+        return base64.b64decode(obj.get("bytes") or "").decode("utf-8", errors="replace")
+    except (ValueError, TypeError):
+        return ""
+
+
+def _rg_grep(rg, root, base, rel, rx_source, literal, case_sensitive, include, context,
+             files_only, max_results, restricted_bases=()):
+    """Run ``rg --json`` and stream results; returns (results, truncated) or None
+    when rg rejected the regex (caller retries literally)."""
+    cmd = [rg, "--json", "--sort", "path", *_rg_common(rel, include), "--max-filesize", str(MAX_GREP_FILE_BYTES),
+           "--case-sensitive" if case_sensitive else "--ignore-case"]
+    if literal:
+        cmd.append("--fixed-strings")
+    if context and not files_only:
+        cmd += ["--context", str(context)]
+    if files_only:
+        cmd += ["--max-count", "1"]
+    cmd += ["--", rx_source, _rg_target(root, base)]
+    root_real = os.path.realpath(root)
+    proc = subprocess.Popen(cmd, cwd=root_real, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    results, truncated, matches = [], False, 0
+    try:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            try:
+                ev = json.loads(raw)
+            except ValueError:
+                continue
+            kind = ev.get("type")
+            if kind not in ("match", "context"):
+                continue
+            data = ev.get("data") or {}
+            path = _rg_text(data.get("path"))
+            # Same rule as _walk: nothing under a restricted path, even via a
+            # symlink (rg only follows the ones given on its command line).
+            if restricted_bases and _is_restricted(
+                    os.path.realpath(os.path.join(root_real, path)), restricted_bases):
+                continue
+            if kind == "match":
+                if matches >= max_results:
                     truncated = True
                     break
-                matches.append(os.path.relpath(full, os.path.realpath(root)))
-        if truncated:
-            break
-    matches.sort()
-    return {"matches": matches, "truncated": truncated}
+                matches += 1
+            if files_only:
+                results.append({"path": path, "line": 0, "text": "", "match": True})
+                continue
+            line = _rg_text(data.get("lines")).rstrip("\r\n")
+            results.append({"path": path, "line": data.get("line_number") or 0,
+                            "text": line, "match": kind == "match"})
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        _, err = proc.communicate()
+    if proc.returncode == 2 and not results and not literal and b"regex" in (err or b""):
+        return None
+    return results, truncated
 
 
-def op_grep(root, restricted, args) -> dict:
-    """`grep -r -n [-i] --include=<include> -- <query> <path>` equivalent.
+# ── grep / glob ──────────────────────────────────────────────────────────────
 
-    ``query`` is a Python regex by default; a query that does not compile is
-    searched literally (grep's BRE takes ``foo(`` literally, so this keeps the
-    common case working). Lines are reported as ``./rel:line:text``.
-    """
-    query = args.get("query")
-    if not isinstance(query, str) or query == "":
-        raise FsError(INVALID_ARGUMENT, "query is required")
-    include = args.get("include") or "*"
-    rel = args.get("path") or "."
-    base = resolve_path(root, rel, restricted)
-    max_results = max(1, min(int(args.get("max_results") or 50), 1000))
-    flags = 0 if args.get("case_sensitive") else re.IGNORECASE
-    try:
-        rx = re.compile(query if args.get("regex", True) else re.escape(query), flags)
-    except re.error:
-        rx = re.compile(re.escape(query), flags)
+def _format_grep(results, files_only: bool, context: int) -> str:
+    """grep -n output: ``path:line:text`` for matches, ``path-line-text`` for
+    context lines, ``--`` between non-contiguous groups; ``path`` with -l."""
+    if files_only:
+        return "".join(r["path"] + "\n" for r in results)
+    out, prev = [], None
+    for r in results:
+        if len(r["text"]) > MAX_GREP_LINE_CHARS:
+            r["text"] = r["text"][:MAX_GREP_LINE_CHARS] + "…"
+        if context and prev is not None and (prev[0] != r["path"] or r["line"] != prev[1] + 1):
+            out.append("--\n")
+        sep = ":" if r["match"] else "-"
+        out.append(f"{r['path']}{sep}{r['line']}{sep}{r['text']}\n")
+        prev = (r["path"], r["line"])
+    return "".join(out)
+
+
+def _py_grep(root, base, rel, rx, include, context, files_only, max_results, restricted_bases):
     root_real = os.path.realpath(root)
-    restricted_bases = _restricted_bases(root, restricted)
-
     if os.path.isfile(base):
         files = [base]
     elif os.path.isdir(base):
@@ -463,7 +532,7 @@ def op_grep(root, restricted, args) -> dict:
         _stat(base, rel)
         files = []
 
-    results, truncated = [], False
+    results, truncated, matches = [], False, 0
     for full in files:
         try:
             if os.path.islink(full):
@@ -480,20 +549,167 @@ def op_grep(root, restricted, args) -> dict:
             continue
         if _looks_binary(data):
             continue
-        text = data.decode("utf-8", errors="replace")
         shown = "./" + os.path.relpath(full, root_real)
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if rx.search(line):
-                if len(results) >= max_results:
-                    truncated = True
-                    break
-                if len(line) > MAX_GREP_LINE_CHARS:
-                    line = line[:MAX_GREP_LINE_CHARS] + "…"
-                results.append({"path": shown, "line": lineno, "text": line})
+        lines = data.decode("utf-8", errors="replace").splitlines()
+        hits = [i for i, line in enumerate(lines) if rx.search(line)]
+        if not hits:
+            continue
+        if files_only:
+            if matches >= max_results:
+                truncated = True
+                break
+            matches += 1
+            results.append({"path": shown, "line": 0, "text": "", "match": True})
+            continue
+        if matches + len(hits) > max_results:
+            hits = hits[:max_results - matches]
+            truncated = True
+        matches += len(hits)
+        wanted = set()
+        for i in hits:
+            wanted.update(range(max(0, i - context), min(len(lines), i + context + 1)))
+        hit_set = set(hits)
+        last_hit = hits[-1] if hits else -1
+        for i in sorted(wanted):
+            # When truncated, drop the context that follows the last kept hit's window.
+            if truncated and i > last_hit + context:
+                break
+            results.append({"path": shown, "line": i + 1, "text": lines[i],
+                            "match": i in hit_set})
         if truncated:
             break
-    text_out = "".join(f"{r['path']}:{r['line']}:{r['text']}\n" for r in results)
-    return {"matches": results, "text": text_out, "truncated": truncated}
+    return results, truncated
+
+
+def op_glob(root, restricted, args) -> dict:
+    """Files matching a glob below ``path``.
+
+    A pattern without '/' matches the basename at any depth (like .gitignore).
+    With rg, .gitignore is respected; node_modules and .git are always skipped.
+    ``sort``: "name" (default) or "mtime" (most recently modified first).
+    """
+    pattern = args.get("pattern") or ""
+    if not pattern:
+        raise FsError(INVALID_ARGUMENT, "pattern is required")
+    rel = args.get("path") or "."
+    base = resolve_path(root, rel, restricted)
+    if not os.path.isdir(base):
+        _stat(base, rel)
+        raise FsError(NOT_A_DIRECTORY, f"not a directory: {rel}")
+    limit = max(1, min(int(args.get("limit") or 500), 5000))
+    sort = args.get("sort") or "name"
+    if sort not in ("name", "mtime"):
+        raise FsError(INVALID_ARGUMENT, f"unknown sort: {sort!r}")
+    if pattern.startswith("./"):
+        pattern = pattern[2:]
+    include_dirs = bool(args.get("include_dirs"))
+    root_real = os.path.realpath(root)
+
+    basename_only = "/" not in pattern
+    rx = glob_to_regex(pattern)
+    rg = None if include_dirs else _rg_binary()
+    restricted_bases = _restricted_bases(root, restricted)
+    listed = _rg_files(rg, base, rel) if rg else None
+    if listed is not None:
+        found = [os.path.relpath(os.path.join(base, p), root_real) for p in listed
+                 if rx.match(p.rsplit("/", 1)[-1] if basename_only else p)
+                 and not _is_restricted(os.path.join(base, p), restricted_bases)]
+    else:
+        found = _py_glob(root_real, base, rx, basename_only, include_dirs, restricted_bases)
+    if sort == "mtime":
+        def mtime(p):
+            try:
+                return os.lstat(os.path.join(root_real, p)).st_mtime
+            except OSError:
+                return 0.0
+        found.sort(key=lambda p: (-mtime(p), p))
+    else:
+        found.sort()
+    return {"matches": found[:limit], "truncated": len(found) > limit, "total": len(found)}
+
+
+def _rg_files(rg, base, rel):
+    """``rg --files`` below ``base`` (paths relative to it, .gitignore honoured);
+    None when rg fails so the caller falls back to the Python walk.
+
+    The pattern is matched in Python rather than passed as ``-g``: a positive
+    rg glob such as ``*`` would whitelist ignored files and node_modules."""
+    cmd = [rg, "--files", *_rg_common(rel), "."]
+    try:
+        proc = subprocess.run(cmd, cwd=base, capture_output=True, timeout=45)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode not in (0, 1):
+        return None
+    out = []
+    for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
+        if line:
+            out.append(line[2:] if line.startswith("./") else line)
+            if len(out) >= MAX_WALK_ENTRIES:
+                break
+    return out
+
+
+def _py_glob(root_real, base, rx, basename_only, include_dirs, restricted_bases):
+    out = []
+    for dirpath, filenames, dirnames in _walk(base, restricted_bases):
+        for name in filenames + (dirnames if include_dirs else []):
+            full = os.path.join(dirpath, name)
+            subject = name if basename_only else os.path.relpath(full, base)
+            if rx.match(subject):
+                out.append(os.path.relpath(full, root_real))
+    return out
+
+
+def op_grep(root, restricted, args) -> dict:
+    """`rg` / `grep -r -n [-i] [-C N] [-l] --include=<include> -- <query> <path>`.
+
+    ``query`` is a regex by default (``regex: false`` for a literal); a query
+    that does not compile is searched literally (grep's BRE takes ``foo(``
+    literally, so this keeps the common case working). Lines are reported as
+    ``./rel:line:text`` (context lines ``./rel-line-text``), or one path per
+    line with ``files_only``. ``max_results`` counts matches (files with
+    ``files_only``) and is capped at MAX_GREP_RESULTS.
+    """
+    query = args.get("query")
+    if not isinstance(query, str) or query == "":
+        raise FsError(INVALID_ARGUMENT, "query is required")
+    include = args.get("include") or "*"
+    rel = args.get("path") or "."
+    base = resolve_path(root, rel, restricted)
+    max_results = max(1, min(int(args.get("max_results") or 50), MAX_GREP_RESULTS))
+    context = max(0, min(int(args.get("context_lines") or 0), MAX_GREP_CONTEXT))
+    files_only = bool(args.get("files_only"))
+    case_sensitive = bool(args.get("case_sensitive"))
+    use_regex = args.get("regex", True) is not False
+
+    restricted_bases = _restricted_bases(root, restricted)
+    found = None
+    rg = _rg_binary()
+    if rg and os.path.exists(base):
+        try:
+            found = _rg_grep(rg, root, base, rel, query, not use_regex, case_sensitive,
+                             include, context, files_only, max_results, restricted_bases)
+            if found is None:  # invalid regex for rg: retry literally
+                found = _rg_grep(rg, root, base, rel, query, True, case_sensitive,
+                                 include, context, files_only, max_results, restricted_bases)
+        except OSError:
+            found = None
+    engine = "rg"
+    if found is None:
+        engine = "python"
+        flags = 0 if case_sensitive else re.IGNORECASE
+        try:
+            rx = re.compile(query if use_regex else re.escape(query), flags)
+        except re.error:
+            rx = re.compile(re.escape(query), flags)
+        found = _py_grep(root, base, rel, rx, include, context, files_only, max_results,
+                         restricted_bases)
+    results, truncated = found
+    text_out = _format_grep(results, files_only, context)
+    matches = [{"path": r["path"], "line": r["line"], "text": r["text"]}
+               for r in results if r["match"]]
+    return {"matches": matches, "text": text_out, "truncated": truncated, "engine": engine}
 
 
 OPS = {

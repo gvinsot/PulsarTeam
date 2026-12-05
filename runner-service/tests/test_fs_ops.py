@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -245,6 +246,110 @@ def test_glob(ws):
     assert call(ws, "glob", pattern="src/*.{py,ts}")["matches"] == ["src/b.py", "src/d.ts"]
     assert call(ws, "glob", pattern="*.py", path="src")["matches"] == ["src/b.py", "src/deep/c.py"]
     assert call(ws, "glob", pattern="*.py", limit=1)["truncated"] is True
+
+
+# ── search engines: ripgrep and the Python fallback ─────────────────────────
+#
+# Every test below runs twice: once forcing the Python walk, once with rg
+# (skipped when the machine has no rg; the runner image ships it).
+
+_HAS_RG = shutil.which("rg") is not None
+
+
+@pytest.fixture(params=["python", "rg"])
+def engine(request, monkeypatch):
+    if request.param == "python":
+        monkeypatch.setattr(fs_ops, "_rg_binary", lambda: None)
+    elif not _HAS_RG:
+        pytest.skip("ripgrep not installed")
+    return request.param
+
+
+def _tree(ws):
+    files = {
+        "src/a.py": "a\nb\nhello\nc\nd\ne\nhello again\n",
+        "src/b.ts": "HELLO\n",
+        "node_modules/pkg/index.js": "hello\n",
+        "src/node_modules/x/y.py": "hello\n",
+        ".github/ci.yml": "hello\n",
+    }
+    for rel, text in files.items():
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ws / rel).write_text(text)
+
+
+def test_grep_engine_and_node_modules_excluded(ws, engine):
+    _tree(ws)
+    res = call(ws, "grep", query="hello")
+    assert res["engine"] == engine
+    paths = {m["path"] for m in res["matches"]}
+    assert paths == {"./src/a.py", "./src/b.ts", "./.github/ci.yml"}
+    # Explicitly targeting node_modules still works.
+    assert call(ws, "grep", query="hello", path="node_modules")["matches"][0]["path"] == \
+        "./node_modules/pkg/index.js"
+
+
+def test_grep_empty_include_means_all_files(ws, engine):
+    _tree(ws)
+    assert len(call(ws, "grep", query="hello", include="")["matches"]) == 4
+    assert call(ws, "grep", query="hello", include="*.ts")["text"] == "./src/b.ts:1:HELLO\n"
+
+
+def test_grep_options(ws, engine):
+    _tree(ws)
+    assert call(ws, "grep", query="hello", include="*.ts", case_sensitive=True)["matches"] == []
+    assert len(call(ws, "grep", query="hel+o", include="*.py")["matches"]) == 2
+    assert call(ws, "grep", query="hel+o", include="*.py", regex=False)["matches"] == []
+    # Invalid regex: retried literally.
+    assert call(ws, "grep", query="again(", include="*.py")["matches"] == []
+    assert call(ws, "grep", query="hello again(", regex=True)["matches"] == []
+    ctx = call(ws, "grep", query="hello", include="a.py", context_lines=1)["text"]
+    assert ctx == ("./src/a.py-2-b\n./src/a.py:3:hello\n./src/a.py-4-c\n--\n"
+                   "./src/a.py-6-e\n./src/a.py:7:hello again\n")
+    files = call(ws, "grep", query="hello", files_only=True)
+    assert sorted(files["text"].splitlines()) == ["./.github/ci.yml", "./src/a.py", "./src/b.ts"]
+
+
+def test_grep_truncation_and_cap(ws, engine):
+    _tree(ws)
+    res = call(ws, "grep", query="hello", include="*.py", max_results=1)
+    assert res["truncated"] is True and len(res["matches"]) == 1
+    assert call(ws, "grep", query="hello", include="*.py", max_results=2)["truncated"] is False
+    (ws / "big.txt").write_text("x\n" * (fs_ops.MAX_GREP_RESULTS + 10))
+    res = call(ws, "grep", query="x", include="big.txt", max_results=100000)
+    assert len(res["matches"]) == fs_ops.MAX_GREP_RESULTS and res["truncated"] is True
+
+
+def test_glob_engines(ws, engine):
+    _tree(ws)
+    assert call(ws, "glob", pattern="*.py")["matches"] == ["src/a.py"]
+    assert call(ws, "glob", pattern="*", path="src")["matches"] == ["src/a.py", "src/b.ts"]
+    os.utime(ws / "src" / "a.py", (1_000_000, 1_000_000))
+    res = call(ws, "glob", pattern="src/*", sort="mtime")
+    assert res["matches"] == ["src/b.ts", "src/a.py"]
+    assert code(call(ws, "glob", pattern="*", sort="size")) == "INVALID_ARGUMENT"
+
+
+def test_engines_honour_restricted_paths(ws, engine):
+    _tree(ws)
+    (ws / "secret").mkdir()
+    (ws / "secret" / "key.txt").write_text("hello\n")
+    (ws / "src" / "link.txt").symlink_to(ws / "secret" / "key.txt")
+    restricted = ["secret"]
+    res = call(ws, "grep", restricted=restricted, query="hello")
+    assert res["engine"] == engine
+    assert not any("secret" in m["path"] or "link" in m["path"] for m in res["matches"])
+    assert "secret/key.txt" not in call(ws, "glob", restricted=restricted, pattern="*")["matches"]
+
+
+@pytest.mark.skipif(not _HAS_RG, reason="ripgrep not installed")
+def test_rg_respects_gitignore(ws):
+    _tree(ws)
+    (ws / ".gitignore").write_text("dist/\n")
+    (ws / "dist").mkdir()
+    (ws / "dist" / "out.py").write_text("hello\n")
+    assert "dist/out.py" not in call(ws, "glob", pattern="*")["matches"]
+    assert "./dist/out.py" not in call(ws, "grep", query="hello")["text"]
 
 
 # ── Subprocess plumbing (as used by the route) ───────────────────────────────

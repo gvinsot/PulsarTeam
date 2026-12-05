@@ -52,6 +52,56 @@ export interface TaskFileRef {
   sha256: string;
 }
 
+/** Default and ceiling for search_files `max_results` (matches, or files with `files_only`). */
+export const SEARCH_DEFAULT_RESULTS = 100;
+export const SEARCH_MAX_RESULTS = 500;
+/** Ceiling for search_files `context_lines`. */
+export const SEARCH_MAX_CONTEXT = 10;
+/** Default and ceiling for the number of files glob returns. */
+export const GLOB_DEFAULT_LIMIT = 200;
+export const GLOB_MAX_LIMIT = 1000;
+
+export interface SearchFilesOptions {
+  /** Treat `query` as a regex (default true); false = literal text. */
+  regex?: boolean;
+  /** Default false (case-insensitive). */
+  caseSensitive?: boolean;
+  /** Lines of context around each match (0–SEARCH_MAX_CONTEXT). */
+  contextLines?: number;
+  /** Only list the paths of matching files. */
+  filesOnly?: boolean;
+  /** Clamped to SEARCH_MAX_RESULTS. */
+  maxResults?: number;
+}
+
+export interface SearchFilesResult {
+  /** grep -n style lines (`./path:line:text`, context `./path-line-text`). */
+  text: string;
+  /** More matches existed than `maxResults`. */
+  truncated: boolean;
+}
+
+export interface GlobOptions {
+  /** Directory to search, relative to the project root. Default ".". */
+  path?: string;
+  /** "name" (default) or "mtime" (most recently modified first). */
+  sort?: 'name' | 'mtime';
+  /** Clamped to GLOB_MAX_LIMIT. */
+  limit?: number;
+}
+
+export interface GlobResult {
+  /** Project-relative paths. */
+  matches: string[];
+  truncated: boolean;
+}
+
+/** Clamp an optional integer option into [min, max], with a default. */
+export function clampInt(value: number | undefined, def: number, min: number, max: number) {
+  if (value === undefined || !Number.isFinite(value)) return def;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
 /**
  * @abstract
  * Base class that defines the contract every execution provider must fulfill.
@@ -292,12 +342,18 @@ export class ExecutionProvider {
   }
 
   /**
-   * Search for text in files matching a glob pattern.
-   * @param agentId
-   * @param pattern — glob (e.g. "*.js")
-   * @param query   — search text
+   * Search for text in files matching a glob pattern (search_files, ADR lot 3 §7).
+   * ripgrep when available (.gitignore honoured), grep otherwise; .git and
+   * node_modules are always skipped.
+   * @param pattern — file-name glob (e.g. "*.js"); empty means every file
+   * @param query   — regex (or literal with `regex: false`)
    */
-  async searchFiles(_agentId: string, _pattern: string, _query: string): Promise<string> {
+  async searchFiles(
+    _agentId: string,
+    _pattern: string,
+    _query: string,
+    _opts?: SearchFilesOptions
+  ): Promise<SearchFilesResult> {
     throw new Error('searchFiles() not implemented');
   }
 
@@ -322,8 +378,9 @@ export class ExecutionProvider {
 
   /**
    * List files matching a glob (`**` supported), relative to the project root.
+   * A pattern without '/' matches the file name at any depth.
    */
-  async glob(_agentId: string, _pattern: string): Promise<string[]> {
+  async glob(_agentId: string, _pattern: string, _opts?: GlobOptions): Promise<GlobResult> {
     throw new Error('glob() not implemented');
   }
 

@@ -106,10 +106,45 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   ),
   tool(
     'search_files',
-    'Search project files for text.',
-    object({ pattern: string('Glob pattern, for example *.ts.'), query: string('Text to find.') }, [
-      'query',
-    ])
+    'Search the contents of project files (ripgrep; .gitignore is honoured, node_modules and .git are skipped). Returns `./path:line:text` lines (context lines use `-`), sorted by path. The result says when it was truncated.',
+    object(
+      {
+        query: string('Regex to find (Rust/PCRE-like syntax), or literal text with regex=false.'),
+        pattern: string(
+          'Optional file-name glob, for example *.ts or *.{js,jsx}. Default: all files.'
+        ),
+        regex: {
+          type: 'boolean',
+          description: 'Treat query as a regex (default true). Set false for literal text.',
+        },
+        case_sensitive: {
+          type: 'boolean',
+          description: 'Match case exactly (default false: case-insensitive).',
+        },
+        context_lines: integer('Lines of context before and after each match (0-10, default 0).'),
+        files_only: {
+          type: 'boolean',
+          description: 'Only list the paths of matching files (default false).',
+        },
+        max_results: integer(
+          'Maximum matches (or files with files_only) to return (default 100, max 500).'
+        ),
+      },
+      ['query']
+    )
+  ),
+  tool(
+    'glob',
+    'Find files by name. Returns project-relative paths, most recently modified first (max 200); .gitignore is honoured, node_modules and .git are skipped.',
+    object(
+      {
+        pattern: string(
+          'Glob, for example *.test.ts, src/**/*.tsx or **/package.json. Without a "/" it matches the file name at any depth.'
+        ),
+        path: string('Optional directory to search in, relative to the project root.'),
+      },
+      ['pattern']
+    )
   ),
   tool(
     'run_command',
@@ -333,7 +368,18 @@ export function toExecutionToolCall(call: NativeToolCall): ExecutionToolCall {
       args = [asString(pick('path', 'directory', 'dir')) || '.'];
       break;
     case 'search_files':
-      args = [asString(pick('pattern', 'glob')) || '*', asString(pick('query', 'search'))];
+      args = [
+        asString(pick('pattern', 'glob', 'include')) || '*',
+        asString(pick('query', 'search', 'regex_pattern')),
+        asString(pick('regex', 'is_regex')),
+        asString(pick('case_sensitive', 'caseSensitive')),
+        asString(pick('context_lines', 'contextLines', 'context')),
+        asString(pick('files_only', 'filesOnly')),
+        asString(pick('max_results', 'maxResults', 'limit')),
+      ];
+      break;
+    case 'glob':
+      args = [asString(pick('pattern', 'glob')), asString(pick('path', 'directory', 'dir'))];
       break;
     case 'run_command':
       args = [

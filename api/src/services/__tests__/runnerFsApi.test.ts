@@ -156,7 +156,10 @@ test('NO_WORKSPACE falls back to the shell path', async () => {
       return json(200, { status: 'success', output: './x:1:hit\n' });
     },
     async () => {
-      assert.equal(await provider().searchFiles('a1', '*.ts', 'hit'), './x:1:hit\n');
+      assert.deepEqual(await provider().searchFiles('a1', '*.ts', 'hit'), {
+        text: './x:1:hit\n',
+        truncated: false,
+      });
     }
   );
 });

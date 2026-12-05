@@ -1,6 +1,13 @@
 import { errorMessage } from '../lib/errors.js';
 import { truncateMiddle } from '../lib/truncateMiddle.js';
-import type { ExecutionProvider } from './execution/executionProvider.js';
+import {
+  clampInt,
+  GLOB_DEFAULT_LIMIT,
+  SEARCH_DEFAULT_RESULTS,
+  SEARCH_MAX_RESULTS,
+  type ExecutionProvider,
+  type SearchFilesOptions,
+} from './execution/executionProvider.js';
 import { FsError, closestMatchHint } from './execution/fsErrors.js';
 import { formatReadFile } from './readFileFormat.js';
 
@@ -235,7 +242,18 @@ export async function executeTool(
         return await toolListDir(provider, agentId, normalizePath(cleanArgs[0] || '.'));
 
       case 'search_files':
-        return await toolSearchFiles(provider, agentId, cleanArgs[0], cleanArgs[1]);
+        // args: pattern, query, regex, case_sensitive, context_lines, files_only, max_results
+        return await toolSearchFiles(provider, agentId, cleanArgs[0], cleanArgs[1], {
+          regex: cleanArgs[2] ? !isFalse(cleanArgs[2]) : undefined,
+          caseSensitive: isTrue(cleanArgs[3]),
+          contextLines: toInt(cleanArgs[4]),
+          filesOnly: isTrue(cleanArgs[5]),
+          maxResults: toInt(cleanArgs[6]),
+        });
+
+      case 'glob':
+        // args: pattern, path
+        return await toolGlob(provider, agentId, cleanArgs[0], cleanArgs[1]);
 
       case 'run_command':
         return await toolRunCommand(provider, agentId, cleanArgs[0], {
@@ -375,6 +393,17 @@ function isTrue(value: string | undefined): boolean {
   return /^(true|1|yes)$/i.test((value || '').trim());
 }
 
+function isFalse(value: string | undefined): boolean {
+  return /^(false|0|no)$/i.test((value || '').trim());
+}
+
+/** Optional integer argument; undefined when absent or not a number. */
+function toInt(value: string | undefined): number | undefined {
+  if (!value || !value.trim()) return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.trunc(n) : undefined;
+}
+
 /**
  * edit_file (ADR sandbox-agentic-loop lot 2 §5): exact string replacement
  * through ExecutionProvider.editFile (runner /fs/edit, or readFile + writeFile).
@@ -433,17 +462,58 @@ async function toolListDir(provider: ExecutionProvider, agentId: string, dirPath
   };
 }
 
+/**
+ * search_files v2 (ADR sandbox-agentic-loop lot 3 §7): ripgrep first (grep
+ * fallback), .gitignore honoured, node_modules skipped. An empty `pattern`
+ * searches every file. A truncated result says so, so the model narrows the
+ * search instead of assuming it saw everything.
+ */
 async function toolSearchFiles(
   provider: ExecutionProvider,
   agentId: string,
   pattern: string,
-  query: string
-) {
-  const output = await provider.searchFiles(agentId, pattern, query);
+  query: string,
+  opts: SearchFilesOptions
+): Promise<ToolResult> {
+  if (!query) return { success: false, error: 'search_files: query is required' };
+  const maxResults = clampInt(opts.maxResults, SEARCH_DEFAULT_RESULTS, 1, SEARCH_MAX_RESULTS);
+  const { text, truncated } = await provider.searchFiles(agentId, pattern || '*', query, {
+    ...opts,
+    maxResults,
+  });
+  const unit = opts.filesOnly ? 'files' : 'matches';
+  const note = truncated
+    ? `\n[truncated: showing the first ${maxResults} ${unit}. Narrow the query or pattern, or raise max_results (max ${SEARCH_MAX_RESULTS}).]`
+    : '';
   return {
     success: true,
-    result: output || 'No matches found',
-    meta: { query },
+    result: (text || 'No matches found') + note,
+    meta: { query, pattern: pattern || '*', truncated },
+  };
+}
+
+/** glob (ADR lot 3 §7): files by name, most recently modified first. */
+async function toolGlob(
+  provider: ExecutionProvider,
+  agentId: string,
+  pattern: string,
+  dirPath: string
+): Promise<ToolResult> {
+  if (!pattern) return { success: false, error: 'glob: pattern is required' };
+  const path =
+    (dirPath ? normalizePath(dirPath) : '').replace(/^(\.\/)+/, '').replace(/\/+$/, '') || '.';
+  const { matches, truncated } = await provider.glob(agentId, pattern, {
+    path,
+    sort: 'mtime',
+    limit: GLOB_DEFAULT_LIMIT,
+  });
+  const note = truncated
+    ? `\n[truncated: showing the ${GLOB_DEFAULT_LIMIT} most recently modified files. Use a narrower pattern or path.]`
+    : '';
+  return {
+    success: true,
+    result: (matches.length ? matches.join('\n') : 'No files found') + note,
+    meta: { path, pattern, count: matches.length, truncated },
   };
 }
 

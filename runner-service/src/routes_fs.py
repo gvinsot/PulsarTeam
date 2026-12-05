@@ -5,8 +5,12 @@ Runner Service — native file API (ADR sandbox-agentic-loop, lot 4 §13).
     POST /fs/write  {path, content, encoding?, append?}
     POST /fs/edit   {path, old_string, new_string, replace_all?}
     POST /fs/list   {path?, limit?, all?}
-    POST /fs/glob   {pattern, path?, limit?, include_dirs?}
-    POST /fs/grep   {query, include?, path?, regex?, case_sensitive?, max_results?}
+    POST /fs/glob   {pattern, path?, limit?, include_dirs?, sort?: "name"|"mtime"}
+    POST /fs/grep   {query, include?, path?, regex?, case_sensitive?, max_results?,
+                     context_lines?, files_only?}
+
+grep and glob use ripgrep when the image has it (.gitignore honoured), else a
+Python walk; both always skip .git and node_modules.
 
 Replaces the `sh` command strings the API used to build (`cat '…'`,
 `echo b64 | base64 -d > '…'`, `ls -1F … | head`, `grep -r …`). Each call runs
@@ -105,6 +109,7 @@ class FsGlobRequest(BaseModel):
     path: str = "."
     limit: int = 500
     include_dirs: bool = False
+    sort: str = "name"
 
 
 class FsGrepRequest(BaseModel):
@@ -114,6 +119,8 @@ class FsGrepRequest(BaseModel):
     regex: bool = True
     case_sensitive: bool = False
     max_results: int = 50
+    context_lines: int = 0
+    files_only: bool = False
 
 
 def _error(code: str, message: str) -> JSONResponse:

@@ -13,7 +13,18 @@ import {
   type BackgroundCommandOutput,
   type BackgroundCommandStatus,
   type TaskFileRef,
+  type SearchFilesOptions,
+  type SearchFilesResult,
+  type GlobOptions,
+  type GlobResult,
+  clampInt,
+  SEARCH_DEFAULT_RESULTS,
+  SEARCH_MAX_RESULTS,
+  SEARCH_MAX_CONTEXT,
+  GLOB_DEFAULT_LIMIT,
+  GLOB_MAX_LIMIT,
 } from './executionProvider.js';
+import { globToRegExpSource } from '../codeSearch/pathFilter.js';
 import { readSecret } from '../../secrets.js';
 import { errorMessage } from '../../lib/errors.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
@@ -93,6 +104,79 @@ interface FsErrorBody {
 
 /** Ceiling of one synchronous /exec-shell (runner's EXEC_SHELL_MAX_TIMEOUT_S). */
 const EXEC_MAX_TIMEOUT_S = 1800;
+
+// ── search_files / glob shell fallbacks (runner without /fs) ─────────────────
+//
+// Used when the runner predates the native file API. Both prefer ripgrep
+// (`.gitignore` honoured) and fall back to grep/find; .git and node_modules are
+// excluded either way. `sh` is the provider's single-quote escaper.
+
+/** `rg …` (else `grep …`) for search_files; output is grep -n style. */
+export function buildSearchCommand(
+  include: string,
+  query: string,
+  opts: SearchFilesOptions & { contextLines: number; maxResults: number },
+  sh: (s: string) => string
+): string {
+  const rg = ['rg', '--no-config', '--color', 'never', '--sort', 'path', '--hidden'];
+  rg.push('--no-require-git', '--no-heading', '--with-filename', '--line-number');
+  rg.push('--max-columns', '500', '--max-columns-preview');
+  const grep = ['grep', '-r', '-n', '-I', '--exclude-dir=.git', '--exclude-dir=node_modules'];
+  // rg: the include glob goes first, the exclusions after it (last match wins).
+  if (include !== '*') {
+    rg.push('--glob', sh(include));
+    grep.push(`--include=${sh(include)}`);
+  }
+  rg.push('--glob', sh('!.git'), '--glob', sh('!node_modules'));
+  if (!opts.caseSensitive) {
+    rg.push('--ignore-case');
+    grep.push('-i');
+  } else {
+    rg.push('--case-sensitive');
+  }
+  if (opts.regex === false) {
+    rg.push('--fixed-strings');
+    grep.push('-F');
+  } else {
+    grep.push('-E');
+  }
+  if (opts.filesOnly) {
+    rg.push('--files-with-matches');
+    grep.push('-l');
+  } else if (opts.contextLines > 0) {
+    rg.push('--context', String(opts.contextLines));
+    grep.push('-C', String(opts.contextLines));
+  }
+  const tail = `-- ${sh(query)} .`;
+  const lineCap =
+    opts.filesOnly || !opts.contextLines
+      ? opts.maxResults
+      : opts.maxResults * (2 * opts.contextLines + 2);
+  // One extra line tells the caller the output was truncated.
+  return (
+    `{ if command -v rg >/dev/null 2>&1; then ${rg.join(' ')} ${tail}; ` +
+    `else ${grep.join(' ')} ${tail}; fi; } 2>/dev/null | head -n ${lineCap + 1}`
+  );
+}
+
+/** Lists every file below `dir` (rg --files, else find), `<mtime> <path>` with `withMtime`. */
+export function buildGlobListCommand(
+  dir: string,
+  withMtime: boolean,
+  sh: (s: string) => string
+): string {
+  const rg =
+    `rg --files --no-config --hidden --no-require-git --glob ${sh('!.git')} ` +
+    `--glob ${sh('!node_modules')} .`;
+  const rgOut = withMtime ? `${rg} -0 | xargs -0 -r stat -c '%Y %n' --` : rg;
+  const find =
+    `find . \\( -name .git -o -name node_modules \\) -prune -o -type f ` +
+    (withMtime ? `-printf '%T@ %p\\n'` : '-print');
+  return (
+    `cd ${sh(dir)} && { if command -v rg >/dev/null 2>&1; then ${rgOut}; ` +
+    `else ${find}; fi; } 2>/dev/null | head -n 200000`
+  );
+}
 
 export class RunnerExecutionProvider extends ExecutionProvider {
   baseUrl: string;
@@ -610,40 +694,95 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     return stdout;
   }
 
-  async searchFiles(agentId: string, pattern: string, query: string): Promise<string> {
+  /**
+   * search_files (ADR lot 3 §7). Runner `/fs/grep` (ripgrep, Python walk if
+   * the image lacks it), else a shell `rg … || grep …`. `.git` and
+   * `node_modules` are skipped either way; rg also honours `.gitignore`.
+   */
+  async searchFiles(
+    agentId: string,
+    pattern: string,
+    query: string,
+    opts: SearchFilesOptions = {}
+  ): Promise<SearchFilesResult> {
+    const include = pattern && pattern.trim() ? pattern.trim() : '*';
+    const maxResults = clampInt(opts.maxResults, SEARCH_DEFAULT_RESULTS, 1, SEARCH_MAX_RESULTS);
+    const contextLines = opts.filesOnly ? 0 : clampInt(opts.contextLines, 0, 0, SEARCH_MAX_CONTEXT);
     const res = await this._fs<FsGrepResponse>(agentId, 'grep', {
       query,
-      include: pattern || '*',
+      include,
       path: '.',
-      max_results: 50,
+      regex: opts.regex !== false,
+      case_sensitive: opts.caseSensitive === true,
+      context_lines: contextLines,
+      files_only: opts.filesOnly === true,
+      max_results: maxResults,
     });
-    if (res !== FS_FALLBACK) return res.text;
-    const { stdout: matches } = await this._execShell(
-      agentId,
-      `grep -r -n -i --include ${this._sh(pattern)} -- ${this._sh(query)} . 2>/dev/null | head -50`,
-      15
-    );
-    return matches;
-  }
+    if (res !== FS_FALLBACK) return { text: res.text, truncated: res.truncated };
 
-  async glob(agentId: string, pattern: string): Promise<string[]> {
-    const res = await this._fs<FsGlobResponse>(agentId, 'glob', { pattern });
-    if (res !== FS_FALLBACK) return res.matches;
-    // Approximation: `find -path` lets `*` cross '/', so `**/` collapses to `*`.
-    const clean = pattern.replace(/^\.\//, '');
-    const test = clean.includes('/')
-      ? `-path ${this._sh('./' + clean.replace(/\*\*\//g, '*'))}`
-      : `-name ${this._sh(clean)}`;
     const { stdout } = await this._execShell(
       agentId,
-      `find . -path ./.git -prune -o -type f ${test} -print 2>/dev/null | head -500`,
-      15
+      buildSearchCommand(include, query, { ...opts, contextLines, maxResults }, s => this._sh(s)),
+      30
     );
-    return stdout
-      .split('\n')
-      .filter(Boolean)
-      .map(l => l.replace(/^\.\//, ''))
-      .sort();
+    // The shell path caps output lines, not matches: a context group takes up
+    // to 2*context+2 lines (the hits, the context and the `--` separator).
+    const lineCap =
+      opts.filesOnly || !contextLines ? maxResults : maxResults * (2 * contextLines + 2);
+    const lines = stdout.split('\n');
+    if (lines[lines.length - 1] === '') lines.pop();
+    const truncated = lines.length > lineCap;
+    const kept = truncated ? lines.slice(0, lineCap) : lines;
+    return { text: kept.length ? kept.join('\n') + '\n' : '', truncated };
+  }
+
+  /**
+   * glob (ADR lot 3 §7). Runner `/fs/glob` (`rg --files`, .gitignore honoured);
+   * shell fallback lists with rg or find and filters here.
+   */
+  async glob(agentId: string, pattern: string, opts: GlobOptions = {}): Promise<GlobResult> {
+    const dir = (opts.path || '.').replace(/\/+$/, '') || '.';
+    const sort = opts.sort === 'mtime' ? 'mtime' : 'name';
+    const limit = clampInt(opts.limit, GLOB_DEFAULT_LIMIT, 1, GLOB_MAX_LIMIT);
+    const res = await this._fs<FsGlobResponse>(agentId, 'glob', {
+      pattern,
+      path: dir,
+      sort,
+      limit,
+    });
+    if (res !== FS_FALLBACK) return { matches: res.matches, truncated: res.truncated };
+
+    const { stdout } = await this._execShell(
+      agentId,
+      buildGlobListCommand(dir, sort === 'mtime', s => this._sh(s)),
+      30
+    );
+    const clean = pattern.replace(/^\.\//, '');
+    const rx = new RegExp(`^${globToRegExpSource(clean)}$`);
+    const basenameOnly = !clean.includes('/');
+    const prefix = dir === '.' ? '' : dir.replace(/^\.\//, '') + '/';
+    const found: { path: string; mtime: number }[] = [];
+    for (const line of stdout.split('\n')) {
+      if (!line) continue;
+      let mtime = 0;
+      let rel = line;
+      if (sort === 'mtime') {
+        const m = /^(\d+(?:\.\d+)?) (.*)$/.exec(line);
+        if (!m) continue;
+        mtime = Number(m[1]);
+        rel = m[2];
+      }
+      rel = rel.replace(/^\.\//, '');
+      const subject = basenameOnly ? rel.slice(rel.lastIndexOf('/') + 1) : rel;
+      if (rx.test(subject)) found.push({ path: prefix + rel, mtime });
+    }
+    found.sort((a, b) =>
+      sort === 'mtime' && a.mtime !== b.mtime ? b.mtime - a.mtime : a.path < b.path ? -1 : 1
+    );
+    return {
+      matches: found.slice(0, limit).map(f => f.path),
+      truncated: found.length > limit,
+    };
   }
 
   // ── Task attachments (runner-service routes_task_files.py) ───────────

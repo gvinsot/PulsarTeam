@@ -119,7 +119,8 @@ Use the structured tools supplied with the request for every action. Never write
 - list_projects: list the available projects.
 - edit_file: path, old_string, new_string, optional replace_all. Preferred way to modify an existing file: old_string must match the file exactly and be unique (add surrounding lines). Follow the existing style.
 - write_file: path and complete content. Only to create a file or replace it entirely.
-- search_files: query and optional pattern. Find relevant code before editing.
+- search_files: query (regex) and optional pattern, case_sensitive, context_lines, files_only, max_results. Find relevant code before editing.
+- glob: pattern and optional path. Find files by name, most recently modified first.
 - run_command: command. Run builds, tests, and Git commands.
 - list_my_tasks: list assigned tasks and their statuses.
 - update_task: task_id, status, comment, and optional commits. Move the task to its final workflow column with a complete summary when the work is done.

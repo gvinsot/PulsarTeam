@@ -121,6 +121,15 @@ concernés : `isCliRunner(agent)` continue de court-circuiter la boucle native.
 7. **`search_files` v2** : `rg` en priorité, repli sur `grep`, avec les paramètres
    `regex`, `case_sensitive`, `context_lines`, `files_only`, `max_results`. Nouvel
    outil `glob(pattern)`.
+   *Livré le 2026-12-05* : `ripgrep` installé dans l'image runner. `/fs/grep` et
+   `/fs/glob` (`runner-service/src/fs_ops.py`) passent par `rg` (`.gitignore`
+   respecté, `--no-require-git`) et retombent sur le parcours Python ; `.git` et
+   `node_modules` sont exclus dans tous les cas. Le repli shell de l'API
+   (`runnerExecutionProvider.ts › buildSearchCommand` / `buildGlobListCommand`)
+   fait `rg` sinon `grep`/`find`. `max_results` vaut 100 par défaut (plafond 500),
+   `context_lines` est plafonné à 10, un `pattern` vide cherche dans tous les
+   fichiers, et le résultat signale la troncature. Nouvel outil natif
+   `glob(pattern, path?)` : 200 fichiers max, du plus récent au plus ancien.
 8. **Lecture en parallèle** : dans un même tour, les appels `read_file`,
    `list_dir`, `search_files` et `glob` sont exécutés avec `Promise.all`. Les
    écritures et les commandes restent séquentielles, et l'ordre des résultats est

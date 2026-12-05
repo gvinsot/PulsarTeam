@@ -345,7 +345,7 @@ export const toolsMethods = {
       }
       // Per-tool handler table (handlers.ts). A handler returns the result
       // object to push, or null to push nothing (in-response dedup early-outs).
-      // Tools without a handler (read_file/write_file/edit_file/append_file/search_files/
+      // Tools without a handler (read_file/write_file/edit_file/append_file/search_files/glob/
       // run_command + the list_dir cache pre-check) fall through to the generic
       // executeTool path below.
       // Restricted profile of an external task (security/externalRunProfile.ts):
@@ -408,6 +408,7 @@ export const toolsMethods = {
           read_file: a => `Reading ${a[0] || ''}`,
           list_dir: a => `Listing ${a[0] || '.'}`,
           search_files: a => `Searching ${a[0] || '*'} for "${a[1] || ''}"`,
+          glob: a => `Finding files ${a[0] || ''}${a[1] ? ` in ${a[1]}` : ''}`,
           run_command: a => `Running: ${(a[0] || '').slice(0, 80)}`,
           read_output: a => `Reading output of ${a[0] || ''}`,
           kill: a => `Stopping ${a[0] || ''}`,
