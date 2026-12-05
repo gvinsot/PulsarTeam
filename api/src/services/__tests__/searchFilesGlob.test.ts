@@ -5,14 +5,26 @@
 // The shell fallback is exercised for real: the mocked runner runs the posted
 // command with bash in a temp project, once with a PATH that has no `rg`
 // (grep/find path) and once with rg (skipped when the machine has none; set
-// RG_BIN to point at one).
+// RG_BIN to point at one). That fallback targets the runner image (Debian:
+// bash, GNU grep/find). The API test image is Alpine (busybox, no bash), so
+// there these cases are skipped with a reason instead of failing.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  constants,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { executeTool } from '../agentTools.js';
 import {
@@ -56,20 +68,52 @@ async function withFetch(
 
 const provider = () => new RunnerExecutionProvider({ baseUrl: 'http://runner', apiKey: 'k' });
 
-/** Locate a real ripgrep binary (not a shell function), or null. */
+/** Absolute path of an executable on PATH, or null (no shell involved). */
+function onPath(tool: string): string | null {
+  for (const dir of (process.env.PATH || '').split(delimiter)) {
+    if (!dir) continue;
+    const p = join(dir, tool);
+    try {
+      if (!statSync(p).isFile()) continue;
+      accessSync(p, constants.X_OK);
+      return p;
+    } catch {
+      // not here
+    }
+  }
+  return null;
+}
+
+/** Locate a real ripgrep binary, or null. */
 function findRg(): string | null {
-  if (process.env.RG_BIN) return process.env.RG_BIN;
-  const r = spawnSync('bash', ['-c', 'type -P rg'], { encoding: 'utf8' });
-  const p = r.stdout.trim();
-  return r.status === 0 && p ? p : null;
+  return process.env.RG_BIN || onPath('rg');
+}
+
+/** `<tool> --version` mentions GNU (busybox applets do not). */
+function isGnu(tool: string): boolean {
+  const p = onPath(tool);
+  if (!p) return false;
+  const r = spawnSync(p, ['--version'], { encoding: 'utf8' });
+  return r.status === 0 && /GNU/.test(r.stdout ?? '');
+}
+
+const FALLBACK_TOOLS = ['grep', 'head', 'find', 'stat', 'xargs', 'cat', 'sort'];
+
+/** Why the shell fallback cannot run like on the runner image, or false. */
+function shellSkipReason(): string | false {
+  if (!onPath('bash')) return 'bash not installed (runner-image shell fallback)';
+  const missing = FALLBACK_TOOLS.filter(t => !onPath(t));
+  if (missing.length) return `missing ${missing.join(', ')}`;
+  if (!isGnu('grep') || !isGnu('find')) return 'GNU grep/find required (busybox found)';
+  return false;
 }
 
 /** A bin dir with the coreutils the fallback needs, and rg only if given. */
 function makeBin(root: string, rg: string | null): string {
   const bin = join(root, `bin-${rg ? 'rg' : 'norg'}`);
   mkdirSync(bin);
-  for (const tool of ['grep', 'head', 'find', 'stat', 'xargs', 'cat', 'sort']) {
-    const p = spawnSync('bash', ['-c', `type -P ${tool}`], { encoding: 'utf8' }).stdout.trim();
+  for (const tool of FALLBACK_TOOLS) {
+    const p = onPath(tool);
     if (p) symlinkSync(p, join(bin, tool));
   }
   if (rg) symlinkSync(rg, join(bin, 'rg'));
@@ -93,8 +137,7 @@ function makeProject(): string {
   return root;
 }
 
-const BASH =
-  spawnSync('bash', ['-c', 'type -P bash'], { encoding: 'utf8' }).stdout.trim() || '/bin/bash';
+const BASH = onPath('bash') || '/bin/bash';
 
 /** Runner mock: no /fs capability, /exec-shell runs the command in `cwd`. */
 function shellRunner(cwd: string, bin: string): Handler {
@@ -159,9 +202,11 @@ test('/fs/glob is asked for mtime order and a path', async () => {
 // ─── shell fallback, with and without ripgrep ───────────────────────────────
 
 const RG = findRg();
+const SHELL_SKIP = shellSkipReason();
 
 for (const engine of ['grep', 'rg'] as const) {
-  const skip = engine === 'rg' && !RG ? 'ripgrep not installed (set RG_BIN)' : false;
+  const skip =
+    SHELL_SKIP || (engine === 'rg' && !RG ? 'ripgrep not installed (set RG_BIN)' : false);
 
   test(
     `shell fallback (${engine}): node_modules/.git excluded, empty pattern, options`,
