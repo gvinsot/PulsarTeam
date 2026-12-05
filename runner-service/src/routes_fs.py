@@ -13,6 +13,15 @@ Replaces the `sh` command strings the API used to build (`cat '…'`,
 ``fs_ops.py`` in a subprocess dropped to the agent's UID, confined to the
 agent's primary project directory (see the module docstring of fs_ops.py).
 
+Permissions: ``filesystem.readAccess=false`` refuses read/list/glob/grep/edit,
+``filesystem.writeAccess=false`` refuses write/edit (PERMISSION_DENIED), and
+``filesystem.restrictedPaths`` is enforced by the helper (relative entries are
+relative to the project root). ``execution.shellAccess=false`` does **not**
+disable /fs/*: no shell is spawned, the helper only runs the fixed fs_ops.py
+code, so it grants no more than the agent's file tools already imply.
+Secondary repos and ``$HOME/task-files`` are outside the confinement root on
+purpose; callers needing them use the shell path.
+
 Responses: 200 ``{"ok": true, …}`` or a 4xx/5xx with
 ``{"ok": false, "error": {"code": <typed code>, "message": …}}``. The API
 detects support through ``capabilities`` in ``GET /health`` (``FS_CAPABILITY``)
@@ -28,7 +37,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Header
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from config import logger
 from security import extract_api_key, verify_api_key
@@ -66,9 +75,14 @@ class FsReadRequest(BaseModel):
     max_bytes: Optional[int] = None
 
 
+#: fs_ops.MAX_WRITE_BYTES (32 MiB) as base64, plus padding: reject oversized
+#: bodies before they are copied into the helper's stdin.
+_MAX_CONTENT_CHARS = (32 * 1024 * 1024 + 2) // 3 * 4
+
+
 class FsWriteRequest(BaseModel):
-    path: str
-    content: str
+    path: str = Field(max_length=4096)
+    content: str = Field(max_length=_MAX_CONTENT_CHARS)
     encoding: str = "utf-8"
     append: bool = False
 
@@ -109,14 +123,36 @@ def _error(code: str, message: str) -> JSONResponse:
     )
 
 
-def _restricted_paths(header: Optional[str], agent_id: Optional[str] = None) -> list:
-    """`filesystem.restrictedPaths`, resolved like /exec-shell does (header
-    first, then the permissions the backend cached for this agent)."""
+def _fs_permissions(header: Optional[str], agent_id: Optional[str] = None) -> dict:
+    """The agent's `filesystem` permission block, resolved like /exec-shell
+    does (header first, then the permissions the backend cached)."""
     from routes_api import _resolve_permissions  # lazy: routes_api imports us
     perms = _resolve_permissions(agent_id, header)
-    fs = (perms or {}).get("filesystem") if isinstance(perms, dict) else None
-    paths = (fs or {}).get("restrictedPaths") if isinstance(fs, dict) else None
+    fs = perms.get("filesystem") if isinstance(perms, dict) else None
+    return fs if isinstance(fs, dict) else {}
+
+
+def _restricted_paths(header: Optional[str], agent_id: Optional[str] = None) -> list:
+    """`filesystem.restrictedPaths` (strings only)."""
+    paths = _fs_permissions(header, agent_id).get("restrictedPaths")
     return [p for p in paths if isinstance(p, str)] if isinstance(paths, list) else []
+
+
+#: Ops gated by `filesystem.readAccess` / `filesystem.writeAccess` (same
+#: mapping as the Claude Code deny rules in backends/claude_code.py).
+_READ_OPS = frozenset({"read", "list", "glob", "grep"})
+_WRITE_OPS = frozenset({"write", "edit"})
+
+
+def _access_denied(op: str, fs_perms: dict) -> Optional[str]:
+    if op in _READ_OPS and fs_perms.get("readAccess", True) is False:
+        return "filesystem.readAccess is disabled for this agent"
+    if op in _WRITE_OPS and fs_perms.get("writeAccess", True) is False:
+        return "filesystem.writeAccess is disabled for this agent"
+    # edit also reads the file it rewrites.
+    if op == "edit" and fs_perms.get("readAccess", True) is False:
+        return "filesystem.readAccess is disabled for this agent"
+    return None
 
 
 async def run_fs_helper(request: dict, subprocess_kwargs: dict, env: dict,
@@ -151,13 +187,18 @@ async def _dispatch(op: str, args: dict[str, Any], x_api_key, authorization,
     verify_api_key(extract_api_key(x_api_key, authorization))
     if not x_agent_id:
         return _error("INVALID_ARGUMENT", "X-Agent-Id header required")
+    fs_perms = _fs_permissions(x_agent_permissions, x_agent_id)
+    denied = _access_denied(op, fs_perms)
+    if denied:
+        return _error("PERMISSION_DENIED", denied)
     agent_user = await ensure_agent_user(x_agent_id, owner_id=x_owner_id)
     root = get_agent_project_dir(x_agent_id)
     if not root or not os.path.isdir(root):
         return _error("NO_WORKSPACE", "agent has no project workspace")
+    restricted = fs_perms.get("restrictedPaths")
+    restricted = [p for p in restricted if isinstance(p, str)] if isinstance(restricted, list) else []
     result = await run_fs_helper(
-        {"op": op, "root": root, "restricted": _restricted_paths(x_agent_permissions, x_agent_id),
-         "args": args},
+        {"op": op, "root": root, "restricted": restricted, "args": args},
         get_subprocess_kwargs(agent_user),
         sanitize_env(os.environ, agent_user=agent_user),
     )

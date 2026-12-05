@@ -108,6 +108,46 @@ def test_restricted_paths(ws):
     assert _restricted_paths("not json") == []
 
 
+def test_restricted_relative_entry_is_relative_to_root(ws):
+    (ws / "secrets").mkdir()
+    (ws / "secrets" / "k").write_text("x")
+    assert code(call(ws, "read", ["secrets"], path="secrets/k")) == "PATH_FORBIDDEN"
+
+
+def test_grep_and_glob_skip_restricted_paths(ws):
+    (ws / "private").mkdir()
+    (ws / "private" / "k.txt").write_text("needle")
+    (ws / "pub.txt").write_text("needle")
+    (ws / "link.txt").symlink_to(ws / "private" / "k.txt")
+    restricted = [str(ws / "private")]
+    grep = call(ws, "grep", restricted, query="needle")
+    assert [m["path"] for m in grep["matches"]] == ["./pub.txt"]
+    glob = call(ws, "glob", restricted, pattern="*.txt")
+    assert "private/k.txt" not in glob["matches"] and "pub.txt" in glob["matches"]
+    assert code(call(ws, "read", restricted, path="link.txt")) == "PATH_FORBIDDEN"
+
+
+def test_fifo_is_not_read(ws):
+    os.mkfifo(ws / "pipe")
+    assert code(call(ws, "read", path="pipe")) == "INVALID_ARGUMENT"
+    assert code(call(ws, "read", path="pipe", encoding="base64")) == "INVALID_ARGUMENT"
+    assert code(call(ws, "edit", path="pipe", old_string="a", new_string="b")) == \
+        "INVALID_ARGUMENT"
+    assert code(call(ws, "write", path="pipe", content="a", append=True)) == "INVALID_ARGUMENT"
+
+
+def test_access_toggles():
+    from routes_fs import _access_denied
+    assert _access_denied("read", {"readAccess": False})
+    assert _access_denied("grep", {"readAccess": False})
+    assert _access_denied("edit", {"readAccess": False})
+    assert _access_denied("write", {"readAccess": False}) is None
+    assert _access_denied("write", {"writeAccess": False})
+    assert _access_denied("edit", {"writeAccess": False})
+    assert _access_denied("read", {"writeAccess": False}) is None
+    assert _access_denied("read", {}) is None
+
+
 # ── Typed errors ─────────────────────────────────────────────────────────────
 
 def test_typed_errors(ws, monkeypatch):
@@ -254,6 +294,11 @@ async def _assert_routes(client, routes_fs, ws, h, monkeypatch):
     assert r.status_code == 422 and r.json()["error"]["code"] == "NO_MATCH"
     r = await client.post("/fs/read", json={"path": "nope"}, headers=h)
     assert r.status_code == 404 and r.json()["error"]["code"] == "NOT_FOUND"
+
+    ro = {**h, "X-Agent-Id": "agent-fs-ro", "X-Agent-Permissions": '{"filesystem": {"writeAccess": false}}'}
+    r = await client.post("/fs/write", json={"path": "z", "content": "x"}, headers=ro)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "PERMISSION_DENIED"
+    assert not (ws / "z").exists()
 
     monkeypatch.setattr(routes_fs, "get_agent_project_dir", lambda _a: None)
     r = await client.post("/fs/list", json={}, headers=h)

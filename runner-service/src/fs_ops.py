@@ -90,14 +90,27 @@ def resolve_path(root: str, rel: str, restricted=None) -> str:
     target = os.path.realpath(os.path.join(root_real, rel or "."))
     if not _is_within(target, root_real):
         raise FsError(PATH_FORBIDDEN, f"path escapes the workspace: {rel}")
+    if _is_restricted(target, _restricted_bases(root, restricted)):
+        raise FsError(PATH_FORBIDDEN, f"path is under a restricted path: {rel}")
+    return target
+
+
+def _restricted_bases(root: str, restricted) -> list:
+    """Resolve ``restrictedPaths`` entries. Relative entries are taken relative
+    to the workspace root (the helper's cwd is ``/``, so resolving them against
+    the cwd would silently turn ``secrets`` into ``/secrets``)."""
+    root_real = os.path.realpath(root)
+    bases = []
     for raw in restricted or []:
-        raw = (raw or "").strip()
+        raw = (raw or "").strip() if isinstance(raw, str) else ""
         if not raw:
             continue
-        base = os.path.realpath(os.path.expanduser(raw))
-        if _is_within(target, base):
-            raise FsError(PATH_FORBIDDEN, f"path is under a restricted path: {rel}")
-    return target
+        bases.append(os.path.realpath(os.path.join(root_real, os.path.expanduser(raw))))
+    return bases
+
+
+def _is_restricted(real: str, bases) -> bool:
+    return any(_is_within(real, b) for b in bases)
 
 
 def _rel(root: str, real: str) -> str:
@@ -117,13 +130,22 @@ def _looks_binary(data: bytes) -> bool:
     return b"\x00" in data[:BINARY_SNIFF_BYTES]
 
 
-def _read_text(real: str, rel: str, max_bytes: int = MAX_READ_BYTES) -> str:
+def _require_regular(real: str, rel: str, max_bytes: int) -> os.stat_result:
+    """Only regular files are read: a FIFO or socket would block the helper
+    until its timeout."""
     st = _stat(real, rel)
     if stat.S_ISDIR(st.st_mode):
         raise FsError(IS_DIRECTORY, f"is a directory: {rel}")
+    if not stat.S_ISREG(st.st_mode):
+        raise FsError(INVALID_ARGUMENT, f"not a regular file: {rel}")
     if st.st_size > max_bytes:
         raise FsError(TOO_LARGE, f"file is {st.st_size} bytes (limit {max_bytes}): {rel}",
                       size=st.st_size, limit=max_bytes)
+    return st
+
+
+def _read_text(real: str, rel: str, max_bytes: int = MAX_READ_BYTES) -> str:
+    _require_regular(real, rel, max_bytes)
     with open(real, "rb") as f:
         data = f.read(max_bytes + 1)
     if len(data) > max_bytes:
@@ -180,12 +202,7 @@ def op_read(root, restricted, args) -> dict:
     encoding = args.get("encoding") or "utf-8"
     max_bytes = min(int(args.get("max_bytes") or MAX_READ_BYTES), MAX_READ_BYTES)
     if encoding == "base64":
-        st = _stat(real, rel)
-        if stat.S_ISDIR(st.st_mode):
-            raise FsError(IS_DIRECTORY, f"is a directory: {rel}")
-        if st.st_size > max_bytes:
-            raise FsError(TOO_LARGE, f"file is {st.st_size} bytes (limit {max_bytes}): {rel}",
-                          size=st.st_size, limit=max_bytes)
+        _require_regular(real, rel, max_bytes)
         with open(real, "rb") as f:
             data = f.read(max_bytes + 1)
         if len(data) > max_bytes:
@@ -219,6 +236,8 @@ def op_write(root, restricted, args) -> dict:
         raise FsError(IS_DIRECTORY, f"is a directory: {rel}")
     _ensure_parent(root, real, rel, restricted)
     if args.get("append"):
+        if os.path.exists(real) and not os.path.isfile(real):
+            raise FsError(INVALID_ARGUMENT, f"not a regular file: {rel}")
         with open(real, "ab") as f:
             f.write(data)
     else:
@@ -248,14 +267,12 @@ def op_edit(root, restricted, args) -> dict:
         raise FsError(INVALID_ARGUMENT, "old_string must not be empty")
     if old == new:
         raise FsError(INVALID_ARGUMENT, "old_string and new_string are identical")
-    st = _stat(real, rel)
-    if stat.S_ISDIR(st.st_mode):
-        raise FsError(IS_DIRECTORY, f"is a directory: {rel}")
-    if st.st_size > MAX_READ_BYTES:
-        raise FsError(TOO_LARGE, f"file is {st.st_size} bytes (limit {MAX_READ_BYTES}): {rel}",
-                      size=st.st_size, limit=MAX_READ_BYTES)
+    _require_regular(real, rel, MAX_READ_BYTES)
     with open(real, "rb") as f:
-        raw = f.read()
+        raw = f.read(MAX_READ_BYTES + 1)
+    if len(raw) > MAX_READ_BYTES:
+        raise FsError(TOO_LARGE, f"file exceeds {MAX_READ_BYTES} bytes: {rel}",
+                      limit=MAX_READ_BYTES)
     if _looks_binary(raw):
         raise FsError(BINARY, f"binary file: {rel}")
     try:
@@ -361,11 +378,20 @@ def glob_to_regex(pattern: str) -> "re.Pattern[str]":
     return re.compile("(?s:" + "".join(out) + r")\Z")
 
 
-def _walk(base: str):
-    """Yield (dirpath, filenames) without following symlinked directories."""
+def _walk(base: str, restricted_bases=()):
+    """Yield (dirpath, filenames) without following symlinked directories.
+
+    Entries under a restricted path are pruned, so grep/glob from an
+    unrestricted ancestor cannot read or enumerate them."""
     seen = 0
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in SKIP_DIRS
+            and not _is_restricted(os.path.join(dirpath, d), restricted_bases)
+        )
+        filenames = [f for f in filenames
+                     if not _is_restricted(os.path.join(dirpath, f), restricted_bases)]
         seen += len(dirnames) + len(filenames)
         yield dirpath, sorted(filenames), dirnames
         if seen > MAX_WALK_ENTRIES:
@@ -389,7 +415,7 @@ def op_glob(root, restricted, args) -> dict:
     rx = glob_to_regex(pattern)
     include_dirs = bool(args.get("include_dirs"))
     matches, truncated = [], False
-    for dirpath, filenames, dirnames in _walk(base):
+    for dirpath, filenames, dirnames in _walk(base, _restricted_bases(root, restricted)):
         names = filenames + (dirnames if include_dirs else [])
         for name in names:
             full = os.path.join(dirpath, name)
@@ -426,11 +452,12 @@ def op_grep(root, restricted, args) -> dict:
     except re.error:
         rx = re.compile(re.escape(query), flags)
     root_real = os.path.realpath(root)
+    restricted_bases = _restricted_bases(root, restricted)
 
     if os.path.isfile(base):
         files = [base]
     elif os.path.isdir(base):
-        files = (os.path.join(d, f) for d, fs, _ in _walk(base) for f in fs
+        files = (os.path.join(d, f) for d, fs, _ in _walk(base, restricted_bases) for f in fs
                  if fnmatch.fnmatch(f, include))
     else:
         _stat(base, rel)
@@ -441,7 +468,8 @@ def op_grep(root, restricted, args) -> dict:
         try:
             if os.path.islink(full):
                 target = os.path.realpath(full)
-                if not _is_within(target, root_real):
+                if not _is_within(target, root_real) or _is_restricted(target,
+                                                                       restricted_bases):
                     continue
             st = os.stat(full)
             if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_GREP_FILE_BYTES:
