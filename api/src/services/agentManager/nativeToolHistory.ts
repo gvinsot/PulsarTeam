@@ -1,3 +1,11 @@
+import {
+  capArguments,
+  DIGEST_ARG_MAX_CHARS,
+  toolTraceDigest,
+  type TraceEntryLike,
+  type TraceResultLike,
+} from './toolTraceDigest.js';
+
 /** A bounded turn is resumable, never a successful workflow decision. */
 export class ToolBudgetReachedError extends Error {
   constructor() {
@@ -71,17 +79,7 @@ export function toolResultContent(
 interface HistoryMessage {
   role: string;
   content?: string;
-  nativeToolTrace?: Array<{
-    id: string;
-    name: string;
-    arguments?: Record<string, unknown>;
-    result?: {
-      success?: boolean;
-      result?: unknown;
-      error?: unknown;
-      meta?: { exitCode?: unknown; truncated?: unknown } | null;
-    };
-  }>;
+  nativeToolTrace?: TraceEntryLike[];
   [key: string]: unknown;
 }
 
@@ -91,35 +89,178 @@ interface WorkflowScope {
   currentStatus?: string;
 }
 
+export interface ReplayOptions {
+  /** K: replay only the last K results in full, older ones as a one-line
+   * digest (Lot 2). Unset = every result in full (baseline). */
+  fullResults?: number;
+}
+
+/** Ids our providers invent when the model sends none (`call_${index}`):
+ * every turn restarts at call_0, so a replayed one would collide with the
+ * calls of the turn in progress. */
+const FALLBACK_CALL_ID = /^call_\d+$/;
+
+function isReplayable(trace: TraceEntryLike | undefined): trace is TraceEntryLike & {
+  id: string;
+  name: string;
+  result: TraceResultLike;
+} {
+  return Boolean(trace?.id && trace?.name && trace.result);
+}
+
 /** Expand the durable trace into complete call/result pairs for the provider.
  * Return fresh messages: context truncation must never mutate stored history.
- * Calls are context only; replaying them does not execute them again. */
+ * Calls are context only; replaying them does not execute them again.
+ * With `fullResults` (Lot 2), the last K results across the whole history are
+ * kept in full and older ones shrink to a one-line digest. The output always
+ * goes through ensureToolPairing, so no call lacks its result (and no result
+ * lacks its call), which Anthropic and OpenAI reject with a 400. */
 export function replayNativeToolHistory(
   messages: HistoryMessage[],
-  contextTokens: number = DEFAULT_CONTEXT_TOKENS
+  contextTokens: number = DEFAULT_CONTEXT_TOKENS,
+  options: ReplayOptions = {}
 ): HistoryMessage[] {
-  return messages.flatMap(message => {
+  const keepFull = options.fullResults;
+  const reducing = typeof keepFull === 'number' && keepFull >= 0;
+  let remaining = 0;
+  if (reducing) {
+    for (const message of messages) {
+      if (message.role !== 'assistant' || !Array.isArray(message.nativeToolTrace)) continue;
+      remaining += message.nativeToolTrace.filter(isReplayable).length;
+    }
+  }
+  // Lot 2: the K full results share one round's budget (~40% of the window).
+  const sharedMaxChars = reducing
+    ? toolResultMaxChars(contextTokens, Math.max(1, Math.min(keepFull, remaining)))
+    : 0;
+
+  const replayed = messages.flatMap(message => {
     const { nativeToolTrace, ...copy } = message;
     if (message.role !== 'assistant' || !Array.isArray(nativeToolTrace)) return [copy];
     const replay: HistoryMessage[] = [];
-    const maxChars = toolResultMaxChars(contextTokens, nativeToolTrace.length);
+    const maxChars = reducing
+      ? sharedMaxChars
+      : toolResultMaxChars(contextTokens, nativeToolTrace.length);
     for (const trace of nativeToolTrace) {
-      if (!trace?.id || !trace?.name || !trace.result) continue;
-      replay.push({
-        role: 'assistant',
-        content: '',
-        toolCalls: [{ id: trace.id, name: trace.name, arguments: trace.arguments || {} }],
-      });
-      replay.push({
-        role: 'tool',
-        toolCallId: trace.id,
-        toolError: !trace.result.success,
-        content: toolResultContent(trace.result, maxChars),
-      });
+      if (!isReplayable(trace)) continue;
+      const full = !reducing || remaining-- <= keepFull;
+      if (full) {
+        replay.push({
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            {
+              id: trace.id,
+              name: trace.name,
+              arguments: reducing ? capArguments(trace.arguments, maxChars) : trace.arguments || {},
+            },
+          ],
+        });
+        replay.push({
+          role: 'tool',
+          toolCallId: trace.id,
+          toolError: !trace.result.success,
+          content: toolResultContent(trace.result, maxChars),
+        });
+      } else {
+        replay.push({
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            {
+              id: trace.id,
+              name: trace.name,
+              arguments: capArguments(trace.arguments, DIGEST_ARG_MAX_CHARS),
+            },
+          ],
+        });
+        replay.push({
+          role: 'tool',
+          toolCallId: trace.id,
+          toolError: !trace.result.success,
+          content: `[older result, output not kept] ${toolTraceDigest(trace)}`,
+        });
+      }
     }
     replay.push(copy);
     return replay;
   });
+  return ensureToolPairing(replayed);
+}
+
+interface ToolCallLike {
+  id?: unknown;
+  name?: unknown;
+  [key: string]: unknown;
+}
+
+/** Make every assistant tool call carry exactly one result right after it.
+ *  - a call with no result gets a synthetic failed result;
+ *  - a result with no call just before it (orphan) is dropped;
+ *  - a call id seen earlier (or one of our `call_N` fallbacks) is renamed, with
+ *    its result, to a fresh 9-char alphanumeric id (valid for Mistral's id
+ *    format, Anthropic's `tool_use.id` pattern and OpenAI).
+ *  Returns new message objects where it changes something; never mutates. */
+export function ensureToolPairing(messages: HistoryMessage[]): HistoryMessage[] {
+  const out: HistoryMessage[] = [];
+  const seen = new Set<string>();
+  let renamed = 0;
+  const freshId = (): string => {
+    let id: string;
+    do id = `r${(renamed++).toString(36).padStart(8, '0')}`;
+    while (seen.has(id));
+    return id;
+  };
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === 'tool') continue; // reached only when orphaned: dropped
+    const calls = Array.isArray(m.toolCalls) ? (m.toolCalls as ToolCallLike[]) : [];
+    if (m.role !== 'assistant' || calls.length === 0) {
+      out.push(m);
+      continue;
+    }
+    const results = new Map<string, HistoryMessage>();
+    let j = i + 1;
+    for (; j < messages.length && messages[j].role === 'tool'; j++) {
+      const id = messages[j].toolCallId;
+      if (typeof id === 'string' && !results.has(id)) results.set(id, messages[j]);
+    }
+    const keptCalls: ToolCallLike[] = [];
+    const toolMessages: HistoryMessage[] = [];
+    for (const call of calls) {
+      if (typeof call?.id !== 'string' || !call.id || typeof call.name !== 'string') continue;
+      const id = seen.has(call.id) || FALLBACK_CALL_ID.test(call.id) ? freshId() : call.id;
+      seen.add(id);
+      const result = results.get(call.id);
+      results.delete(call.id);
+      keptCalls.push(id === call.id ? call : { ...call, id });
+      toolMessages.push(
+        result
+          ? id === call.id
+            ? result
+            : { ...result, toolCallId: id }
+          : {
+              role: 'tool',
+              toolCallId: id,
+              toolError: true,
+              content: JSON.stringify({
+                success: false,
+                result: null,
+                error: 'No result was recorded for this tool call.',
+              }),
+            }
+      );
+    }
+    if (keptCalls.length > 0) {
+      out.push({ ...m, toolCalls: keptCalls }, ...toolMessages);
+    } else if (m.content) {
+      const rest = { ...m };
+      delete rest.toolCalls;
+      out.push(rest);
+    }
+    i = j - 1;
+  }
+  return out;
 }
 
 /** Only resume an interrupted action with the same task, mode and column.

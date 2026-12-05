@@ -95,6 +95,27 @@ concernés : `isCliRunner(agent)` continue de court-circuiter la boucle native.
    - Le format est compatible avec les mappers existants (`mapOpenAIMessages`,
      `mapResponsesInput`, Anthropic `tool_use_id`).
 
+   *Livré le 2026-12-05* (flag `AGENT_LOOP_V2_LOT2`, K =
+   `AGENT_LOOP_REPLAY_FULL_RESULTS`, 8 par défaut) :
+   `nativeToolHistory.ts › replayNativeToolHistory(messages, ctx, {fullResults})`
+   compte les résultats de tout l'historique envoyé. Les K derniers sont
+   rejoués en entier et partagent le budget d'un tour (~40 % de la fenêtre).
+   Les plus anciens deviennent `[older result, output not kept] <digest>`, avec
+   des arguments coupés à 200 caractères (`toolTraceDigest.ts`). Sans le flag,
+   tous les résultats sont rejoués en entier (comportement antérieur). Avec le
+   flag, chaque entrée de `nativeToolTrace` est plafonnée à l'enregistrement
+   par `truncateMiddle` (résultat et chaînes d'arguments 20 000 caractères,
+   erreur 4 000) ; la `meta` (`exitCode`, `command`) reste intacte pour
+   `completionGuard`. `ensureToolPairing` s'applique toujours, flag ou non :
+   il ajoute un résultat d'échec synthétique à un appel sans résultat, retire un
+   `tool` orphelin, et renomme un id déjà vu, ou un id de repli `call_N`, en id
+   alphanumérique de 9 caractères (valide pour Mistral, Anthropic et OpenAI).
+   Le pruning à 30 entrées et la compaction ne peuvent pas séparer une paire :
+   la trace reste dans son entrée `assistant`. La compaction (`compaction.ts`)
+   ajoute un digest par appel au texte que résume le LLM, liste les 12 derniers
+   dans le résumé mécanique (« Last tool results: ») et plafonne les traces
+   conservées. `_estimateTokens` compte les arguments des `toolCalls` rejoués.
+
 ### Lot 3 — Efficacité de la boucle (P7, P8, P9, P10 partiel)
 
 7. **`search_files` v2** : `rg` en priorité, repli sur `grep`, avec les paramètres

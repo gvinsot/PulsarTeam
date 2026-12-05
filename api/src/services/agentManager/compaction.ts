@@ -2,6 +2,12 @@
 import { createProvider } from '../llmProviders.js';
 import { saveAgent } from '../database.js';
 import { truncateMiddle } from '../../lib/truncateMiddle.js';
+import { capStoredTraceEntry, historyToolDigests } from './toolTraceDigest.js';
+
+/** Digest lines of one message's tool trace kept in the LLM summary input. */
+const SUMMARY_DIGESTS_PER_MESSAGE = 30;
+/** Most recent digest lines listed in a mechanical summary. */
+const MECHANICAL_RECENT_DIGESTS = 12;
 
 /** A provider SDK error: HTTP status when the request reached the server. */
 export type LlmRequestError = Error & { status?: number; cause?: unknown };
@@ -33,6 +39,10 @@ export const compactionMethods = {
     let chars = 0;
     for (const m of messages) {
       chars += (m.content || '').length;
+      // Replayed tool calls (Lot 2) carry their arguments outside `content`.
+      if (Array.isArray(m.toolCalls) && m.toolCalls.length > 0) {
+        chars += JSON.stringify(m.toolCalls).length;
+      }
     }
     return Math.ceil(chars / 3.0);
   },
@@ -256,7 +266,15 @@ export const compactionMethods = {
           ? rawContent.slice(0, perMsgTruncate) +
             `... [truncated, ${rawContent.length} chars total]`
           : rawContent;
-      summaryParts.push(`[${role}]: ${content}`);
+      // The tool results themselves are not in `content` ("(used tools: …)"):
+      // a digest per call tells the summarizer what was read, changed and tested.
+      const digests = historyToolDigests([m]);
+      const shown = digests.slice(-SUMMARY_DIGESTS_PER_MESSAGE);
+      const toolLines =
+        shown.length > 0
+          ? `\n[Tools]:${digests.length > shown.length ? ` (${digests.length - shown.length} earlier calls omitted)` : ''}\n${shown.map(d => `- ${d}`).join('\n')}`
+          : '';
+      summaryParts.push(`[${role}]: ${content}${toolLines}`);
     }
 
     const summaryInput = summaryParts.join('\n\n');
@@ -410,6 +428,10 @@ export const compactionMethods = {
       if (commandsRun.length > 0) parts.push(`Ran ${commandsRun.length} command(s)`);
       if (toolCalls.length > 0) parts.push(`${toolCalls.length} other tool call(s)`);
       if (errors.length > 0) parts.push(`${errors.length} error(s): ${errors[0].slice(0, 80)}`);
+      const recentTools = historyToolDigests(toSummarize).slice(-MECHANICAL_RECENT_DIGESTS);
+      if (recentTools.length > 0) {
+        parts.push(`Last tool results:\n${recentTools.map(d => `- ${d}`).join('\n')}`);
+      }
       const mechanicalSummary = parts.join('\n');
 
       if (existingSummary) {
@@ -431,6 +453,10 @@ export const compactionMethods = {
       );
       for (const m of agent.conversationHistory) {
         if (m.type === 'compaction-summary') continue;
+        // The trace is replayed as call/result pairs: cap its results too.
+        if (Array.isArray(m.nativeToolTrace)) {
+          m.nativeToolTrace = m.nativeToolTrace.map(capStoredTraceEntry);
+        }
         if ((m.content || '').length > maxPerMsg) {
           m.content =
             m.content.slice(0, maxPerMsg) +

@@ -13,6 +13,7 @@ import {
   toolResultContent,
   capToolResultContent,
 } from './nativeToolHistory.js';
+import { capStoredTraceEntry, isLot2Enabled, replayFullResults } from './toolTraceDigest.js';
 // ─── Chat: sendMessage, _cleanMarkdown, _buildSystemPrompt, _assembleMessages,
 //     _streamAndContinue, _processPostResponseActions ──
 import { createProvider } from '../llmProviders.js';
@@ -402,13 +403,19 @@ export const chatMethods = {
         const toolImages = toolResults.flatMap((result: { images?: unknown }) =>
           Array.isArray(result.images) ? result.images : []
         );
+        // Lot 2: the stored trace is replayed on later turns, so each result is
+        // capped (head + tail) before it is persisted in the history.
+        const capStored = isLot2Enabled();
         nativeToolTrace.push(
-          ...streamResult.toolCalls.map((call: NativeToolCall) => ({
-            id: call.id,
-            name: call.name,
-            arguments: call.arguments,
-            result: withoutImages(resultsByCallId.get(call.id)),
-          }))
+          ...streamResult.toolCalls.map((call: NativeToolCall) => {
+            const entry = {
+              id: call.id,
+              name: call.name,
+              arguments: call.arguments,
+              result: withoutImages(resultsByCallId.get(call.id)),
+            };
+            return capStored ? capStoredTraceEntry(entry) : entry;
+          })
         );
 
         const maxResultChars = toolResultMaxChars(
@@ -1286,6 +1293,8 @@ export const chatMethods = {
     const contextLimit = earlyLlmConfig.contextLength || agent.contextLength || 8192;
     // Same default as the request itself (_streamAndContinue), not the 8192 above.
     const replayContext = earlyLlmConfig.contextLength || DEFAULT_CONTEXT_TOKENS;
+    // Lot 2: last K results in full, older ones as one-line digests.
+    const replayOptions = isLot2Enabled() ? { fullResults: replayFullResults() } : {};
     const { maxRecent, compactTrigger, compactReset, safetyRatio } =
       this._compactionThresholds(contextLimit);
 
@@ -1469,7 +1478,11 @@ export const chatMethods = {
     if (images && images.length > 0) userMsg.images = images;
     messages.push(userMsg);
     if (!isCliRunner(agent)) {
-      messages.splice(0, messages.length, ...replayNativeToolHistory(messages, replayContext));
+      messages.splice(
+        0,
+        messages.length,
+        ...replayNativeToolHistory(messages, replayContext, replayOptions)
+      );
     }
 
     // Safety token check: only during task execution, non-managed context.
@@ -1504,7 +1517,11 @@ export const chatMethods = {
         if (images && images.length > 0) rebuildMsg.images = images;
         messages.push(rebuildMsg);
         if (!isCliRunner(agent)) {
-          messages.splice(0, messages.length, ...replayNativeToolHistory(messages, replayContext));
+          messages.splice(
+            0,
+            messages.length,
+            ...replayNativeToolHistory(messages, replayContext, replayOptions)
+          );
         }
       }
     }
