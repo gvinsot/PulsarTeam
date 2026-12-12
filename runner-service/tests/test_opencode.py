@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from agent_user import _agent_users
 from backends.opencode import (
+    _OPENCODE_ALLOW_ALL_PERMISSION,
     OpenCodeBackend,
     _merge_opencode_config,
     _OPENCODE_XDG_DIRS,
@@ -70,7 +71,7 @@ def test_default_llm_removes_previous_pin_from_agent_config(tmp_path):
     config = json.loads(config_path.read_text())
     assert env["HOME"] == str(tmp_path)
     assert "model" not in config
-    assert config["permission"] == {"edit": "allow", "bash": "allow", "webfetch": "allow"}
+    assert config["permission"] == _OPENCODE_ALLOW_ALL_PERMISSION
     assert config["mcp"] == {"github": {"type": "local"}}
 
 
@@ -128,7 +129,7 @@ def test_dangerous_permissions_write_allow_config_and_env(tmp_path):
         _agent_users.pop(agent_id, None)
 
     config = json.loads((tmp_path / ".config" / "opencode" / "config.json").read_text())
-    expected_permission = {"edit": "allow", "bash": "allow", "webfetch": "allow"}
+    expected_permission = _OPENCODE_ALLOW_ALL_PERMISSION
     assert config["permission"] == expected_permission
     assert json.loads(env["OPENCODE_PERMISSION"]) == expected_permission
     sidecar = tmp_path / ".config" / "opencode" / ".pulsar-managed-permission.json"
@@ -157,3 +158,34 @@ def test_disabling_dangerous_permissions_clears_pulsar_allow_override(tmp_path):
     assert "permission" not in config
     assert "OPENCODE_PERMISSION" not in env
     assert not (config_dir / ".pulsar-managed-permission.json").exists()
+
+
+def test_allow_all_permission_is_wildcard_first_and_covers_default_ask_rules():
+    # OpenCode applies the last matching rule, so "*" must come first and every
+    # permission that defaults to "ask" must be pinned to "allow" after it.
+    keys = list(_OPENCODE_ALLOW_ALL_PERMISSION)
+    assert keys[0] == "*"
+    assert _OPENCODE_ALLOW_ALL_PERMISSION["*"] == "allow"
+    for name in ("external_directory", "doom_loop", "read", "edit", "bash", "task", "skill", "webfetch"):
+        rule = _OPENCODE_ALLOW_ALL_PERMISSION[name]
+        assert rule == "allow" or rule == {"*": "allow"}, name
+    # Never the bare string: older opencode zod schemas reject it on startup.
+    assert isinstance(_OPENCODE_ALLOW_ALL_PERMISSION, dict)
+
+
+def test_dangerous_permissions_pass_auto_flag_to_run_and_tui():
+    backend = OpenCodeBackend()
+
+    run_cmd = backend._build_command("hello", True, None, "agent-yolo", None, None)
+    assert "--auto" in run_cmd
+    assert run_cmd[-1] == "hello"
+    assert run_cmd.index("--auto") < run_cmd.index("--format")
+    assert "--auto" in backend._interactive_cmd("agent-yolo", None)
+
+
+def test_safe_permissions_do_not_pass_auto_flag():
+    backend = OpenCodeBackend()
+    backend.set_agent_permissions("agent-safe", {"execution": {"dangerousSkipPermissions": False}})
+
+    assert "--auto" not in backend._build_command("hello", True, None, "agent-safe", None, None)
+    assert "--auto" not in backend._interactive_cmd("agent-safe", None)

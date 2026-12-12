@@ -225,11 +225,13 @@ def test_default_agent_recipe_leaves_model_and_updates_to_opencode(
     tmp_path, default_agent_recipe
 ):
     """Guards the recipe the live tests then spawn (and runs without the CLI):
-    no `--model` (so OpenCode Zen's free default is used) and auto-update off
+    no `--model` (so OpenCode Zen's free default is used), `--auto` (no
+    permission prompts) and auto-update off
     (so the update modal can never take the first prompt)."""
     _agent_id, recipe = default_agent_recipe
 
-    assert recipe["cmd"] == ["opencode"], (
+    # `--auto` is the no-approval flag (dangerousSkipPermissions defaults on).
+    assert recipe["cmd"] == ["opencode", "--auto"], (
         f"the default-LLM recipe must pass no model override, got {recipe['cmd']!r}"
     )
     assert recipe["env"]["OPENCODE_DISABLE_AUTOUPDATE"] == "1"

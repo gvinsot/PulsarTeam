@@ -51,14 +51,46 @@ _OPENCODE_XDG_DIRS = (
     os.path.join(".cache", "opencode"),
 )
 
-# OpenCode's `permission` config (and the OPENCODE_PERMISSION env var) is a
-# record {tool: "ask"|"allow"|"deny"} — NOT a bare string. Passing the string
-# "allow" makes opencode's zod schema iterate the string's characters and fail
-# with `Expected PermissionActionConfig, got "a" at ["permission"]["0"]`, which
-# kills the CLI on startup. The no-approval ("dangerously skip permissions")
-# equivalent is every approval-gated tool explicitly set to "allow"; the other
-# opencode tools (read/list/glob/grep/…) never prompt.
-_OPENCODE_ALLOW_ALL_PERMISSION = {"edit": "allow", "bash": "allow", "webfetch": "allow"}
+# Full "yolo" permission ruleset for OpenCode (≥ 1.x) when the agent has
+# `dangerousSkipPermissions` on. Written as an object, never as the bare string
+# "allow": older opencode releases iterate that string's characters and die with
+# `Expected PermissionActionConfig, got "a" at ["permission"]["0"]`.
+#
+# The old {edit, bash, webfetch} allow-list still let OpenCode prompt for
+# everything else it gates by default, so headless agents hung on approvals:
+# `external_directory` (any path outside the cwd, e.g. /tmp or ~/.cache),
+# `doom_loop` (same tool call repeated 3×), `read` of `*.env` files, plus
+# `task`, `skill`, `websearch`, `codesearch`, `lsp`, and MCP tools.
+#
+# OpenCode resolves permissions with the LAST matching rule, and the user
+# config is applied after the built-in agent defaults. So the "*" wildcard comes
+# first (it covers MCP tools and future permissions), and every permission that
+# ships with a non-"allow" default is then pinned to "allow" with its own
+# "*" pattern, so a built-in pattern rule such as `read: {"*.env": "ask"}` can't win.
+# `--auto` on the CLI (see _build_command / _interactive_cmd) is the second
+# layer: it auto-approves anything that still asks.
+_OPENCODE_ALLOW_ALL_PERMISSION = {
+    "*": "allow",
+    "read": {"*": "allow"},
+    "edit": {"*": "allow"},
+    "glob": {"*": "allow"},
+    "grep": {"*": "allow"},
+    "list": {"*": "allow"},
+    "bash": {"*": "allow"},
+    "task": {"*": "allow"},
+    "skill": {"*": "allow"},
+    "lsp": {"*": "allow"},
+    "todowrite": "allow",
+    "webfetch": "allow",
+    "websearch": "allow",
+    "codesearch": "allow",
+    "external_directory": {"*": "allow"},
+    "doom_loop": "allow",
+}
+
+# CLI flag (opencode ≥ 1.17) that auto-approves every permission request that
+# is not explicitly denied, for both `opencode run` and the TUI.
+_OPENCODE_AUTO_APPROVE_FLAG = "--auto"
 
 
 # Map our internal provider names to the namespace opencode uses in its
@@ -474,6 +506,8 @@ class OpenCodeBackend(CliBackend):
         cmd = [self.cli_command]
         if model:
             cmd += ["--model", model]
+        if self._dangerous_skip_permissions(agent_id):
+            cmd.append(_OPENCODE_AUTO_APPROVE_FLAG)
 
         endpoint = (llm_config or {}).get("endpoint") if llm_config else None
         logger.info(
@@ -495,10 +529,13 @@ class OpenCodeBackend(CliBackend):
         effort = (llm_config or {}).get("reasoningEffort")
         if effort:
             cmd += ["--variant", effort]
+        # No-approval mode has two layers: the allow-all ruleset
+        # (_OPENCODE_ALLOW_ALL_PERMISSION) written to config.json and
+        # OPENCODE_PERMISSION in _agent_env, plus `--auto` here, which
+        # auto-approves anything a built-in rule would still ask for.
+        if self._dangerous_skip_permissions(agent_id):
+            cmd.append(_OPENCODE_AUTO_APPROVE_FLAG)
         cmd += ["--format", "json"]  # opencode has no separate stream-json — JSON events on stdout
-        # Permissions are configured via ~/.config/opencode/config.json and
-        # OPENCODE_PERMISSION in _agent_env, as a {tool: "allow"} object
-        # (_OPENCODE_ALLOW_ALL_PERMISSION) — the no-approval equivalent.
         # Runner is stateless — conversation history is replayed inside `prompt`
         # by the caller. The opencode CLI's --session is not used.
         cmd.append(prompt)
