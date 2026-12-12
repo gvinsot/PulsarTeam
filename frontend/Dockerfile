@@ -11,7 +11,7 @@
 # unprivileged when someone runs it outside this repo's compose file.
 
 # ── Build stage ─────────────────────────────────────────────────────────────
-FROM node:24.22.1-alpine AS build
+FROM node:26.15.0-alpine AS build
 
 WORKDIR /app
 
@@ -25,9 +25,9 @@ RUN npm run build
 # Pinned to a release that fixes CVE-2026-15176 (alias + rewrite), CVE-2026-93479
 # (map / string expressions) and CVE-2026-97205 (AIO + SSI), all fixed in
 # 1.30.8 stable / 1.31.7 mainline. Our config uses none of those directives, but
-# the floating `nginx:alpine` tag could resolve to a stale cached image. Bump
+# the floating `nginx:1.31.11-alpine` tag could resolve to a stale cached image. Bump
 # deliberately; never go below 1.30.8.
-FROM nginx:1.30.8-alpine AS production
+FROM nginx:1.30.9-alpine AS production
 
 COPY frontend/nginx-main.conf /etc/nginx/nginx.conf
 COPY frontend/nginx.conf /etc/nginx/conf.d/default.conf

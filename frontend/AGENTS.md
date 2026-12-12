@@ -1,6 +1,6 @@
 # frontend/ — agent notes
 
-React 18 + Vite 6 SPA, TypeScript strict, Tailwind. Start with the root
+React 19 + Vite 8 SPA, TypeScript strict, Tailwind. Start with the root
 [`AGENTS.md`](../AGENTS.md).
 
 ## Commands (run from `frontend/`)

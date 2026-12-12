@@ -127,7 +127,7 @@ A professional, real-time web interface for managing a swarm of AI agents. Built
 
 ```
 ┌──────────────────────────────────────────────────┐
-│          Frontend (React 18 + Vite 6)            │
+│          Frontend (React 19 + Vite 8)            │
 │  Dashboard · Agent Detail · Scrum Board          │
 │  Broadcast · Voice Chat · Projects               │
 └──────────────────┬───────────────────────────────┘
@@ -153,7 +153,7 @@ A professional, real-time web interface for managing a swarm of AI agents. Built
 ## Tech Stack
 
 - **Backend**: Node.js, Express, Socket.IO, JWT, PostgreSQL
-- **Frontend**: React 19, Vite 6, Tailwind CSS, Lucide Icons
+- **Frontend**: React 19, Vite 8, Tailwind CSS, Lucide Icons
 - **Coder Service**: Python, FastAPI, Claude Code CLI
 - **LLM Providers**: Anthropic (Claude), OpenAI (GPT), Ollama, Mistral, vLLM
 - **Infrastructure**: Docker Swarm, Traefik (reverse proxy + TLS), Nginx
