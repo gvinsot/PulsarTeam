@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { isChatModel } from '../../utils/llmConfig';
+import { isChatModel, isDecisionModel } from '../../utils/llmConfig';
 import {
   Save,
   AlertCircle,
@@ -52,6 +52,9 @@ export default function SettingsTab({ active, showToast }: SettingsTabProps) {
 
   // LLM configs (for the Code Graph / Claude fallback LLM pickers)
   const [llmConfigs, setLlmConfigs] = useState<LlmConfig[]>([]);
+  // Decision models (provider 'decision') only do typed classification, so they
+  // are listed apart: the Role Router accepts them and nothing else here does.
+  const [decisionConfigs, setDecisionConfigs] = useState<LlmConfig[]>([]);
 
   // Voice services (STT/TTS) connection test state
   const [voiceTest, setVoiceTest] = useState<{
@@ -135,6 +138,7 @@ export default function SettingsTab({ active, showToast }: SettingsTabProps) {
     try {
       const data = await api.getLlmConfigs();
       setLlmConfigs(data.filter(isChatModel));
+      setDecisionConfigs(data.filter(isDecisionModel));
     } catch (err) {
       showToast?.(`Failed to load LLM configs: ${errorMessage(err)}`, 'error');
     }
@@ -355,13 +359,14 @@ export default function SettingsTab({ active, showToast }: SettingsTabProps) {
         <div>
           <h4 className="text-sm font-semibold text-dark-200 flex items-center gap-2">
             <Cpu className="w-4 h-4 text-emerald-400" />
-            Workflow Role Router LLM
+            Workflow Role Router (decision model)
           </h4>
           <p className="text-xs text-dark-400 mt-1">
-            Model used when a workflow action's role is set to{' '}
-            <span className="text-emerald-300">🤖 Automatic</span>. It reads the task and the roles
-            available on the board, then picks the best-fit role to run the action. When unset, such
-            actions fail with a hint (unless the board has a single role, which is used directly).
+            Decision model used when a workflow action's role is set to{' '}
+            <span className="text-emerald-300">🤖 Automatic</span>. It classifies the task against
+            the roles available on the board and picks the best-fit role to run the action. Only
+            decision-model configurations are listed. When unset, such actions fail with a hint
+            (unless the board has a single role, which is used directly).
           </p>
         </div>
         <select
@@ -372,7 +377,7 @@ export default function SettingsTab({ active, showToast }: SettingsTabProps) {
           className="w-full px-3 py-2 bg-dark-900 border border-dark-600 rounded-lg text-sm text-dark-100 focus:outline-none focus:border-indigo-500"
         >
           <option value="">— None (automatic role selection disabled) —</option>
-          {llmConfigs.map(c => (
+          {decisionConfigs.map(c => (
             <option key={c.id} value={c.id}>
               {c.name} ({c.provider}/{c.model})
             </option>

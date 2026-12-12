@@ -34,11 +34,24 @@ export function decisionEndpoint(endpoint: string): string {
   return url.toString();
 }
 
-export async function decideColumn(
+export type DecisionState = {
+  title: string;
+  description: string;
+  taskType: string;
+  priority: string;
+};
+
+/**
+ * Ask a decision model to classify `state` into exactly one of `options`.
+ * Returns the index of the chosen option in `options`, plus its confidence and
+ * probability. Fails closed (throws) on any transport, protocol or consistency
+ * problem, with messages that never contain URLs, credentials or provider output.
+ */
+export async function decideChoice(
   config: LlmConfig,
-  state: { title: string; description: string; taskType: string; priority: string },
+  state: DecisionState,
   instructions: string,
-  routes: Array<{ target: string; description: string }>
+  options: string[]
 ) {
   if (config.provider !== 'decision') throw new Error('Select a decision model configuration');
   if (!config.endpoint || !config.model)
@@ -48,7 +61,7 @@ export async function decideColumn(
     throw new Error('Task too long for decision routing (maximum 12000 characters)');
   // Opaque option IDs separate arbitrary column names from the protocol and avoid special object keys.
   const criteria = Object.fromEntries(
-    routes.map((route, index) => [`route_${index}`, route.description])
+    options.map((description, index) => [`route_${index}`, description])
   );
   const body = JSON.stringify({
     model: config.model,
@@ -102,12 +115,28 @@ export async function decideColumn(
   ) {
     throw new Error('Decision service returned an invalid choice or probability distribution');
   }
-  const route = routes[keys.indexOf(answer.choice)];
-  if (!route) throw new Error('Decision service selected an unknown destination');
   return {
-    target: route.target,
+    index: keys.indexOf(answer.choice),
     confidence: answer.confidence,
     probability: probabilities[answer.choice],
     usage: parsed.usage,
   };
+}
+
+/** Choose a destination column for a task (board `decision_model` action). */
+export async function decideColumn(
+  config: LlmConfig,
+  state: DecisionState,
+  instructions: string,
+  routes: Array<{ target: string; description: string }>
+) {
+  const { index, ...decision } = await decideChoice(
+    config,
+    state,
+    instructions,
+    routes.map(route => route.description)
+  );
+  const route = routes[index];
+  if (!route) throw new Error('Decision service selected an unknown destination');
+  return { target: route.target, ...decision };
 }

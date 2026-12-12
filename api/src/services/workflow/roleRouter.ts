@@ -3,12 +3,18 @@
  *
  * A run_agent / assign_agent action can set role === AUTO_ROLE ('__auto__')
  * instead of a fixed role. When it does, `resolveAutoRole` asks the
- * admin-configured "Role Router LLM" (settings.roleRouterLlmConfigId) to read
- * the task and choose the best-fit role among the roles actually available on
- * the task's board.
+ * admin-configured Role Router (settings.roleRouterLlmConfigId) to classify the
+ * task into the best-fit role among the roles actually available on the task's
+ * board.
  *
- * On any failure (no model configured, model deleted, LLM error, unparseable
- * answer, no eligible role) this THROWS. The caller (ActionExecutor.executeAction)
+ * The Role Router is a DECISION model (provider 'decision', System One protocol,
+ * see ../decisionModel.ts), not a chat LLM: it returns a typed choice among
+ * opaque option ids with a probability distribution, so the answer is always
+ * one of the offered roles and the task text is passed as data (state), never
+ * as part of an instruction prompt.
+ *
+ * On any failure (no model configured, model deleted, not a decision model,
+ * service error, invalid answer, no eligible role) this THROWS. The caller (ActionExecutor.executeAction)
  * turns the throw into an { error } result so WorkflowEngine marks the task in
  * error with the message — which also stops the chain and prevents the
  * on_enter / condition retry from re-invoking the LLM in a loop.
@@ -16,12 +22,11 @@
 
 import { agentsForTaskPlacement } from '../execution/taskPlacement.js';
 import { getSettings } from '../configManager.js';
-import { isExternalTask, taskContentForPrompt } from '../../lib/taskTrust.js';
+import { isExternalTask } from '../../lib/taskTrust.js';
 import { getLlmConfig } from '../database.js';
-import { createProvider } from '../llmProviders.js';
+import { decideChoice } from '../decisionModel.js';
 import { isInTaskScope } from './agentSelector.js';
 
-const ROLE_ROUTER_TIMEOUT_MS = 30_000;
 const ROLE_DESC_MAX_CHARS = 300;
 
 /**
@@ -62,7 +67,7 @@ function _collectAvailableRoles(
 /**
  * Resolve an automatic role for a task.
  *
- * @param {Object} task     - the task (needs id, boardId, text/title, type, project)
+ * @param {Object} task     - the task (needs id, boardId, text/title, taskType, priority, project)
  * @param {Object} context  - { agentManager, ownerId }
  * @returns {Promise<string>} the chosen role (guaranteed to be one of the
  *   available roles). Throws on any failure.
@@ -94,84 +99,57 @@ export async function resolveAutoRole(task: any, { agentManager, ownerId }: any)
   const llmConfigId = (settings.roleRouterLlmConfigId || '').toString().trim();
   if (!llmConfigId) {
     throw new Error(
-      'Automatic role selection is enabled on this action, but no "Workflow Role Router LLM" is configured in Admin Settings.'
+      'Automatic role selection is enabled on this action, but no "Workflow Role Router" decision model is configured in Admin Settings.'
     );
   }
   const cfg = await getLlmConfig(llmConfigId);
   if (!cfg) {
     throw new Error(
-      `Automatic role selection: the configured Role Router LLM (id=${llmConfigId}) no longer exists — pick another one in Admin Settings.`
+      `Automatic role selection: the configured Role Router model (id=${llmConfigId}) no longer exists — pick another one in Admin Settings.`
+    );
+  }
+  if (cfg.provider !== 'decision') {
+    throw new Error(
+      `Automatic role selection: the configured Role Router "${cfg.name}" is not a decision model — pick a decision model in Admin Settings.`
     );
   }
 
-  const roleList = roles
-    .map(r => {
-      const desc = roleMap.get(r)!.description;
-      return `- ${r}${desc ? `: ${desc}` : ''}`;
-    })
-    .join('\n');
-
-  const sys =
-    'You are a task router for a multi-agent software team. Given a task and the ' +
-    'list of available agent roles, choose the single role best suited to carry ' +
-    'out the task. Reply with ONLY the exact role name copied verbatim from the ' +
-    'list — no quotes, no punctuation, no explanation.';
-  const user = [
-    task.title && !isExternalTask(task) ? `Task title: ${task.title}` : '',
-    taskContentForPrompt(task, 2000),
-    task.type ? `Task type: ${task.type}` : '',
+  // One criterion per role. The role name is always part of the criterion so
+  // two roles whose agents share (or lack) instructions stay distinguishable.
+  const criteria = roles.map(r => {
+    const desc = roleMap.get(r)?.description;
+    return `Agent role "${r}"${desc ? `: ${desc}` : ''}`;
+  });
+  const state = {
+    // An external task's title is written outside the organisation, like its
+    // text; both are passed as classification data only.
+    title: isExternalTask(task) ? '' : task.title || '',
+    description: task.text || '',
+    taskType: task.taskType || '',
+    priority: task.priority || '',
+  };
+  const instructions = [
+    'Choose the single agent role best suited to carry out this task.',
     task.project ? `Project: ${task.project}` : '',
-    '',
-    'Available roles:',
-    roleList,
-    '',
-    'Reply with ONLY one role name from the list above.',
   ]
     .filter(Boolean)
     .join('\n');
 
-  const provider = createProvider({
-    provider: cfg.provider,
-    model: cfg.model,
-    endpoint: cfg.endpoint,
-    apiKey: cfg.apiKey,
-  });
-
-  let resp: any;
+  let decision: Awaited<ReturnType<typeof decideChoice>>;
   try {
-    resp = await provider.chat(
-      [
-        { role: 'system', content: sys },
-        { role: 'user', content: user },
-      ],
-      {
-        maxTokens: 50,
-        temperature: cfg.temperature ?? 0,
-        signal: AbortSignal.timeout(ROLE_ROUTER_TIMEOUT_MS),
-      }
-    );
-  } catch (err: any) {
+    decision = await decideChoice(cfg, state, instructions, criteria);
+  } catch (err) {
     throw new Error(
-      `Automatic role selection: the Role Router LLM (${cfg.provider}/${cfg.model}) call failed — ${err?.message || err}.`
+      `Automatic role selection: the Role Router decision model (${cfg.model}) failed — ${err instanceof Error ? err.message : 'decision failed'}.`
     );
   }
-
-  const raw = (resp?.content || '')
-    .trim()
-    .replace(/^["'`]+|["'`.]+$/g, '')
-    .trim();
-  const lower = raw.toLowerCase();
-  // Exact match first; then tolerate the model echoing extra words around it.
-  const picked =
-    roles.find(r => r.toLowerCase() === lower) || roles.find(r => lower.includes(r.toLowerCase()));
+  const picked = roles[decision.index];
   if (!picked) {
-    throw new Error(
-      `Automatic role selection: the Role Router LLM returned "${raw}", which is not one of the available roles (${roles.join(', ')}).`
-    );
+    throw new Error('Automatic role selection: the Role Router selected an unknown role.');
   }
 
   console.log(
-    `[RoleRouter] task="${task.id}": routed to role "${picked}" (of ${roles.length}) via ${cfg.provider}/${cfg.model}`
+    `[RoleRouter] task="${task.id}": routed to role "${picked}" (of ${roles.length}) via decision model ${cfg.model} (confidence ${decision.confidence.toFixed(3)})`
   );
   return picked;
 }

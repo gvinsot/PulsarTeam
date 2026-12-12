@@ -249,8 +249,8 @@ const translations = {
     fr: 'Modèle de décision (Jev / System One)',
   },
   'decision.providerHelp': {
-    en: 'For board decision actions. AIFabric: d3-mini, no API key. Jev: https://api.typesafe.ai, model jev-latest and your API key. This model cannot run an agent or chat.',
-    fr: 'Pour les actions de décision des boards. AIFabric : d3-mini, sans clé API. Jev : https://api.typesafe.ai, modèle jev-latest et votre clé API. Ce modèle ne peut pas exécuter un agent ou un chat.',
+    en: 'For board decision actions and the workflow Role Router. AIFabric: d3-mini, no API key. Jev: https://api.typesafe.ai, model jev-latest and your API key. This model cannot run an agent or chat.',
+    fr: 'Pour les actions de décision des boards et le routeur de rôles des workflows. AIFabric : d3-mini, sans clé API. Jev : https://api.typesafe.ai, modèle jev-latest et votre clé API. Ce modèle ne peut pas exécuter un agent ou un chat.',
   },
   'decision.endpoint': { en: '(base URL or /v1/systemone)', fr: '(URL de base ou /v1/systemone)' },
   'decision.action': { en: 'Route with a decision model', fr: 'Trier avec un modèle de décision' },
