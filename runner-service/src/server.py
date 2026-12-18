@@ -75,5 +75,8 @@ if __name__ == "__main__":
         app,
         host=host,
         port=port,
+        # "auto" selects uvloop in the image. With uvloop 0.24.0, spawning
+        # /fs/* and /exec-shell helpers fails with EPERM on the agent UID drop.
+        loop="asyncio",
         log_level=os.getenv("LOG_LEVEL", "info").lower(),
     )

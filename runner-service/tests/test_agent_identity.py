@@ -1,6 +1,7 @@
 """Agent launches never honor legacy root grants or degrade to the server UID."""
 import asyncio
 import os
+import runpy
 import stat
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import uvicorn
 
 os.environ.setdefault("RUNNER_TYPE", "hermes")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -56,6 +58,15 @@ def test_home_preparation_failure_does_not_fall_back_to_root(tmp_path, monkeypat
     with pytest.raises(RuntimeError, match="Failed to initialize isolated user"):
         asyncio.run(agent_user.ensure_agent_user("agent-failed"))
     assert "agent-failed" not in agent_user._agent_users
+
+
+def test_runner_uses_asyncio_for_agent_subprocesses(monkeypatch):
+    # Uvicorn's default "auto" selects uvloop in the runner image. An
+    # asyncio.run() test alone would never exercise that startup decision.
+    options = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kwargs: options.update(kwargs))
+    runpy.run_path(str(Path(agent_user.__file__).with_name("server.py")), run_name="__main__")
+    assert options.get("loop", "auto") == "asyncio"
 
 
 def test_child_process_runs_with_non_root_uid_and_gid():
