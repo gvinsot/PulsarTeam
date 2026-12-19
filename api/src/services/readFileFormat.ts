@@ -44,10 +44,12 @@ export function formatReadFile(
   content: string,
   startLineArg?: string,
   endLineArg?: string,
-  maxLines: number = READ_FILE_MAX_LINES
+  maxLines: number = READ_FILE_MAX_LINES,
+  // When supplied the runner has already selected the requested lines.
+  sourceTotalLines?: number
 ): FormattedRead {
   const allLines = splitLines(content);
-  const totalLines = allLines.length;
+  const totalLines = sourceTotalLines ?? allLines.length;
   const startLine = parseInt(startLineArg ?? '', 10);
   const endLine = parseInt(endLineArg ?? '', 10);
 
@@ -64,7 +66,10 @@ export function formatReadFile(
     const end =
       !isNaN(endLine) && endLine >= startLine ? Math.min(endLine, totalLines) : totalLines;
     return {
-      text: numberLines(allLines.slice(startLine - 1, end), startLine),
+      text: numberLines(
+        sourceTotalLines === undefined ? allLines.slice(startLine - 1, end) : allLines,
+        startLine
+      ),
       totalLines,
       startLine,
       endLine: end,

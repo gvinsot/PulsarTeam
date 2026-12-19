@@ -6,10 +6,11 @@ import {
   SEARCH_DEFAULT_RESULTS,
   SEARCH_MAX_RESULTS,
   type ExecutionProvider,
+  type TextReader,
   type SearchFilesOptions,
 } from './execution/executionProvider.js';
 import { FsError, closestMatchHint } from './execution/fsErrors.js';
-import { formatReadFile } from './readFileFormat.js';
+import { formatReadFile, READ_FILE_MAX_LINES } from './readFileFormat.js';
 
 // Tool definitions that will be injected into agent prompts
 // Sanitize a tool argument: only strip a matching pair of surrounding quotes.
@@ -171,7 +172,8 @@ export async function executeTool(
   args: string[],
   projectPath: string | null,
   provider: ExecutionProvider,
-  agentId: string
+  agentId: string,
+  textReader?: TextReader
 ): Promise<ToolResult> {
   if (!provider || !agentId) {
     return { success: false, error: 'Execution provider not available' };
@@ -220,7 +222,8 @@ export async function executeTool(
           agentId,
           normalizePath(cleanArgs[0]),
           cleanArgs[1],
-          cleanArgs[2]
+          cleanArgs[2],
+          textReader
         );
 
       case 'write_file':
@@ -302,7 +305,8 @@ async function toolReadFile(
   agentId: string,
   filePath: string,
   startLineArg: string,
-  endLineArg: string
+  endLineArg: string,
+  textReader?: TextReader
 ) {
   if (filePath === '__blocked_path__') {
     return { success: false, error: 'Path blocked: detected path traversal attempt' };
@@ -339,10 +343,25 @@ async function toolReadFile(
       };
     }
 
-    const content = await provider.readFile(agentId, filePath);
+    const start = parseInt(startLineArg, 10);
+    const end = parseInt(endLineArg, 10);
+    const read = textReader ?? provider.createTextReader?.(agentId);
+    const file = read
+      ? await read({
+          path: filePath,
+          start_line: start > 0 ? start : 1,
+          end_line: start > 0 ? (end >= start ? end : undefined) : READ_FILE_MAX_LINES,
+        })
+      : { content: await provider.readFile(agentId, filePath) };
     // Numbered `cat -n` style for the model; see readFileFormat.ts.
-    const formatted = formatReadFile(content, startLineArg, endLineArg);
-    if (parseInt(startLineArg, 10) > 0) {
+    const formatted = formatReadFile(
+      file.content,
+      startLineArg,
+      endLineArg,
+      READ_FILE_MAX_LINES,
+      file.total_lines
+    );
+    if (start > 0) {
       return {
         success: true,
         result: formatted.text,
@@ -359,7 +378,7 @@ async function toolReadFile(
       result: formatted.text,
       meta: {
         path: filePath,
-        size: content.length,
+        size: file.utf16_length ?? file.content.length,
         lines: formatted.totalLines,
         ...(formatted.truncated ? { truncated: true } : {}),
       },

@@ -1,6 +1,7 @@
 import { throwIfStopped } from './cancellation.js';
 // ─── Tools: _processToolCalls ────────────────────────────────────────────────
 import { executeTool } from '../agentTools.js';
+import type { TextReader } from '../execution/executionProvider.js';
 import { toExecutionToolCall, type NativeToolCall } from '../nativeTools.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
 import { saveAgent, updateTaskFields, appendTaskComment, getTaskByIdPrefix } from '../database.js';
@@ -287,16 +288,22 @@ export const toolsMethods = {
     }
 
     const results: any[] = [];
-    const runOne = (call: (typeof toolCalls)[number]) =>
-      toolsMethods._executeToolCall.call(
-        this,
-        { agent, agentId, call, streamCallback, dedup, depth, inFlightTrace, signal },
-        results
-      );
     // Consecutive read-only calls run concurrently (capped); anything else is a
     // barrier and runs alone, in order. Results keep the calls' order.
     for (const batch of planToolBatches(toolCalls)) {
       throwIfStopped(signal);
+      // Share a reader only within this barrier. Calls reach it individually
+      // after profile, hook, project and path checks.
+      const textReader =
+        batch.parallel && batch.calls.some(c => c.tool === 'read_file')
+          ? this.executionManager?.createTextReader?.(agentId)
+          : undefined;
+      const runOne = (call: (typeof toolCalls)[number]) =>
+        toolsMethods._executeToolCall.call(
+          this,
+          { agent, agentId, call, streamCallback, dedup, depth, inFlightTrace, signal, textReader },
+          results
+        );
       const batchResults = batch.parallel
         ? await mapWithConcurrency(batch.calls, READ_CONCURRENCY, runOne)
         : [await runOne(batch.calls[0])];
@@ -321,6 +328,7 @@ export const toolsMethods = {
       depth,
       inFlightTrace,
       signal,
+      textReader,
     }: {
       agent: any;
       agentId: string;
@@ -330,6 +338,7 @@ export const toolsMethods = {
       depth: number;
       inFlightTrace: unknown[];
       signal?: AbortSignal;
+      textReader?: TextReader;
     },
     priorResults: unknown[]
   ): Promise<ToolCallOutput[]> {
@@ -453,7 +462,8 @@ export const toolsMethods = {
           call.args,
           agent.project,
           this.executionManager,
-          agentId
+          agentId,
+          textReader
         );
 
         throwIfStopped(signal);

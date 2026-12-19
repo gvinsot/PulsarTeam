@@ -13,6 +13,21 @@
 import { applyEdit, type EditFileResult } from './fsErrors.js';
 import { unifiedDiff } from './unifiedDiff.js';
 
+export interface TextRead {
+  path: string;
+  start_line: number;
+  end_line?: number;
+}
+
+/** Missing total_lines means a legacy provider returned the whole file. */
+export interface TextReadResult {
+  content: string;
+  total_lines?: number;
+  utf16_length?: number;
+}
+
+export type TextReader = (request: TextRead) => Promise<TextReadResult>;
+
 export interface GitCredentials {
   /** 'github' for now — gitlab/bitbucket can be wired in later. */
   provider: 'github';
@@ -310,6 +325,11 @@ export class ExecutionProvider {
    */
   async readFile(_agentId: string, _filePath: string): Promise<string> {
     throw new Error('readFile() not implemented');
+  }
+
+  /** One reader per read-only tool batch, scoped to a single agent. */
+  createTextReader(agentId: string): TextReader {
+    return async ({ path }) => ({ content: await this.readFile(agentId, path) });
   }
 
   /**

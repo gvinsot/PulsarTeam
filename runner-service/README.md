@@ -49,6 +49,19 @@ backend doesn't support return `501`.
   `PERMISSION_DENIED`, `NO_WORKSPACE`, `IO_ERROR`. `/fs/edit` writes a temp
   file and renames it over the target. The API uses these when `/health`
   lists `fs/v1` and falls back to `/exec-shell` otherwise.
+- Runners advertising `fs/read-lines/v1` also accept 1-based inclusive
+  `start_line` and `end_line` on UTF-8 `POST /fs/read`. An omitted end reads
+  through EOF. The response includes `total_lines`, `utf16_length` and `size`
+  for the whole file, with just the selected text in `content`. The runner
+  scans the file in chunks to compute totals. With neither bound, the original
+  whole-file response is unchanged.
+- The same capability enables `POST /fs/read-many`. Send `reads` with 1–6
+  objects carrying `path` and optional line bounds. One helper runs all
+  reads under the same agent UID in the same project. Each entry in `results`
+  contains the corresponding read response or typed error in request order.
+  Files over 64 KiB return `TOO_LARGE` for individual retry via `/fs/read`.
+  Run `python scripts/benchmark_fs_reads.py` from `runner-service/` to compare
+  response bytes, elapsed time and CPU with six parallel requests.
 
 Auth (claude-code only):
 

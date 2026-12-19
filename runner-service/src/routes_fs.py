@@ -1,7 +1,8 @@
 """
 Runner Service — native file API (ADR sandbox-agentic-loop, lot 4 §13).
 
-    POST /fs/read   {path, encoding?: "utf-8"|"base64", max_bytes?}
+    POST /fs/read   {path, encoding?: "utf-8"|"base64", max_bytes?, start_line?, end_line?}
+    POST /fs/read-many {reads: [{path, start_line?, end_line?}, ...]}
     POST /fs/write  {path, content, encoding?, append?}
     POST /fs/edit   {path, old_string, new_string, replace_all?}
     POST /fs/list   {path?, limit?, all?}
@@ -17,7 +18,7 @@ Replaces the `sh` command strings the API used to build (`cat '…'`,
 ``fs_ops.py`` in a subprocess dropped to the agent's UID, confined to the
 agent's primary project directory (see the module docstring of fs_ops.py).
 
-Permissions: ``filesystem.readAccess=false`` refuses read/list/glob/grep/edit,
+Permissions: ``filesystem.readAccess=false`` refuses read/read-many/list/glob/grep/edit,
 ``filesystem.writeAccess=false`` refuses write/edit (PERMISSION_DENIED), and
 ``filesystem.restrictedPaths`` is enforced by the helper (relative entries are
 relative to the project root). ``execution.shellAccess=false`` does **not**
@@ -44,6 +45,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from config import logger
+from fs_ops import MAX_BATCH_READS
 from security import extract_api_key, verify_api_key
 from agent_user import ensure_agent_user, get_agent_project_dir
 from command_security import sanitize_env
@@ -53,6 +55,7 @@ router = APIRouter()
 
 #: Advertised in GET /health `capabilities`; bump on breaking changes.
 FS_CAPABILITY = "fs/v1"
+FS_READ_LINES_CAPABILITY = "fs/read-lines/v1"
 
 _HELPER_SOURCE = (Path(__file__).resolve().parent / "fs_ops.py").read_text(encoding="utf-8")
 _HELPER_TIMEOUT_S = 60
@@ -73,8 +76,17 @@ _HTTP_STATUS = {
 }
 
 
-class FsReadRequest(BaseModel):
+class TextRead(BaseModel):
     path: str
+    start_line: Optional[int] = None
+    end_line: Optional[int] = None
+
+
+class FsReadManyRequest(BaseModel):
+    reads: list[TextRead] = Field(min_length=1, max_length=MAX_BATCH_READS)
+
+
+class FsReadRequest(TextRead):
     encoding: str = "utf-8"
     max_bytes: Optional[int] = None
 
@@ -147,7 +159,7 @@ def _restricted_paths(header: Optional[str], agent_id: Optional[str] = None) -> 
 
 #: Ops gated by `filesystem.readAccess` / `filesystem.writeAccess` (same
 #: mapping as the Claude Code deny rules in backends/claude_code.py).
-_READ_OPS = frozenset({"read", "list", "glob", "grep"})
+_READ_OPS = frozenset({"read", "read-many", "list", "glob", "grep"})
 _WRITE_OPS = frozenset({"write", "edit"})
 
 
@@ -236,6 +248,7 @@ def _route(op: str, model: type[BaseModel]):
 
 for _op, _model in (
     ("read", FsReadRequest),
+    ("read-many", FsReadManyRequest),
     ("write", FsWriteRequest),
     ("edit", FsEditRequest),
     ("list", FsListRequest),

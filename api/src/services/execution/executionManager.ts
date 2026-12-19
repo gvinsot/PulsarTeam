@@ -11,6 +11,7 @@ import {
   ExecutionProvider,
   GitCredentials,
   type TaskFileRef,
+  type TextReader,
   type SearchFilesOptions,
   type SearchFilesResult,
   type GlobOptions,
@@ -358,6 +359,10 @@ export class ExecutionManager {
 
   async readFile(agentId: string, filePath: string): Promise<string> {
     return this._providerFor(agentId).readFile(agentId, filePath);
+  }
+
+  createTextReader(agentId: string): TextReader {
+    return this._providerFor(agentId).createTextReader(agentId);
   }
 
   async writeFile(agentId: string, filePath: string, content: string): Promise<any> {

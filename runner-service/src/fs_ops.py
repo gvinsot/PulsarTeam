@@ -30,8 +30,11 @@ Python walk otherwise.
 """
 
 import base64
+import codecs
 import difflib
 import fnmatch
+import io
+import itertools
 import json
 import os
 import re
@@ -55,6 +58,8 @@ PERMISSION_DENIED = "PERMISSION_DENIED"
 IO_ERROR = "IO_ERROR"
 
 MAX_READ_BYTES = 10 * 1024 * 1024
+MAX_BATCH_FILE_BYTES = 64 * 1024
+MAX_BATCH_READS = 6
 MAX_WRITE_BYTES = 32 * 1024 * 1024
 MAX_GREP_FILE_BYTES = 2 * 1024 * 1024
 MAX_WALK_ENTRIES = 200_000
@@ -162,6 +167,43 @@ def _read_text(real: str, rel: str, max_bytes: int = MAX_READ_BYTES) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _read_range(real, rel, max_bytes, start, end):
+    """Scan once for totals, keeping only the requested lines in memory."""
+    _require_regular(real, rel, max_bytes)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    selected = []
+    line = 1
+    size = units = consumed = 0
+    has_tail = False
+    with open(real, "rb") as f:
+        while True:
+            data = f.read(min(64 * 1024, max_bytes - consumed + 1))
+            if not consumed and _looks_binary(data):
+                raise FsError(BINARY, f"binary file: {rel}")
+            consumed += len(data)
+            if consumed > max_bytes:
+                raise FsError(TOO_LARGE, f"file exceeds {max_bytes} bytes: {rel}", limit=max_bytes)
+            text = decoder.decode(data, final=not data)
+            if text:
+                # Preserve JS String.length and the original decoded byte size.
+                size += len(text) if text.isascii() else len(text.encode("utf-8"))
+                units += len(text) if text.isascii() else len(text.encode("utf-16-le")) // 2
+                # LF alone advances the line number, even across chunk boundaries.
+                last = line + text.count("\n")
+                if start <= line and (end is None or last <= end):
+                    selected.append(text)
+                elif start <= last and (end is None or line <= end):
+                    first = max(0, start - line)
+                    stop = min(end or last, last) - line + 1
+                    selected.extend(itertools.islice(io.StringIO(text), first, stop))
+                line = last
+                has_tail = not text.endswith("\n")
+            if not data:
+                break
+    return {"content": "".join(selected), "encoding": "utf-8", "size": size,
+            "total_lines": line - 1 + int(has_tail), "utf16_length": units}
+
+
 def _atomic_write(real: str, data: bytes) -> None:
     """Write via a temp file in the same directory, then rename over the target.
 
@@ -208,6 +250,11 @@ def op_read(root, restricted, args) -> dict:
     real = resolve_path(root, rel, restricted)
     encoding = args.get("encoding") or "utf-8"
     max_bytes = min(int(args.get("max_bytes") or MAX_READ_BYTES), MAX_READ_BYTES)
+    start, end = args.get("start_line"), args.get("end_line")
+    ranged = start is not None or end is not None
+    if ranged and (encoding != "utf-8" or (start is not None and start < 1)
+                   or (end is not None and end < (start or 1))):
+        raise FsError(INVALID_ARGUMENT, "invalid UTF-8 line range")
     if encoding == "base64":
         _require_regular(real, rel, max_bytes)
         with open(real, "rb") as f:
@@ -218,8 +265,24 @@ def op_read(root, restricted, args) -> dict:
                 "size": len(data)}
     if encoding != "utf-8":
         raise FsError(INVALID_ARGUMENT, f"unsupported encoding: {encoding}")
+    if ranged:
+        return _read_range(real, rel, max_bytes, start or 1, end)
     content = _read_text(real, rel, max_bytes)
     return {"content": content, "encoding": "utf-8", "size": len(content.encode("utf-8"))}
+
+
+def op_read_many(root, restricted, args) -> dict:
+    """Only small text reads, confined to this request's UID and root."""
+    reads = args.get("reads") or []
+    if not 1 <= len(reads) <= MAX_BATCH_READS:
+        raise FsError(INVALID_ARGUMENT, "invalid read batch size")
+    # Use the normal dispatch for typed per-item errors. Never accept a
+    # nested op, root, permissions or size limit from the client.
+    return {"results": [
+        run({"op": "read", "root": root, "restricted": restricted,
+             "args": {**item, "encoding": "utf-8", "max_bytes": MAX_BATCH_FILE_BYTES}})
+        for item in reads
+    ]}
 
 
 def op_write(root, restricted, args) -> dict:
@@ -714,6 +777,7 @@ def op_grep(root, restricted, args) -> dict:
 
 OPS = {
     "read": op_read,
+    "read-many": op_read_many,
     "write": op_write,
     "edit": op_edit,
     "list": op_list,

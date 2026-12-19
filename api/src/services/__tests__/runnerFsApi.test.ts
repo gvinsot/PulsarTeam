@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { RunnerExecutionProvider, FS_CAPABILITY } from '../execution/runnerExecutionProvider.js';
+import { executeTool } from '../agentTools.js';
+import {
+  RunnerExecutionProvider,
+  FS_CAPABILITY,
+  FS_READ_LINES_CAPABILITY,
+} from '../execution/runnerExecutionProvider.js';
 import { FsError, applyEdit } from '../execution/fsErrors.js';
 
 // ─── Native runner file API (/fs/*) with shell fallback (ADR lot 4 §13) ─────
@@ -211,5 +216,244 @@ test('applyEdit (API-side fallback) mirrors the runner contract', () => {
   assert.equal(
     code(() => applyEdit('a\0', 'a', 'y', false, 'f')),
     'BINARY'
+  );
+});
+
+const healthWithLines = () =>
+  json(200, { capabilities: [FS_CAPABILITY, FS_READ_LINES_CAPABILITY] });
+
+function readyRunner() {
+  const p = provider();
+  p._agents.set('a1', { project: 'org/repo', ready: true });
+  return p;
+}
+
+test('read_file sends the requested lines, preserving numbering, size and default truncation', async () => {
+  await withFetch(
+    (url, body) => {
+      if (url.endsWith('/health')) return healthWithLines();
+      if (body?.start_line === 501) return json(200, { content: 'last\n', total_lines: 501 });
+      if (body?.start_line === 510) return json(200, { content: '', total_lines: 501 });
+      if (body?.end_line === 500)
+        return json(200, { content: 'x\n'.repeat(500), total_lines: 501, utf16_length: 1005 });
+      return json(200, { content: 'raw full text' });
+    },
+    async calls => {
+      const p = readyRunner();
+      const run = (...args: string[]) =>
+        executeTool('read_file', ['f', ...args], 'org/repo', p, 'a1');
+      const first = await run();
+      assert.match(first.result ?? '', /TRUNCATED: showing lines 1-500 of 501/);
+      assert.deepEqual(first.meta, { path: 'f', size: 1005, lines: 501, truncated: true });
+      const last = await run('501', '510');
+      assert.equal(last.result, '   501\tlast');
+      assert.deepEqual(last.meta, { path: 'f', startLine: 501, endLine: 501, totalLines: 501 });
+      assert.match((await run('510')).result ?? '', /past the end of the file \(501 lines\)/);
+      assert.equal(await p.readFile('a1', 'f'), 'raw full text');
+      assert.deepEqual(
+        calls.slice(1).map(c => c.body),
+        [
+          { path: 'f', start_line: 1, end_line: 500 },
+          { path: 'f', start_line: 501, end_line: 510 },
+          { path: 'f', start_line: 510 },
+          { path: 'f' },
+        ]
+      );
+    }
+  );
+});
+
+test('legacy runners still select ranges locally, with native fs or shell', async () => {
+  for (const native of [true, false]) {
+    await withFetch(
+      url => {
+        if (url.endsWith('/health')) return native ? healthWithFs() : json(200, {});
+        return json(200, { content: 'a\nb\nc', status: 'success', output: 'a\nb\nc' });
+      },
+      async calls => {
+        const p = readyRunner();
+        const reader = p.createTextReader('a1');
+        const results = await Promise.all(
+          ['x', 'y'].map(path => executeTool('read_file', [path, '2', '2'], null, p, 'a1', reader))
+        );
+        assert.deepEqual(
+          results.map(r => r.result),
+          ['     2\tb', '     2\tb']
+        );
+        assert.deepEqual(
+          calls.slice(1).map(c => new URL(c.url).pathname),
+          Array(2).fill(native ? '/fs/read' : '/exec-shell')
+        );
+        if (native) assert.deepEqual(calls[1].body, { path: 'x' });
+      }
+    );
+  }
+});
+
+test('one tool batch preserves permissions, errors and write barriers, retrying only large files', async () => {
+  const { toolsMethods } = await import('../agentManager/tools.js');
+  const p = readyRunner();
+  const manager = {
+    agents: new Map([
+      [
+        'a1',
+        {
+          id: 'a1',
+          project: 'org/repo',
+          name: 'Sandbox',
+          toolHooks: {
+            enabled: true,
+            rules: [
+              {
+                id: 'block',
+                enabled: true,
+                name: 'deny',
+                action: 'block',
+                pattern: 'secret',
+                tools: ['read_file'],
+              },
+            ],
+          },
+        },
+      ],
+    ]),
+    resolveLlmConfig: () => ({}),
+    executionManager: Object.assign(p, { bindAgent: () => {}, ensureProject: async () => {} }),
+    scheduleCodeIndexUpdate: () => {},
+    _emit: () => {},
+  };
+  const read = (path: string) => ({
+    id: path,
+    name: 'read_file',
+    arguments: { path, start_line: 3, end_line: 3 },
+  });
+  const calls = [
+    read('a'),
+    read('secret'),
+    read('private'),
+    read('big'),
+    { id: 'write', name: 'write_file', arguments: { path: 'b', content: 'written' } },
+    read('b'),
+    read('c'),
+  ];
+  const line = (content: string) => ({ ok: true, content, total_lines: 3 });
+  await withFetch(
+    (url, body) => {
+      if (url.endsWith('/health')) return healthWithLines();
+      if (url.endsWith('/fs/write')) return json(200, { ok: true });
+      if (url.endsWith('/fs/read')) return json(200, line('big'));
+      const results =
+        Array.isArray(body?.reads) && body.reads.length === 3
+          ? [
+              line('a'),
+              { ok: false, error: { code: 'PATH_FORBIDDEN', message: 'private' } },
+              { ok: false, error: { code: 'TOO_LARGE' } },
+            ]
+          : [line('written'), line('c')];
+      return json(200, { results });
+    },
+    async sent => {
+      const results = await toolsMethods._processToolCalls.call(manager, 'a1', calls, null);
+      assert.deepEqual(
+        results.map(r => r.toolCallId),
+        calls.map(c => c.id)
+      );
+      assert.deepEqual(
+        results.map(r => r.success),
+        [true, false, false, true, true, true, true]
+      );
+      assert.match(results[2].error, /PATH_FORBIDDEN/);
+      assert.equal(results[3].result, '     3\tbig');
+      assert.equal(results[5].result, '     3\twritten');
+      assert.deepEqual(
+        sent.map(c => new URL(c.url).pathname),
+        ['/health', '/fs/read-many', '/fs/read', '/fs/write', '/fs/read-many']
+      );
+      assert.deepEqual(
+        sent[1].body?.reads,
+        ['a', 'private', 'big'].map(path => read(path).arguments)
+      );
+      assert.deepEqual(sent[2].body, read('big').arguments);
+      assert.deepEqual(
+        sent[4].body?.reads,
+        ['b', 'c'].map(path => read(path).arguments)
+      );
+    }
+  );
+});
+
+test('batch size is capped, and a denied batch never falls back to shell', async () => {
+  await withFetch(
+    url =>
+      url.endsWith('/health')
+        ? healthWithLines()
+        : json(403, { ok: false, error: { code: 'PERMISSION_DENIED', message: 'denied' } }),
+    async calls => {
+      const reader = readyRunner().createTextReader('a1');
+      const results = await Promise.allSettled(
+        Array.from({ length: 8 }, (_, i) => reader({ path: String(i), start_line: 1 }))
+      );
+      assert.ok(
+        results.every(
+          r =>
+            r.status === 'rejected' &&
+            r.reason instanceof FsError &&
+            r.reason.code === 'PERMISSION_DENIED'
+        )
+      );
+      assert.deepEqual(
+        calls.slice(1).map(c => (Array.isArray(c.body?.reads) ? c.body.reads.length : 0)),
+        [6, 2]
+      );
+    }
+  );
+});
+
+test('rolling downgrade retries a missing batch route via plain fs/v1 reads', async () => {
+  await withFetch(
+    url => {
+      if (url.endsWith('/health')) return healthWithLines();
+      if (url.endsWith('/fs/read-many')) return new Response('Not Found', { status: 404 });
+      return json(200, { content: 'one\ntwo' });
+    },
+    async calls => {
+      const p = readyRunner();
+      const reader = p.createTextReader('a1');
+      const results = await Promise.all(
+        ['x', 'y'].map(path => executeTool('read_file', [path, '2'], null, p, 'a1', reader))
+      );
+      assert.deepEqual(
+        results.map(r => r.result),
+        ['     2\ttwo', '     2\ttwo']
+      );
+      assert.deepEqual(
+        calls.slice(2).map(c => c.body),
+        [{ path: 'x' }, { path: 'y' }]
+      );
+    }
+  );
+});
+
+test('a project switch prevents retrying a large batch item against another workspace', async () => {
+  const p = readyRunner();
+  await withFetch(
+    url => {
+      if (url.endsWith('/health')) return healthWithLines();
+      p._agents.set('a1', { project: 'org/other', ready: true });
+      return json(200, {
+        results: [
+          { ok: true, content: 'small', total_lines: 1 },
+          { ok: false, error: { code: 'TOO_LARGE' } },
+        ],
+      });
+    },
+    async calls => {
+      const read = p.createTextReader('a1');
+      const small = read({ path: 'small', start_line: 1 });
+      const big = read({ path: 'big', start_line: 1 });
+      await assert.rejects(big, /Project changed/);
+      assert.equal((await small).content, 'small');
+      assert.equal(calls.length, 2);
+    }
   );
 });

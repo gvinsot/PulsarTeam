@@ -140,6 +140,7 @@ def test_fifo_is_not_read(ws):
 def test_access_toggles():
     from routes_fs import _access_denied
     assert _access_denied("read", {"readAccess": False})
+    assert _access_denied("read-many", {"readAccess": False})
     assert _access_denied("grep", {"readAccess": False})
     assert _access_denied("edit", {"readAccess": False})
     assert _access_denied("write", {"readAccess": False}) is None
@@ -147,6 +148,54 @@ def test_access_toggles():
     assert _access_denied("edit", {"writeAccess": False})
     assert _access_denied("read", {"writeAccess": False}) is None
     assert _access_denied("read", {}) is None
+
+
+@pytest.mark.parametrize("text,start,end,expected,total", [
+    ("", 1, 500, "", 0),
+    ("a\n\nb\n", 2, 2, "\n", 3),
+    ("a\r\nb\r\n🚀", 2, None, "b\r\n🚀", 3),
+    ("a\nb", 3, 5, "", 2),
+    ("a\nb\n", 2, 50, "b\n", 2),
+    ("a\rb\u2028c\nd", 1, 1, "a\rb\u2028c\n", 2),
+])
+def test_read_range_matches_tool_line_semantics(ws, text, start, end, expected, total):
+    (ws / "f").write_bytes(text.encode())
+    res = call(ws, "read", path="f", start_line=start, end_line=end)
+    assert res["content"] == expected
+    assert res["total_lines"] == total
+    assert res["size"] == len(text.encode())
+    assert res["utf16_length"] == len(text.encode("utf-16-le")) // 2
+    full = call(ws, "read", path="f")
+    assert full["content"] == text and "total_lines" not in full
+
+
+def test_read_range_across_buffer_and_utf8_boundaries(ws):
+    # Split an emoji over the first 64 KiB boundary and a line over the next.
+    raw = b"1\n" + b"x" * (65536 - 3) + "🚀\r\n".encode() + b"y" * 70000 + b"\n4\xff"
+    (ws / "f").write_bytes(raw)
+    text = raw.decode("utf-8", errors="replace")
+    for start, end in [(1, 1), (2, 2), (2, 3), (3, None), (4, 4), (5, 6)]:
+        res = call(ws, "read", path="f", start_line=start, end_line=end)
+        assert res["content"] == "".join(text.splitlines(True)[start - 1:end])
+        assert res["total_lines"] == 4
+        assert res["utf16_length"] == len(text.encode("utf-16-le")) // 2
+        assert res["size"] == len(text.encode())
+
+
+def test_read_many_individual_errors_and_limits(ws):
+    (ws / "ok").write_text("one\ntwo")
+    (ws / "large").write_bytes(b"x" * (fs_ops.MAX_BATCH_FILE_BYTES + 1))
+    (ws / "binary").write_bytes(b"ok\n\x00")
+    reads = [{"path": "ok", "start_line": 2}, {"path": "missing"},
+             {"path": "large", "max_bytes": fs_ops.MAX_READ_BYTES},
+             {"path": "binary", "end_line": 1}, {"path": "ok", "start_line": 0},
+             {"path": "ok", "end_line": 1}]
+    results = call(ws, "read-many", reads=reads)["results"]
+    assert results[0]["content"] == "two" and results[-1]["content"] == "one\n"
+    assert [code(r) for r in results[1:-1]] == [
+        "NOT_FOUND", "TOO_LARGE", "BINARY", "INVALID_ARGUMENT"]
+    assert code(call(ws, "read-many", reads=reads + [{}])) == "INVALID_ARGUMENT"
+    assert call(ws, "read", path="large", start_line=1)["ok"]
 
 
 # ── Typed errors ─────────────────────────────────────────────────────────────
@@ -389,7 +438,30 @@ async def _exercise_routes(httpx, app, routes_fs, ws, h, monkeypatch):
 
 
 async def _assert_routes(client, routes_fs, ws, h, monkeypatch):
-    assert routes_fs.FS_CAPABILITY in (await client.get("/health")).json()["capabilities"]
+    caps = (await client.get("/health")).json()["capabilities"]
+    assert routes_fs.FS_CAPABILITY in caps and routes_fs.FS_READ_LINES_CAPABILITY in caps
+    line = "x" * 63 + "\n"
+    (ws / "large").write_text(line * 32768)
+    r = await client.post("/fs/read", json={"path": "large", "start_line": 101,
+                                            "end_line": 150}, headers=h)
+    assert r.json()["content"] == line * 50 and r.json()["total_lines"] == 32768
+    assert len(r.content) < 4096
+
+    (ws / "private").write_text("secret")
+    (ws / "link").symlink_to(ws / "private")
+    (ws / "public").write_text("1\n2\n3")
+    reads = [{"path": "private"}, {"path": "public", "start_line": 2, "end_line": 2},
+             {"path": "link"}, {"path": "../secret.txt"}]
+    restricted = {**h, "X-Agent-Permissions": '{"filesystem":{"restrictedPaths":["private"]}}'}
+    r = await client.post("/fs/read-many", json={"reads": reads}, headers=restricted)
+    rows = r.json()["results"]
+    assert rows[1]["content"] == "2\n" and rows[1]["total_lines"] == 3
+    assert all(code(rows[i]) == "PATH_FORBIDDEN" for i in (0, 2, 3))
+    denied = {**h, "X-Agent-Id": "agent-read-denied", "X-Agent-Permissions": '{"filesystem":{"readAccess":false}}'}
+    r = await client.post("/fs/read-many", json={"reads": reads}, headers=denied)
+    assert r.status_code == 403 and code(r.json()) == "PERMISSION_DENIED"
+    r = await client.post("/fs/read-many", json={"reads": reads * 2}, headers=h)
+    assert r.status_code == 422
     r = await client.post("/fs/write", json={"path": "a b/'q'.txt", "content": "x"}, headers=h)
     assert r.status_code == 200 and r.json()["ok"]
     r = await client.post("/fs/read", json={"path": "../../etc/passwd"}, headers=h)

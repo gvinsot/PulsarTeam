@@ -13,6 +13,9 @@ import {
   type BackgroundCommandOutput,
   type BackgroundCommandStatus,
   type TaskFileRef,
+  type TextRead,
+  type TextReadResult,
+  type TextReader,
   type SearchFilesOptions,
   type SearchFilesResult,
   type GlobOptions,
@@ -70,6 +73,16 @@ const ENSURE_PROJECT_TTL_MS = 60_000;
  * `sh` commands it used to build. `RUNNER_NATIVE_FS=0` forces the fallback.
  */
 export const FS_CAPABILITY = 'fs/v1';
+export const FS_READ_LINES_CAPABILITY = 'fs/read-lines/v1';
+const MAX_BATCH_READS = 6;
+
+interface PendingRead {
+  request: TextRead;
+  resolve: (value: TextReadResult | Promise<TextReadResult>) => void;
+  reject: (error: unknown) => void;
+}
+
+type ReadManyItem = ({ ok: true } & TextReadResult) | ({ ok: false } & FsErrorBody);
 /** How long a /health capability probe is trusted (runners get redeployed). */
 const FS_PROBE_TTL_MS = 5 * 60_000;
 /** A failed probe (runner unreachable) is retried sooner. */
@@ -200,7 +213,7 @@ export class RunnerExecutionProvider extends ExecutionProvider {
    *  /projects/ensure so frequent primary-only ensures don't wipe them. */
   secondaryRepos: Map<string, SecondaryRepo[]>;
   /** Cached /health capability probe for the native file API. */
-  _fsSupport: { value: boolean; expiresAt: number } | null = null;
+  _fsSupport: { value: boolean; readLines?: boolean; expiresAt: number } | null = null;
   _fsProbe: Promise<boolean> | null = null;
 
   constructor(options: RunnerOptions = {}) {
@@ -632,6 +645,79 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     return stdout;
   }
 
+  /** Group only synchronous submissions from the same read-only tool batch.
+   * Never keep a queue on the provider shared by agents or across writes. */
+  createTextReader(agentId: string): TextReader {
+    let pending: PendingRead[] = [];
+    return request =>
+      new Promise((resolve, reject) => {
+        if (pending.length === MAX_BATCH_READS) pending = [];
+        const group = pending;
+        group.push({ request, resolve, reject });
+        if (group.length === 1) {
+          const project = this.getProject(agentId);
+          queueMicrotask(() => {
+            if (pending === group) pending = [];
+            this.dispatchReads(agentId, project, group).catch(error => {
+              for (const read of group) read.reject(error);
+            });
+          });
+        }
+      });
+  }
+
+  private async dispatchReads(
+    agentId: string,
+    project: string | null,
+    group: PendingRead[]
+  ): Promise<void> {
+    const checkProject = () => {
+      if (this.getProject(agentId) !== project) {
+        throw new FsError('NO_WORKSPACE', 'Project changed during file read');
+      }
+    };
+    const ranged = (await this._fsAvailable()) && this._fsSupport?.readLines;
+    checkProject();
+    const single = async (request: TextRead): Promise<TextReadResult> => {
+      checkProject();
+      if (ranged && this._fsSupport?.readLines) {
+        const result = await this._fs<TextReadResult>(agentId, 'read', { ...request });
+        if (result !== FS_FALLBACK) return result;
+        checkProject();
+      }
+      return { content: await this.readFile(agentId, request.path) };
+    };
+
+    const batch =
+      ranged && group.length > 1
+        ? await this._fs<{ results: ReadManyItem[] }>(agentId, 'read-many', {
+            reads: group.map(r => r.request),
+          })
+        : FS_FALLBACK;
+    if (batch === FS_FALLBACK) {
+      for (const read of group) read.resolve(single(read.request));
+      return;
+    }
+    if (!Array.isArray(batch.results) || batch.results.length !== group.length) {
+      throw new FsError('IO_ERROR', 'Invalid read-many response');
+    }
+    batch.results.forEach((item, index) => {
+      const read = group[index];
+      if (item.ok) {
+        read.resolve(item);
+      } else if (item.error?.code === 'TOO_LARGE') {
+        // The helper caps each batch member at 64 KiB. Only this file
+        // needs a separate ranged request with the normal file size limit.
+        read.resolve(single(read.request));
+      } else {
+        const { code, message, ...details } = item.error ?? {};
+        read.reject(
+          new FsError(isFsErrorCode(code) ? code : 'IO_ERROR', String(message ?? code), details)
+        );
+      }
+    });
+  }
+
   async readFileBase64(agentId: string, filePath: string): Promise<string> {
     const res = await this._fs<FsReadResponse>(agentId, 'read', {
       path: filePath,
@@ -975,7 +1061,8 @@ export class RunnerExecutionProvider extends ExecutionProvider {
               ? (body as { capabilities?: unknown }).capabilities
               : null;
           const value = Array.isArray(caps) && caps.includes(FS_CAPABILITY);
-          this._fsSupport = { value, expiresAt: Date.now() + FS_PROBE_TTL_MS };
+          const readLines = value && caps.includes(FS_READ_LINES_CAPABILITY);
+          this._fsSupport = { value, readLines, expiresAt: Date.now() + FS_PROBE_TTL_MS };
           return value;
         } catch {
           this._fsSupport = { value: false, expiresAt: Date.now() + FS_PROBE_ERROR_TTL_MS };
@@ -995,7 +1082,7 @@ export class RunnerExecutionProvider extends ExecutionProvider {
    */
   async _fs<T = unknown>(
     agentId: string,
-    op: 'read' | 'write' | 'edit' | 'list' | 'glob' | 'grep',
+    op: 'read' | 'read-many' | 'write' | 'edit' | 'list' | 'glob' | 'grep',
     body: Record<string, unknown>
   ): Promise<T | FsFallback> {
     if (!(await this._fsAvailable())) return FS_FALLBACK;
@@ -1021,7 +1108,8 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     if (!res.ok) {
       if (res.status === 404 || res.status === 405) {
         // Route missing: the runner was swapped for an older image.
-        this._fsSupport = { value: false, expiresAt: Date.now() + FS_PROBE_TTL_MS };
+        // A rolling downgrade can remove read-many while retaining fs/v1.
+        this._fsSupport = { value: op === 'read-many', expiresAt: Date.now() + FS_PROBE_TTL_MS };
         return FS_FALLBACK;
       }
       throw new Error(`fs/${op} failed (${res.status})${text ? `: ${text.slice(0, 200)}` : ''}`);

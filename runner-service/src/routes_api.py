@@ -241,8 +241,9 @@ async def health_check():
     health = BACKEND.health()
     if isinstance(health, dict):
         # The API switches its file tools to /fs/* when it sees FS_CAPABILITY.
-        from routes_fs import FS_CAPABILITY
-        health = {**health, "capabilities": [*health.get("capabilities", []), FS_CAPABILITY]}
+        from routes_fs import FS_CAPABILITY, FS_READ_LINES_CAPABILITY
+        health = {**health, "capabilities": [*health.get("capabilities", []),
+                                           FS_CAPABILITY, FS_READ_LINES_CAPABILITY]}
     return health
 
 
