@@ -13,7 +13,13 @@ import {
   toolResultContent,
   capToolResultContent,
 } from './nativeToolHistory.js';
-import { capStoredTraceEntry, isLot2Enabled, replayFullResults } from './toolTraceDigest.js';
+import {
+  capStoredTraceEntry,
+  isLot2Enabled,
+  replayFullResults,
+  type TraceEntryLike,
+} from './toolTraceDigest.js';
+import { inLoopBudget, replaySettings, slideToolResults } from './inLoopBudget.js';
 // ─── Chat: sendMessage, _cleanMarkdown, _buildSystemPrompt, _assembleMessages,
 //     _streamAndContinue, _processPostResponseActions ──
 import { createProvider } from '../llmProviders.js';
@@ -34,7 +40,12 @@ import { NATIVE_TOOL_DEFINITIONS, type NativeToolCall } from '../nativeTools.js'
 import { LoopGuard, resolveMaxToolRounds, type LoopObservation } from './loopGuard.js';
 
 type LoopResult = LoopObservation['result'];
-import { LoopMetricsRecorder, toolCallMetric, type LoopTurnMetrics } from './loopMetrics.js';
+import {
+  activeLoopLots,
+  LoopMetricsRecorder,
+  toolCallMetric,
+  type LoopTurnMetrics,
+} from './loopMetrics.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
 import { getGitHubCredentialsForAgent } from '../../routes/github.js';
 import { simplifyMcpSchema } from './helpers.js';
@@ -335,7 +346,12 @@ export const chatMethods = {
     // served for a task, written in `finally` so failed turns count too.
     const loopMetrics =
       activeTaskId && !isCliRunner(agent)
-        ? new LoopMetricsRecorder(agent, /^\s*\[SYSTEM REMINDER\]/.test(userMessage || ''))
+        ? new LoopMetricsRecorder(
+            agent,
+            /^\s*\[SYSTEM REMINDER\]/.test(userMessage || ''),
+            activeLoopLots(),
+            replaySettings()
+          )
         : null;
     let loopOutcome: LoopTurnMetrics['outcome'] = 'error';
 
@@ -372,6 +388,10 @@ export const chatMethods = {
       // Same call / same error ×3 → re-framing message; more → end the turn (loopGuard.ts).
       const loopGuard = new LoopGuard();
       let loopStopped = false;
+      // Lot 2, long loops: sliding budget on the results resent each round
+      // (inLoopBudget.ts). null = off, every result stays in full.
+      const slidingBudget = inLoopBudget();
+      const traceById = new Map<string, TraceEntryLike>();
       while (!isCliRunner(agent) && streamResult.toolCalls.length > 0) {
         nativeToolRound++;
         loopMetrics?.recordToolRound();
@@ -556,6 +576,16 @@ export const chatMethods = {
             streamCallback?.(fallback);
           }
           break;
+        }
+
+        if (slidingBudget) {
+          for (const entry of nativeToolTrace) if (entry?.id) traceById.set(entry.id, entry);
+          const slid = slideToolResults(messages, slidingBudget, traceById);
+          if (slid.digested > 0) {
+            console.log(
+              `🧹 [Tools] "${agent.name}" round ${nativeToolRound}: ${slid.digested} older result(s) digested, ${slid.charsSaved} chars saved`
+            );
+          }
         }
 
         streamResult = await this._streamAndContinue(

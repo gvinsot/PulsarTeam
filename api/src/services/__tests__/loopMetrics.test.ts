@@ -6,6 +6,7 @@ import {
   aggregateLoopMetrics,
   LoopMetricsRecorder,
   LOOP_METRICS_TYPE,
+  loopMetricsGroupKey,
   MAX_CALL_RECORDS_PER_TURN,
   summarizeLoopMetrics,
   toolCallMetric,
@@ -116,6 +117,27 @@ test('aggregateLoopMetrics splits baseline from lot runs', () => {
   assert.equal(agg.byLots['lots:1+2'].avgTurnsPerTask, 2);
   assert.equal(agg.toolErrorRate, 0.5);
   assert.equal(aggregateLoopMetrics([[{ status: 'done' }]]), null);
+});
+
+test('replay settings split byLots so each K / in-loop setting is compared alone', () => {
+  const rec = new LoopMetricsRecorder(agent, false, [2], { full: 8, inLoop: 8 });
+  assert.deepEqual(rec.entry('ok').replay, { full: 8, inLoop: 8 });
+  assert.equal(new LoopMetricsRecorder(agent, false, []).entry('ok').replay, undefined);
+  assert.equal(loopMetricsGroupKey({ lots: [] }), 'baseline');
+  assert.equal(loopMetricsGroupKey({ lots: [1, 2] }), 'lots:1+2');
+  assert.equal(
+    loopMetricsGroupKey({ lots: [1, 2], replay: { full: 8, inLoop: null } }),
+    'lots:1+2 k=8 loop=off'
+  );
+  const agg = aggregateLoopMetrics([
+    [turn({ lots: [1, 2], replay: { full: 8, inLoop: null } })],
+    [turn({ lots: [1, 2], replay: { full: 8, inLoop: 8 } })],
+  ]);
+  assert.ok(agg);
+  assert.deepEqual(Object.keys(agg.byLots).sort(), [
+    'lots:1+2 k=8 loop=8',
+    'lots:1+2 k=8 loop=off',
+  ]);
 });
 
 test('sendMessage records one loop-metrics entry per native task turn', async () => {

@@ -116,6 +116,85 @@ concernés : `isCliRunner(agent)` continue de court-circuiter la boucle native.
    dans le résumé mécanique (« Last tool results: ») et plafonne les traces
    conservées. `_estimateTokens` compte les arguments des `toolCalls` rejoués.
 
+6 bis. **Budget glissant dans un même message** (évaluation du 2026-12-19).
+   - *Configuration effective* : `AGENT_LOOP_V2_LOT2` est vide par défaut dans
+     `devops/docker-compose.swarm.yml` et `.env.example`. Le lot 2 est donc
+     **inactif** en production, et `AGENT_LOOP_REPLAY_FULL_RESULTS=8` n'est pas
+     lu. Les 30 jours de logs ne contiennent aucun digest.
+   - *Angle mort du lot 2* : `replayNativeToolHistory` réduit l'historique rejoué
+     au message **suivant** (rappel, reprise). Dans un même message, la boucle de
+     `chat.ts` renvoie à chacun de ses 40 appels possibles tous les résultats des
+     tours précédents. L'entrée croît donc de façon quadratique. Une fois la
+     fenêtre pleine, `_truncateMessagesToFit` coupe **en place** les plus gros
+     messages, y compris le dernier résultat. C'est une troncature aveugle, sans
+     digest.
+   - *Livré (opt-in)* : `agentManager/inLoopBudget.ts › slideToolResults`, flag
+     `AGENT_LOOP_INLOOP_FULL_RESULTS=N`. Il exige `AGENT_LOOP_V2_LOT2` ; vide =
+     désactivé. Avant chaque relance de la boucle :
+     - les N derniers résultats restent en entier ;
+     - le dernier échec (`toolError` ou `exit_code ≠ 0`) reste aussi en entier ;
+     - les plus anciens deviennent `[older result, output not kept] <digest>`, et
+       les arguments de leurs appels sont coupés à 200 caractères ;
+     - les ids et les paires appel/résultat ne changent pas.
+
+     Le passage se fait par lots (hystérésis `AGENT_LOOP_INLOOP_SLACK`, = N par
+     défaut). Il ne réécrit le prompt qu'une fois N + slack résultats pleins.
+     Le préfixe reste donc identique pendant `slack` tours, ce qui garde utile le
+     cache de préfixe des providers (vLLM APC, caches automatiques
+     OpenAI/Anthropic). La trace stockée (`nativeToolTrace`) n'est pas modifiée.
+   - *Mesure* : chaque entrée `loop-metrics` porte `replay: {full, inLoop}`
+     quand le lot 2 est actif. `byLots` sépare alors les réglages
+     (`lots:2 k=8 loop=off`, `lots:2 k=8 loop=8`). Les entrées sans `replay`
+     gardent leur clé (`baseline`, `lots:1+2`).
+   - *Banc hors ligne* : `api/scripts/replay-budget-bench.ts`
+     (`node --import tsx scripts/replay-budget-bench.ts`). Il rejoue 87 tours
+     natifs réels à travers le code de `chat.ts` (fichier
+     `scripts/fixtures/replay-workload.json`, tailles de résultats issues des
+     logs de production du 2026-11-19 au 2026-12-19, anonymisées). Les tours
+     consécutifs d'un même agent sont chaînés (rappels, reprises). On mesure les
+     tokens d'entrée (caractères / 3), cumulés sur 789 appels modèle, avec le
+     même modèle et la même fenêtre de 131k :
+
+     | réglage | tokens d'entrée | tours ≥ 20 rounds | pic | troncatures aveugles | rejoué en début de message |
+     |---|---|---|---|---|---|
+     | base (lot 2 inactif) | 35,1 M | 22,4 M | 116k | 146 | 1,71 M |
+     | lot 2, K=8 | −41 % | −41 % | 114k | 27 | −70 % |
+     | lot 2, K=4 | −45 % | −44 % | 114k | 26 | −75 % |
+     | lot 2, K=8, boucle 12/12 | −55 % | −61 % | 92k | 0 | −70 % |
+     | **lot 2, K=8, boucle 8/8** | **−61 %** | **−67 %** | 92k | **0** | −70 % |
+     | lot 2, K=8, boucle 4/4 | −68 % | −74 % | 60k | 0 | −70 % |
+
+     Sur l'historique synthétique de 24 résultats (lectures et `npm test` de
+     3 000 caractères), K=8 rejoue 62 % de texte en moins. Le chiffre de 66 %
+     avait été obtenu avec un contenu différent.
+   - *Relectures* : les tests `nativeToolReplay.test.ts` simulent un modèle qui
+     relit tout fichier absent de la conversation. Aucune relecture n'a lieu,
+     après un rappel (K=2), lors d'une reprise de deux tours interrompus
+     (24 résultats, K=8) ou dans une boucle de 31 tours (boucle 4/4). Le digest
+     garde le chemin et la plage de lignes. Les mêmes tests vérifient le
+     pairing pour Anthropic, OpenAI Chat et Responses, et vLLM.
+   - *Non mesuré hors ligne* : la durée de bout en bout et le taux de réussite
+     demandent des exécutions réelles. Le banc n'appelle aucun modèle. Le temps
+     de prefill suit les tokens d'entrée, qui servent donc d'indicateur
+     indirect. Protocole : activer le réglage recommandé, laisser tourner les
+     mêmes boards/dépôts avec le même modèle, puis comparer dans
+     `GET /api/agents/tasks/stats` → `loopMetrics.byLots` les groupes
+     `baseline` et `lots:2 k=8 loop=8` : tokens d'entrée, `durationMs`,
+     rappels, `toolBudgetHits` et taux d'erreur.
+   - **Réglage recommandé** : `AGENT_LOOP_V2_LOT2=true`,
+     `AGENT_LOOP_REPLAY_FULL_RESULTS=8`, `AGENT_LOOP_INLOOP_FULL_RESULTS=8`
+     (slack par défaut, 8). Le réglage 4/4 économise plus, mais il ne garde que
+     4 résultats pleins dans un tour où le modèle lit et modifie plusieurs
+     fichiers. Il est donc plus exposé aux relectures. K=4 entre messages
+     n'apporte que 4 points de plus que K=8.
+   - **Retour arrière** : vider `AGENT_LOOP_INLOOP_FULL_RESULTS` coupe seulement
+     le budget glissant. Vider aussi `AGENT_LOOP_V2_LOT2` rétablit le
+     comportement antérieur : rejeu complet, pas de plafond à l'enregistrement.
+     Dans les deux cas, il suffit de redéployer la stack ; aucune migration
+     n'est nécessaire. Les traces déjà enregistrées sous le lot 2 restent
+     plafonnées à 20 000 caractères par résultat. C'est sans effet pratique, car
+     ce plafond est sous la limite par résultat (~47k caractères pour 131k).
+
 ### Lot 3 — Efficacité de la boucle (P7, P8, P9, P10 partiel)
 
 7. **`search_files` v2** : `rg` en priorité, repli sur `grep`, avec les paramètres

@@ -70,6 +70,9 @@ services:
       # last K tool results in full, older ones as digests. Off when empty.
       - AGENT_LOOP_V2_LOT2=${AGENT_LOOP_V2_LOT2:-}
       - AGENT_LOOP_REPLAY_FULL_RESULTS=${AGENT_LOOP_REPLAY_FULL_RESULTS:-8}
+      # Sliding budget inside one message (long loops). Off when empty.
+      - AGENT_LOOP_INLOOP_FULL_RESULTS=${AGENT_LOOP_INLOOP_FULL_RESULTS:-}
+      - AGENT_LOOP_INLOOP_SLACK=${AGENT_LOOP_INLOOP_SLACK:-}
       # `insert` API key the public contact form creates its tasks with (the key's
       # board receives them). Docker secret → /run/secrets/HOME_FORM_KEY.
       - HOME_FORM_KEY=${HOME_FORM_KEY:-}

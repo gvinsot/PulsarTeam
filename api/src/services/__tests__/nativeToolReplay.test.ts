@@ -5,7 +5,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AgentManager } from '../agentManager.js';
 import { ClaudeProvider, OpenAIProvider, VLLMProvider } from '../llmProviders.js';
-import { ensureToolPairing, replayNativeToolHistory } from '../agentManager/nativeToolHistory.js';
+import {
+  ensureToolPairing,
+  interruptedWorkflowHistory,
+  replayNativeToolHistory,
+} from '../agentManager/nativeToolHistory.js';
+import { inLoopBudget, replaySettings, slideToolResults } from '../agentManager/inLoopBudget.js';
 import {
   capStoredTraceEntry,
   DEFAULT_REPLAY_FULL_RESULTS,
@@ -556,4 +561,272 @@ test('scenario: after a reminder the agent sees what it read and does not read i
   assert.match(tools[2], /package\.json/);
   assert.match(tools[3], /"exit_code":1.*FAIL sum\.test\.ts/s);
   await serializeEverywhere(replayed);
+});
+
+// ─── Lot 2, long loops: sliding budget inside one message (inLoopBudget.ts) ─
+
+type LoopMsg = Record<string, unknown> & { role: string; content?: unknown };
+
+/** One in-loop round as chat.ts appends it: assistant{toolCalls} + tool results. */
+function loopRound(ids: string[], body: (id: string) => string, failed = false): LoopMsg[] {
+  return [
+    {
+      role: 'assistant',
+      content: '',
+      toolCalls: ids.map(id => ({
+        id,
+        name: 'write_file',
+        arguments: { path: `src/${id}.ts`, content: 'c'.repeat(5_000) },
+      })),
+    },
+    ...ids.map(id => ({ role: 'tool', toolCallId: id, toolError: failed, content: body(id) })),
+  ];
+}
+
+function loopMessages(rounds: number): LoopMsg[] {
+  const out: LoopMsg[] = [
+    { role: 'system', content: 'You fix bugs.' },
+    { role: 'user', content: 'Fix it' },
+  ];
+  for (let r = 0; r < rounds; r++) {
+    out.push(
+      ...loopRound([`toolu_${r}`], id =>
+        JSON.stringify({ success: true, result: `${id} ${'x'.repeat(3_000)}`, error: null })
+      )
+    );
+  }
+  return out;
+}
+
+test('inLoopBudget is off unless Lot 2 and AGENT_LOOP_INLOOP_FULL_RESULTS are set', () => {
+  assert.equal(inLoopBudget({}), null);
+  assert.equal(inLoopBudget({ AGENT_LOOP_INLOOP_FULL_RESULTS: '8' }), null);
+  assert.equal(inLoopBudget({ AGENT_LOOP_V2_LOT2: 'true' }), null);
+  assert.equal(
+    inLoopBudget({ AGENT_LOOP_V2_LOT2: 'true', AGENT_LOOP_INLOOP_FULL_RESULTS: 'x' }),
+    null
+  );
+  assert.deepEqual(
+    inLoopBudget({ AGENT_LOOP_V2_LOT2: 'true', AGENT_LOOP_INLOOP_FULL_RESULTS: '8' }),
+    { keepFull: 8, slack: 8 }
+  );
+  assert.deepEqual(
+    inLoopBudget({
+      AGENT_LOOP_V2_LOT2: 'true',
+      AGENT_LOOP_INLOOP_FULL_RESULTS: '0',
+      AGENT_LOOP_INLOOP_SLACK: '0',
+    }),
+    { keepFull: 0, slack: 1 }
+  );
+  assert.equal(replaySettings({}), null);
+  assert.deepEqual(replaySettings({ AGENT_LOOP_V2_LOT2: 'true' }), { full: 8, inLoop: null });
+  assert.deepEqual(
+    replaySettings({ AGENT_LOOP_V2_LOT2: 'true', AGENT_LOOP_INLOOP_FULL_RESULTS: '6' }),
+    { full: 8, inLoop: 6 }
+  );
+});
+
+test('slideToolResults waits for K + slack, then keeps the last K, ids and pairs', async () => {
+  const budget = { keepFull: 4, slack: 4 };
+  const below = loopMessages(8);
+  const before = JSON.stringify(below);
+  assert.deepEqual(slideToolResults(below, budget), { digested: 0, charsSaved: 0 });
+  assert.equal(JSON.stringify(below), before, 'nothing changes within K + slack');
+
+  const messages = loopMessages(9);
+  const originals = messages.slice();
+  const stats = slideToolResults(messages, budget);
+  assert.equal(stats.digested, 5);
+  assert.ok(stats.charsSaved > 5 * 3_000);
+  const tools = messages.filter(m => m.role === 'tool');
+  assert.deepEqual(
+    tools.map(m => m.toolCallId),
+    Array.from({ length: 9 }, (_, i) => `toolu_${i}`),
+    'every id and pair stays'
+  );
+  for (const m of tools.slice(0, 5)) {
+    assert.match(
+      String(m.content),
+      /^\[older result, output not kept\] write_file src\/toolu_\d\.ts ✓$/
+    );
+  }
+  for (const m of tools.slice(5)) assert.match(String(m.content), /x{3000}/);
+  // Digested calls keep id/name, their long arguments are cut; recent ones are intact.
+  const calls = messages.filter(m => m.role === 'assistant').map(m => (m.toolCalls as any[])[0]);
+  assert.ok(calls[0].arguments.content.length <= 200);
+  assert.equal(calls[8].arguments.content.length, 5_000);
+  // Input objects are never mutated (they may be shared with the stored trace).
+  assert.match(String(originals[3].content), /x{3000}/);
+  assert.equal((originals[2].toolCalls as any[])[0].arguments.content.length, 5_000);
+  // Already-digested results are not counted again: next pass only after K + slack new ones.
+  assert.equal(slideToolResults(messages, budget).digested, 0);
+  assert.deepEqual(ensureToolPairing(messages as Msg[]), messages);
+  await serializeEverywhere(messages as Msg[]);
+});
+
+test('slideToolResults keeps the latest error in full and digests with the stored trace', () => {
+  const messages = loopMessages(2);
+  messages.push(
+    ...loopRound(
+      ['cmd_1'],
+      () =>
+        JSON.stringify({
+          success: false,
+          exit_code: 2,
+          result: 'FAIL sum.test.ts\n' + 'e'.repeat(2_000),
+          error: 'Command failed',
+        }),
+      true
+    )
+  );
+  for (let r = 0; r < 6; r++) {
+    messages.push(
+      ...loopRound([`later_${r}`], id => JSON.stringify({ success: true, result: id }))
+    );
+  }
+  const traces = new Map<string, TraceEntryLike>([
+    ['toolu_0', readTrace('toolu_0', 'src/sum.ts', 40) as TraceEntryLike],
+  ]);
+  slideToolResults(messages, { keepFull: 2, slack: 2 }, traces);
+  const byId = new Map(messages.filter(m => m.role === 'tool').map(m => [m.toolCallId, m]));
+  assert.equal(
+    byId.get('toolu_0')?.content,
+    '[older result, output not kept] read_file src/sum.ts L1-40 ✓',
+    'stored trace gives the precise digest'
+  );
+  assert.match(String(byId.get('cmd_1')?.content), /FAIL sum\.test\.ts/, 'latest error kept');
+  assert.match(String(byId.get('later_0')?.content), /^\[older result/);
+  assert.equal(byId.get('later_5')?.content, JSON.stringify({ success: true, result: 'later_5' }));
+
+  // Once a newer failure exists, the older one is digested with its exit code.
+  messages.push(
+    ...loopRound(
+      ['cmd_2'],
+      () => JSON.stringify({ success: false, exit_code: 1, result: '', error: 'boom' }),
+      true
+    )
+  );
+  for (let r = 0; r < 4; r++) {
+    messages.push(...loopRound([`last_${r}`], id => JSON.stringify({ success: true, result: id })));
+  }
+  slideToolResults(messages, { keepFull: 2, slack: 2 });
+  const after = new Map(messages.filter(m => m.role === 'tool').map(m => [m.toolCallId, m]));
+  assert.match(String(after.get('cmd_1')?.content), /^\[older result.*exit=2 ✗ Command failed$/);
+  assert.match(String(after.get('cmd_2')?.content), /boom/);
+});
+
+test('resume: interrupted turns replay with K, latest results full, ids intact', () => {
+  const meta = { taskId: 't1', mode: 'execute', currentStatus: 'execute' };
+  const turn = (from: number): Msg => ({
+    role: 'assistant',
+    content: 'partial report',
+    taskId: 't1',
+    workflowMode: 'execute',
+    workflowStatus: 'execute',
+    interruption: 'tool-budget',
+    nativeToolTrace: Array.from({ length: 12 }, (_, i) =>
+      readTrace(`toolu_${from + i}`, `src/f${from + i}.ts`)
+    ),
+  });
+  const stored: Msg[] = [{ role: 'user', content: 'do it' }, turn(0), turn(12)];
+  const resumed = interruptedWorkflowHistory(stored as any, meta);
+  assert.equal(resumed.length, 2);
+  const replay = replayNativeToolHistory(
+    [...resumed, { role: 'user', content: 'Continue' }] as Msg[],
+    131072,
+    { fullResults: 8 }
+  );
+  const tools = replay.filter(m => m.role === 'tool');
+  assert.equal(tools.length, 24);
+  assert.deepEqual(
+    tools.map(m => m.toolCallId),
+    Array.from({ length: 24 }, (_, i) => `toolu_${i}`)
+  );
+  assert.equal(tools.filter(m => String(m.content).startsWith('[older result')).length, 16);
+  assert.ok(tools.slice(16).every(m => /line 3/.test(String(m.content))));
+});
+
+test('long loop: the sliding budget bounds the prompt and nothing is read twice', async t => {
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of [
+      'AGENT_LOOP_V2_LOT2',
+      'AGENT_LOOP_REPLAY_FULL_RESULTS',
+      'AGENT_LOOP_INLOOP_FULL_RESULTS',
+    ]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  const files = Array.from({ length: 30 }, (_, i) => `src/m${i}.ts`);
+
+  async function run(env: Record<string, string>) {
+    for (const key of ['AGENT_LOOP_V2_LOT2', 'AGENT_LOOP_INLOOP_FULL_RESULTS'])
+      delete process.env[key];
+    Object.assign(process.env, env);
+    const { manager, agent } = await setup();
+    const executed: string[] = [];
+    manager._processToolCalls = async (_id: string, tools: any[]) =>
+      tools.map(tool => {
+        executed.push(`${tool.name} ${tool.arguments.path ?? tool.arguments.command}`);
+        return tool.name === 'read_file'
+          ? {
+              toolCallId: tool.id,
+              success: true,
+              result: `${tool.arguments.path}:\n${numbered(1, 200)}`,
+            }
+          : {
+              toolCallId: tool.id,
+              success: true,
+              result: 'FAIL m3.test.ts',
+              meta: { exitCode: 1 },
+            };
+      });
+    let promptChars = 0;
+    let peak = 0;
+    let lastPrompt: any[] = [];
+    manager._streamAndContinue = async (_a: any, _id: string, messages: any[]) => {
+      const size = JSON.stringify(messages).length;
+      promptChars += size;
+      peak = Math.max(peak, size);
+      lastPrompt = structuredClone(messages);
+      // Reads a file only when the conversation shows no read of it (digest included).
+      const known = new Set<string>();
+      for (const m of messages) {
+        for (const call of m.toolCalls || [])
+          if (call.name === 'read_file') known.add(call.arguments.path);
+      }
+      const n = messages.filter((m: any) => m.role === 'tool').length;
+      if (n === 15) {
+        return response('', [
+          { id: `cmd_${n}`, name: 'run_command', arguments: { command: 'npm test' } },
+        ]);
+      }
+      const next = files.find(path => !known.has(path));
+      if (next)
+        return response('', [{ id: `read_${n}`, name: 'read_file', arguments: { path: next } }]);
+      return response('All modules read; m3 test fails.');
+    };
+    await manager.sendMessage(agent.id, 'Audit every module', () => {});
+    return { executed, promptChars, peak, lastPrompt };
+  }
+
+  const baseline = await run({});
+  const sliding = await run({ AGENT_LOOP_V2_LOT2: 'true', AGENT_LOOP_INLOOP_FULL_RESULTS: '4' });
+  assert.equal(baseline.executed.length, 31);
+  assert.deepEqual(sliding.executed, baseline.executed, 'same calls, no re-read');
+  assert.equal(new Set(sliding.executed).size, 31);
+  assert.ok(
+    sliding.promptChars < baseline.promptChars * 0.5,
+    `cumulative prompt ${sliding.promptChars} vs ${baseline.promptChars}`
+  );
+  assert.ok(sliding.peak < baseline.peak * 0.4, `peak ${sliding.peak} vs ${baseline.peak}`);
+  const tools = sliding.lastPrompt.filter((m: any) => m.role === 'tool');
+  assert.equal(tools.length, 31, 'every call keeps its result');
+  const full = tools.filter((m: any) => !String(m.content).startsWith('[older result'));
+  // K + slack, plus the latest error kept in full (exit=1 with success:true).
+  assert.ok(full.length <= 4 + 4 + 1, `${full.length} full results`);
+  const cmd = tools.find((m: any) => m.toolCallId === 'cmd_15');
+  assert.match(String(cmd.content), /"exit_code":1.*FAIL m3\.test\.ts/s);
+  await serializeEverywhere(sliding.lastPrompt);
 });

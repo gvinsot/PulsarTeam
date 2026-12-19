@@ -80,6 +80,9 @@ export interface LoopTurnMetrics {
   peakToolContextShare: number;
   /** Loop lots enabled (AGENT_LOOP_V2_LOT{n}); [] = baseline. */
   lots: number[];
+  /** Replay settings when Lot 2 is on: K across messages (`full`) and the
+   * in-loop sliding K (`inLoop`, null = off). Absent when Lot 2 is off. */
+  replay?: { full: number; inLoop: number | null };
   /** Re-framing messages injected by the loop guard (loopGuard.ts). Absent on older entries. */
   loopNudges?: number;
   /** The loop guard ended this turn (repetition continued after the warning). */
@@ -222,7 +225,8 @@ export class LoopMetricsRecorder {
   constructor(
     private readonly agent: { id: string; name: string },
     private readonly reminder: boolean,
-    private readonly lots: number[] = activeLoopLots()
+    private readonly lots: number[] = activeLoopLots(),
+    private readonly replay: LoopTurnMetrics['replay'] | null = null
   ) {}
 
   /** One `_streamAndContinue` result, measured against the prompt it was sent. */
@@ -292,6 +296,7 @@ export class LoopMetricsRecorder {
       toolContextShare: round3(this.lastShare),
       peakToolContextShare: round3(this.peakShare),
       lots: this.lots,
+      ...(this.replay ? { replay: this.replay } : {}),
       ...(this.loopNudges > 0 ? { loopNudges: this.loopNudges } : {}),
       ...(this.loopStopped ? { loopStopped: true } : {}),
     };
@@ -454,6 +459,17 @@ function aggregateGroup(summaries: TaskLoopMetrics[]): {
   return { figures, tools };
 }
 
+/** byLots key of one entry: `baseline`, `lots:1+2`, or, when the entry records
+ * its replay settings, `lots:1+2 k=8 loop=8` (`loop=off` without the in-loop
+ * budget), so each replay setting is compared on its own. */
+export function loopMetricsGroupKey(e: Pick<LoopTurnMetrics, 'lots' | 'replay'>): string {
+  if (!Array.isArray(e.lots) || e.lots.length === 0) return 'baseline';
+  const base = `lots:${e.lots.join('+')}`;
+  const r = e.replay;
+  if (!r || typeof r.full !== 'number') return base;
+  return `${base} k=${r.full} loop=${typeof r.inLoop === 'number' ? r.inLoop : 'off'}`;
+}
+
 /** Aggregate the loop metrics of many tasks (tasks without any are skipped). */
 export function aggregateLoopMetrics(histories: Iterable<unknown>): LoopMetricsAggregate | null {
   const all: TaskLoopMetrics[] = [];
@@ -466,7 +482,7 @@ export function aggregateLoopMetrics(histories: Iterable<unknown>): LoopMetricsA
     // counts the turns recorded under it.
     const byKey = new Map<string, LoopTurnMetrics[]>();
     for (const e of entries) {
-      const key = Array.isArray(e.lots) && e.lots.length ? `lots:${e.lots.join('+')}` : 'baseline';
+      const key = loopMetricsGroupKey(e);
       const list = byKey.get(key) ?? [];
       list.push(e);
       byKey.set(key, list);

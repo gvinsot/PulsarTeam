@@ -1,0 +1,1533 @@
+{
+  "source": "production API logs '\ud83d\udd27 [Tools] \u2026 result sizes (chars)', 2026-11-19 \u2192 2026-12-19, anonymized (tool name + chars sent to the model only)",
+  "turns": [
+    { "agent": 0, "rounds": [[["list_my_tasks", 117]], [["list_dir", 542]]] },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 969],
+          ["mcp_call", 1285],
+          ["mcp_call", 1965]
+        ],
+        [
+          ["mcp_call", 659],
+          ["mcp_call", 5780]
+        ]
+      ]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 1739],
+          ["mcp_call", 1493],
+          ["mcp_call", 708]
+        ]
+      ]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 1739],
+          ["mcp_call", 1493]
+        ]
+      ]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 1739],
+          ["mcp_call", 1493]
+        ],
+        [["mcp_call", 583]]
+      ]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 1739],
+          ["mcp_call", 1493]
+        ],
+        [["mcp_call", 444]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["mcp_call", 1344]],
+        [
+          ["mcp_call", 399],
+          ["mcp_call", 1284]
+        ],
+        [["mcp_call", 2342]],
+        [["mcp_call", 1002]],
+        [["run_command", 94]],
+        [["mcp_call", 29300]],
+        [["mcp_call", 1570]]
+      ]
+    },
+    { "agent": 2, "rounds": [[["list_my_tasks", 129]]] },
+    {
+      "agent": 2,
+      "rounds": [
+        [["run_command", 2779]],
+        [["run_command", 2988]],
+        [["read_file", 3740]],
+        [["read_file", 12144]],
+        [["read_file", 104]],
+        [["run_command", 4138]],
+        [["run_command", 5475]],
+        [["run_command", 3157]],
+        [["run_command", 4280]],
+        [["read_file", 11806]],
+        [["read_file", 12029]],
+        [["run_command", 1419]],
+        [["read_file", 12206]],
+        [["read_file", 10678]],
+        [["read_file", 10957]],
+        [["run_command", 2161]],
+        [["run_command", 1673]],
+        [["run_command", 2432]],
+        [["run_command", 6417]],
+        [["run_command", 6315]],
+        [["run_command", 2152]],
+        [["run_command", 6172]],
+        [["run_command", 4230]],
+        [["read_file", 7476]],
+        [["run_command", 10504]],
+        [["run_command", 4733]],
+        [["run_command", 1144]],
+        [["run_command", 3596]],
+        [["run_command", 5909]],
+        [["run_command", 3364]],
+        [["read_file", 7957]],
+        [["run_command", 4837]],
+        [["read_file", 12354]],
+        [["run_command", 6241]],
+        [["run_command", 7593]],
+        [["run_command", 5525]],
+        [["run_command", 1294]],
+        [["run_command", 827]],
+        [["run_command", 5031]],
+        [["run_command", 5793]]
+      ]
+    },
+    { "agent": 3, "rounds": [[["read_file", 54]]] },
+    { "agent": 3, "rounds": [[["read_file", 54]]] },
+    { "agent": 3, "rounds": [[["read_file", 54]]] },
+    { "agent": 3, "rounds": [[["read_file", 54]]] },
+    { "agent": 3, "rounds": [[["run_command", 67]]] },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]]
+      ]
+    },
+    { "agent": 4, "rounds": [[["read_file", 58]], [["read_file", 58]]] },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [[["read_file", 53]], [["read_file", 53]], [["read_file", 53]], [["read_file", 53]]]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    { "agent": 4, "rounds": [[["read_file", 53]], [["read_file", 53]], [["read_file", 53]]] },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    { "agent": 4, "rounds": [[["run_command", 47185]], [["read_file", 53]]] },
+    { "agent": 4, "rounds": [[["read_file", 50]]] },
+    { "agent": 4, "rounds": [[["read_file", 50]]] },
+    { "agent": 4, "rounds": [[["mcp_call", 73]]] },
+    { "agent": 4, "rounds": [[["mcp_call", 73]]] },
+    {
+      "agent": 2,
+      "rounds": [
+        [["mcp_call", 16668]],
+        [["mcp_call", 1493]],
+        [["run_command", 714]],
+        [["mcp_call", 8665]],
+        [["mcp_call", 3234]],
+        [["mcp_call", 1826]],
+        [["mcp_call", 352]],
+        [["mcp_call", 10334]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["mcp_call", 887]],
+        [["mcp_call", 2003]],
+        [["mcp_call", 519]],
+        [["mcp_call", 635]],
+        [["mcp_call", 3785]],
+        [["run_command", 137]],
+        [["run_command", 579]],
+        [["mcp_call", 159]],
+        [["run_command", 406]],
+        [["mcp_call", 1030]],
+        [["run_command", 94]],
+        [["mcp_call", 2010]],
+        [["run_command", 94]],
+        [["mcp_call", 1452]],
+        [["mcp_call", 1493]],
+        [["mcp_call", 2350]],
+        [["run_command", 94]],
+        [["mcp_call", 2235]],
+        [["mcp_call", 3546]],
+        [["mcp_call", 2203]],
+        [["mcp_call", 1493]],
+        [["mcp_call", 1703]],
+        [["mcp_call", 798]],
+        [["mcp_call", 5139]],
+        [["mcp_call", 841]],
+        [["mcp_call", 183]],
+        [["mcp_call", 14918]]
+      ]
+    },
+    { "agent": 3, "rounds": [[["run_command", 67]]] },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 58]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 58]],
+        [["read_file", 58]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]],
+        [["read_file", 59]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 59]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]],
+        [["read_file", 53]]
+      ]
+    },
+    {
+      "agent": 4,
+      "rounds": [[["read_file", 53]], [["read_file", 53]], [["read_file", 53]], [["read_file", 53]]]
+    },
+    {
+      "agent": 4,
+      "rounds": [[["read_file", 53]], [["read_file", 53]], [["read_file", 53]], [["read_file", 53]]]
+    },
+    { "agent": 4, "rounds": [[["read_file", 53]], [["read_file", 53]], [["read_file", 53]]] },
+    { "agent": 4, "rounds": [[["run_command", 47185]]] },
+    { "agent": 4, "rounds": [[["read_file", 50]]] },
+    { "agent": 4, "rounds": [[["read_file", 50]]] },
+    { "agent": 4, "rounds": [[["mcp_call", 73]]] },
+    { "agent": 4, "rounds": [[["mcp_call", 73]]] },
+    { "agent": 3, "rounds": [[["read_file", 54]]] },
+    { "agent": 3, "rounds": [[["read_file", 54]]] },
+    {
+      "agent": 5,
+      "rounds": [
+        [
+          ["list_my_tasks", 423],
+          ["list_projects", 59]
+        ]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [
+          ["list_dir", 324],
+          ["list_dir", 170]
+        ],
+        [
+          ["list_dir", 132],
+          ["read_file", 10303]
+        ],
+        [
+          ["list_dir", 150],
+          ["list_dir", 871],
+          ["list_dir", 1250]
+        ],
+        [
+          ["read_file", 10378],
+          ["read_file", 5245]
+        ],
+        [["read_file", 11786]],
+        [["read_file", 121]],
+        [["run_command", 414]],
+        [["read_file", 299]],
+        [["run_command", 10267]],
+        [["run_command", 7572]],
+        [["run_command", 5277]],
+        [
+          ["run_command", 4465],
+          ["read_file", 12248]
+        ],
+        [["run_command", 3516]],
+        [
+          ["read_file", 6523],
+          ["run_command", 513]
+        ],
+        [
+          ["run_command", 3945],
+          ["run_command", 1134]
+        ],
+        [
+          ["run_command", 290],
+          ["read_file", 8509]
+        ],
+        [
+          ["list_dir", 501],
+          ["run_command", 1298]
+        ],
+        [["run_command", 556]],
+        [
+          ["read_file", 977],
+          ["run_command", 642]
+        ],
+        [
+          ["run_command", 2385],
+          ["run_command", 1587]
+        ],
+        [["run_command", 715]],
+        [["run_command", 2828]],
+        [
+          ["run_command", 2986],
+          ["run_command", 97]
+        ],
+        [
+          ["run_command", 1453],
+          ["run_command", 1566]
+        ],
+        [
+          ["run_command", 1556],
+          ["run_command", 226]
+        ],
+        [["run_command", 1965]],
+        [["run_command", 1708]],
+        [["run_command", 238]],
+        [["run_command", 1974]],
+        [["run_command", 465]],
+        [
+          ["run_command", 1585],
+          ["run_command", 849]
+        ],
+        [
+          ["run_command", 2209],
+          ["run_command", 3419]
+        ],
+        [
+          ["run_command", 2820],
+          ["run_command", 309]
+        ],
+        [["run_command", 1226]],
+        [["run_command", 537]],
+        [["run_command", 307]],
+        [["run_command", 2169]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [
+          ["mcp_call", 2007],
+          ["mcp_call", 1493]
+        ],
+        [
+          ["mcp_call", 489],
+          ["mcp_call", 8804]
+        ],
+        [
+          ["mcp_call", 752],
+          ["run_command", 484]
+        ],
+        [["run_command", 92]],
+        [["mcp_call", 94371]],
+        [
+          ["mcp_call", 2015],
+          ["run_command", 218]
+        ],
+        [["run_command", 205]],
+        [["run_command", 767]],
+        [["run_command", 1453]],
+        [
+          ["mcp_call", 1552],
+          ["mcp_call", 159]
+        ],
+        [
+          ["mcp_call", 2271],
+          ["mcp_call", 1785]
+        ]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["mcp_call", 2008]],
+        [
+          ["mcp_call", 1674],
+          ["mcp_call", 767]
+        ],
+        [["mcp_call", 479]],
+        [["mcp_call", 480]],
+        [["mcp_call", 1401]],
+        [
+          ["mcp_call", 2962],
+          ["mcp_call", 768]
+        ],
+        [["mcp_call", 6348]],
+        [["run_command", 97]],
+        [["mcp_call", 2023]],
+        [["run_command", 97]],
+        [["mcp_call", 2015]],
+        [["run_command", 137]],
+        [["mcp_call", 2023]],
+        [
+          ["mcp_call", 42691],
+          ["mcp_call", 2392]
+        ]
+      ]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["run_command", 342],
+          ["mcp_call", 1674],
+          ["mcp_call", 2023]
+        ],
+        [["run_command", 442]],
+        [["run_command", 112]],
+        [
+          ["mcp_call", 2967],
+          ["mcp_call", 4364]
+        ]
+      ]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 3806],
+          ["mcp_call", 2015],
+          ["mcp_call", 1674]
+        ],
+        [
+          ["mcp_call", 923],
+          ["mcp_call", 360000]
+        ]
+      ]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 380],
+          ["mcp_call", 2008]
+        ],
+        [["mcp_call", 222153]],
+        [["mcp_call", 2023]],
+        [["mcp_call", 469]],
+        [
+          ["run_command", 137],
+          ["mcp_call", 360000]
+        ],
+        [["mcp_call", 2240]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [
+          ["mcp_call", 15080],
+          ["mcp_call", 1493]
+        ],
+        [
+          ["mcp_call", 2008],
+          ["mcp_call", 1674]
+        ],
+        [
+          ["mcp_call", 388],
+          ["mcp_call", 470]
+        ],
+        [["mcp_call", 1439]],
+        [["run_command", 94]],
+        [["mcp_call", 2008]],
+        [["mcp_call", 4744]],
+        [["run_command", 94]],
+        [["mcp_call", 2008]],
+        [["run_command", 94]],
+        [["mcp_call", 2376]],
+        [
+          ["mcp_call", 2008],
+          ["mcp_call", 1674]
+        ]
+      ]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 3270],
+          ["mcp_call", 2008]
+        ],
+        [
+          ["mcp_call", 700],
+          ["mcp_call", 1206]
+        ],
+        [
+          ["run_command", 92],
+          ["mcp_call", 360000]
+        ],
+        [
+          ["mcp_call", 12072],
+          ["mcp_call", 668]
+        ],
+        [
+          ["run_command", 92],
+          ["mcp_call", 2015]
+        ],
+        [["mcp_call", 935]],
+        [
+          ["run_command", 92],
+          ["mcp_call", 45613]
+        ],
+        [
+          ["mcp_call", 1674],
+          ["mcp_call", 379],
+          ["mcp_call", 159]
+        ],
+        [
+          ["mcp_call", 2350],
+          ["mcp_call", 2008]
+        ],
+        [["mcp_call", 967]],
+        [["run_command", 92]],
+        [["mcp_call", 1024]],
+        [["update_task", 562]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [
+          ["mcp_call", 741],
+          ["mcp_call", 2008]
+        ],
+        [["mcp_call", 789]],
+        [["run_command", 94]],
+        [["mcp_call", 842]],
+        [["run_command", 94]],
+        [["mcp_call", 1024]],
+        [
+          ["mcp_call", 2350],
+          ["mcp_call", 45614]
+        ],
+        [["mcp_call", 2350]]
+      ]
+    },
+    {
+      "agent": 6,
+      "rounds": [
+        [
+          ["mcp_call", 1705],
+          ["mcp_call", 5035],
+          ["mcp_call", 1524]
+        ],
+        [
+          ["mcp_call", 10769],
+          ["mcp_call", 2551]
+        ]
+      ]
+    },
+    {
+      "agent": 6,
+      "rounds": [
+        [
+          ["list_boards", 206],
+          ["list_projects", 59]
+        ],
+        [["list_tasks", 315]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [
+          ["mcp_call", 2003],
+          ["mcp_call", 1524]
+        ],
+        [
+          ["mcp_call", 509],
+          ["mcp_call", 1674]
+        ],
+        [["run_command", 142]],
+        [["mcp_call", 838]],
+        [["run_command", 142]],
+        [["run_command", 142]],
+        [["mcp_call", 900]],
+        [["mcp_call", 798]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["mcp_call", 750]],
+        [["mcp_call", 2003]],
+        [["mcp_call", 1182]],
+        [["run_command", 75]],
+        [["run_command", 142]],
+        [["mcp_call", 623]],
+        [["mcp_call", 1586]],
+        [["mcp_call", 623]],
+        [["mcp_call", 634]],
+        [["mcp_call", 1769]],
+        [["mcp_call", 634]],
+        [["mcp_call", 2003]],
+        [["mcp_call", 943]],
+        [["mcp_call", 4567]],
+        [["mcp_call", 5538]],
+        [["mcp_call", 634]],
+        [["mcp_call", 43915]],
+        [["mcp_call", 1768]],
+        [["mcp_call", 2003]],
+        [["mcp_call", 670]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["mcp_call", 1284]],
+        [["mcp_call", 1768]],
+        [["mcp_call", 1252]],
+        [["mcp_call", 4940]],
+        [["mcp_call", 529]],
+        [["mcp_call", 4497]],
+        [["mcp_call", 456]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [
+          ["mcp_call", 50232],
+          ["mcp_call", 1524]
+        ],
+        [
+          ["mcp_call", 1252],
+          ["mcp_call", 2399]
+        ],
+        [
+          ["mcp_call", 2350],
+          ["mcp_call", 341]
+        ],
+        [
+          ["mcp_call", 1540],
+          ["mcp_call", 301]
+        ],
+        [["run_command", 142]],
+        [["mcp_call", 627]],
+        [["run_command", 142]],
+        [["mcp_call", 633]],
+        [["run_command", 142]],
+        [["mcp_call", 1540]],
+        [["mcp_call", 637]],
+        [["mcp_call", 2234]],
+        [["mcp_call", 1017]],
+        [["run_command", 75]],
+        [["mcp_call", 637]],
+        [["mcp_call", 801]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [
+          ["mcp_call", 1540],
+          ["mcp_call", 1289]
+        ],
+        [["mcp_call", 751]],
+        [["run_command", 142]],
+        [["mcp_call", 751]],
+        [["run_command", 142]],
+        [["mcp_call", 637]],
+        [["mcp_call", 1724]],
+        [["run_command", 142]],
+        [["mcp_call", 1540]],
+        [["mcp_call", 2330]],
+        [["mcp_call", 898]],
+        [["run_command", 75]],
+        [["mcp_call", 898]],
+        [["run_command", 142]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["mcp_call", 1540]],
+        [["mcp_call", 971]],
+        [["run_command", 142]],
+        [["mcp_call", 971]],
+        [["run_command", 142]],
+        [["mcp_call", 637]],
+        [["mcp_call", 1035]],
+        [["run_command", 142]]
+      ]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 380],
+          ["mcp_call", 2003],
+          ["mcp_call", 1674]
+        ],
+        [["mcp_call", 1549]]
+      ]
+    },
+    {
+      "agent": 7,
+      "rounds": [
+        [
+          ["run_command", 142],
+          ["mcp_call", 1413],
+          ["mcp_call", 1527]
+        ],
+        [
+          ["mcp_call", 625],
+          ["mcp_call", 2339],
+          ["mcp_call", 368],
+          ["run_command", 142]
+        ],
+        [
+          ["mcp_call", 324],
+          ["mcp_call", 620]
+        ],
+        [
+          ["mcp_call", 2878],
+          ["mcp_call", 405],
+          ["mcp_call", 2560]
+        ],
+        [["run_command", 142]],
+        [
+          ["mcp_call", 417],
+          ["mcp_call", 1413]
+        ],
+        [["mcp_call", 417]]
+      ]
+    },
+    {
+      "agent": 7,
+      "rounds": [
+        [
+          ["mcp_call", 510],
+          ["mcp_call", 1413]
+        ],
+        [["mcp_call", 653]],
+        [
+          ["mcp_call", 591],
+          ["mcp_call", 1636]
+        ],
+        [
+          ["mcp_call", 291],
+          ["mcp_call", 629]
+        ],
+        [
+          ["mcp_call", 183],
+          ["mcp_call", 45511]
+        ],
+        [
+          ["mcp_call", 628],
+          ["mcp_call", 183]
+        ]
+      ]
+    },
+    {
+      "agent": 7,
+      "rounds": [
+        [["mcp_call", 13371]],
+        [
+          ["mcp_call", 34211],
+          ["mcp_call", 46053],
+          ["mcp_call", 49858]
+        ],
+        [
+          ["mcp_call", 43504],
+          ["mcp_call", 183],
+          ["mcp_call", 55233]
+        ]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["todo_write", 407]],
+        [["list_dir", 85]],
+        [["glob", 85]],
+        [["mcp_call", 107]],
+        [["run_command", 142]],
+        [["mcp_call", 320]],
+        [["mcp_call", 223]],
+        [["mcp_call", 223]],
+        [["mcp_call", 353]],
+        [["mcp_call", 247]],
+        [
+          ["mcp_call", 10473],
+          ["mcp_call", 10396],
+          ["mcp_call", 263],
+          ["mcp_call", 645]
+        ],
+        [
+          ["mcp_call", 6263],
+          ["mcp_call", 571],
+          ["mcp_call", 430],
+          ["mcp_call", 1118],
+          ["mcp_call", 1527]
+        ],
+        [
+          ["mcp_call", 1345],
+          ["mcp_call", 6328],
+          ["mcp_call", 5742],
+          ["mcp_call", 364],
+          ["mcp_call", 223]
+        ],
+        [
+          ["mcp_call", 71],
+          ["mcp_call", 2399],
+          ["mcp_call", 2614],
+          ["mcp_call", 4289],
+          ["mcp_call", 4573]
+        ],
+        [["todo_write", 391]],
+        [
+          ["mcp_call", 4986],
+          ["mcp_call", 5213],
+          ["mcp_call", 6348],
+          ["mcp_call", 5154],
+          ["mcp_call", 4870],
+          ["mcp_call", 4979]
+        ],
+        [
+          ["mcp_call", 1986],
+          ["mcp_call", 10887],
+          ["mcp_call", 13079],
+          ["mcp_call", 4291],
+          ["mcp_call", 2317],
+          ["mcp_call", 45518]
+        ],
+        [
+          ["mcp_call", 13115],
+          ["mcp_call", 178],
+          ["mcp_call", 106],
+          ["mcp_call", 105],
+          ["mcp_call", 104],
+          ["mcp_call", 868]
+        ],
+        [
+          ["mcp_call", 4616],
+          ["mcp_call", 368],
+          ["mcp_call", 107],
+          ["mcp_call", 358],
+          ["mcp_call", 1101],
+          ["mcp_call", 1101],
+          ["mcp_call", 5317]
+        ],
+        [
+          ["mcp_call", 9225],
+          ["mcp_call", 1430],
+          ["mcp_call", 10421],
+          ["mcp_call", 4312],
+          ["mcp_call", 4754],
+          ["mcp_call", 5325]
+        ],
+        [
+          ["mcp_call", 181],
+          ["mcp_call", 104],
+          ["mcp_call", 105],
+          ["mcp_call", 113],
+          ["mcp_call", 372],
+          ["mcp_call", 10567]
+        ],
+        [
+          ["mcp_call", 179755],
+          ["mcp_call", 854],
+          ["mcp_call", 854],
+          ["mcp_call", 4754],
+          ["mcp_call", 4124],
+          ["mcp_call", 4926],
+          ["mcp_call", 4335]
+        ],
+        [
+          ["mcp_call", 7909],
+          ["mcp_call", 1424],
+          ["mcp_call", 1263],
+          ["mcp_call", 1155],
+          ["mcp_call", 972],
+          ["mcp_call", 1138]
+        ],
+        [
+          ["mcp_call", 1450],
+          ["mcp_call", 1146],
+          ["mcp_call", 983],
+          ["mcp_call", 10318],
+          ["mcp_call", 178],
+          ["mcp_call", 185],
+          ["mcp_call", 108],
+          ["mcp_call", 107]
+        ],
+        [
+          ["mcp_call", 1609],
+          ["mcp_call", 1191],
+          ["mcp_call", 1452],
+          ["mcp_call", 327],
+          ["mcp_call", 135],
+          ["mcp_call", 11837],
+          ["mcp_call", 182],
+          ["mcp_call", 773],
+          ["mcp_call", 109],
+          ["mcp_call", 107]
+        ],
+        [
+          ["mcp_call", 9720],
+          ["mcp_call", 896],
+          ["mcp_call", 1959],
+          ["mcp_call", 2789],
+          ["mcp_call", 183]
+        ],
+        [
+          ["mcp_call", 15305],
+          ["mcp_call", 73471],
+          ["mcp_call", 183],
+          ["mcp_call", 108],
+          ["mcp_call", 108]
+        ],
+        [
+          ["mcp_call", 73471],
+          ["mcp_call", 101534],
+          ["mcp_call", 11596],
+          ["mcp_call", 10314],
+          ["mcp_call", 6613]
+        ],
+        [["todo_write", 391]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["list_dir", 85]],
+        [["glob", 85]],
+        [["run_command", 142]],
+        [["mcp_call", 320]],
+        [["mcp_call", 353]],
+        [
+          ["mcp_call", 263],
+          ["mcp_call", 247],
+          ["mcp_call", 645],
+          ["mcp_call", 10396]
+        ],
+        [
+          ["mcp_call", 6263],
+          ["mcp_call", 10473],
+          ["mcp_call", 4616],
+          ["mcp_call", 430],
+          ["mcp_call", 571],
+          ["mcp_call", 7719]
+        ],
+        [
+          ["mcp_call", 1527],
+          ["mcp_call", 45435],
+          ["mcp_call", 1118],
+          ["mcp_call", 5158],
+          ["mcp_call", 5278],
+          ["mcp_call", 4800]
+        ],
+        [["todo_write", 385]],
+        [
+          ["mcp_call", 1923],
+          ["mcp_call", 1430],
+          ["mcp_call", 13079],
+          ["mcp_call", 1121],
+          ["mcp_call", 5211],
+          ["mcp_call", 5331]
+        ],
+        [
+          ["mcp_call", 8865],
+          ["mcp_call", 807],
+          ["mcp_call", 1127],
+          ["mcp_call", 1127],
+          ["mcp_call", 1127],
+          ["mcp_call", 1101]
+        ],
+        [
+          ["mcp_call", 7697],
+          ["mcp_call", 10567],
+          ["mcp_call", 4229],
+          ["mcp_call", 4336],
+          ["mcp_call", 4820],
+          ["mcp_call", 5716]
+        ],
+        [
+          ["mcp_call", 2399],
+          ["mcp_call", 6263],
+          ["mcp_call", 1345],
+          ["mcp_call", 368],
+          ["mcp_call", 178],
+          ["mcp_call", 4050],
+          ["mcp_call", 3559],
+          ["mcp_call", 5662]
+        ]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["list_my_tasks", 135]],
+        [["mcp_call", 1527]],
+        [["list_dir", 85]],
+        [["glob", 85]],
+        [["run_command", 142]],
+        [["mcp_call", 320]],
+        [
+          ["mcp_call", 223],
+          ["mcp_call", 45435]
+        ],
+        [["mcp_call", 3988]],
+        [
+          ["mcp_call", 6096],
+          ["mcp_call", 3881],
+          ["mcp_call", 5089],
+          ["mcp_call", 4684]
+        ],
+        [["todo_write", 385]],
+        [
+          ["mcp_call", 13079],
+          ["mcp_call", 9025],
+          ["mcp_call", 9225],
+          ["mcp_call", 353]
+        ],
+        [
+          ["mcp_call", 247],
+          ["mcp_call", 263],
+          ["mcp_call", 8299],
+          ["mcp_call", 1135]
+        ],
+        [
+          ["mcp_call", 10473],
+          ["mcp_call", 50488],
+          ["mcp_call", 5362],
+          ["mcp_call", 4470]
+        ],
+        [
+          ["mcp_call", 21185],
+          ["mcp_call", 4438],
+          ["mcp_call", 1105],
+          ["mcp_call", 10473]
+        ],
+        [["todo_write", 388]],
+        [
+          ["mcp_call", 4299],
+          ["mcp_call", 683],
+          ["mcp_call", 6347],
+          ["mcp_call", 1638]
+        ],
+        [
+          ["mcp_call", 937],
+          ["mcp_call", 619],
+          ["mcp_call", 624],
+          ["mcp_call", 4093]
+        ],
+        [
+          ["mcp_call", 1601],
+          ["mcp_call", 908],
+          ["mcp_call", 910],
+          ["mcp_call", 3453]
+        ],
+        [
+          ["mcp_call", 14361],
+          ["mcp_call", 1031],
+          ["mcp_call", 1031],
+          ["mcp_call", 1031]
+        ],
+        [
+          ["mcp_call", 3513],
+          ["mcp_call", 4063],
+          ["mcp_call", 3957],
+          ["mcp_call", 4207]
+        ],
+        [
+          ["mcp_call", 109],
+          ["mcp_call", 6263],
+          ["mcp_call", 4616],
+          ["mcp_call", 108]
+        ],
+        [
+          ["mcp_call", 13540],
+          ["mcp_call", 13199],
+          ["mcp_call", 108],
+          ["mcp_call", 108]
+        ],
+        [
+          ["mcp_call", 2705],
+          ["mcp_call", 3953],
+          ["mcp_call", 1875],
+          ["mcp_call", 1055]
+        ],
+        [
+          ["mcp_call", 5529],
+          ["mcp_call", 5533],
+          ["mcp_call", 5531],
+          ["mcp_call", 5532]
+        ],
+        [
+          ["mcp_call", 3182],
+          ["mcp_call", 6434],
+          ["mcp_call", 5092],
+          ["mcp_call", 199963]
+        ],
+        [["mcp_call", 156574]],
+        [
+          ["mcp_call", 4376],
+          ["mcp_call", 4460],
+          ["mcp_call", 1103],
+          ["mcp_call", 1923]
+        ],
+        [
+          ["mcp_call", 551],
+          ["mcp_call", 1260],
+          ["mcp_call", 1719],
+          ["mcp_call", 5416]
+        ],
+        [
+          ["mcp_call", 5324],
+          ["mcp_call", 5829],
+          ["mcp_call", 5294],
+          ["mcp_call", 10421]
+        ],
+        [
+          ["mcp_call", 105],
+          ["mcp_call", 178],
+          ["mcp_call", 106],
+          ["mcp_call", 113]
+        ],
+        [["mcp_call", 10396]],
+        [
+          ["mcp_call", 5326],
+          ["mcp_call", 5510],
+          ["mcp_call", 4986],
+          ["mcp_call", 5659]
+        ],
+        [
+          ["mcp_call", 5529],
+          ["mcp_call", 5335],
+          ["mcp_call", 1125],
+          ["mcp_call", 336]
+        ],
+        [
+          ["mcp_call", 2909],
+          ["mcp_call", 1867],
+          ["mcp_call", 1119],
+          ["mcp_call", 1705]
+        ],
+        [
+          ["mcp_call", 5524],
+          ["mcp_call", 4050],
+          ["mcp_call", 1142],
+          ["mcp_call", 2240]
+        ],
+        [
+          ["mcp_call", 354],
+          ["mcp_call", 183],
+          ["mcp_call", 2317],
+          ["mcp_call", 5742]
+        ],
+        [["todo_write", 324]],
+        [
+          ["mcp_call", 30191],
+          ["mcp_call", 3174]
+        ]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [
+        [["list_my_tasks", 135]],
+        [["todo_write", 362]],
+        [["mcp_call", 107]],
+        [["search_files", 85]],
+        [["mcp_call", 253]],
+        [["mcp_call", 4136]],
+        [["mcp_call", 336]],
+        [["mcp_call", 10532]],
+        [["mcp_call", 4835]],
+        [["read_file", 85]],
+        [["run_command", 142]],
+        [["mcp_call", 4833]],
+        [["mcp_call", 6263]],
+        [["mcp_call", 4110]],
+        [["mcp_call", 6808]],
+        [["list_dir", 85]],
+        [["run_command", 142]],
+        [["list_projects", 59]],
+        [["edit_file", 85]],
+        [["report_error", 503]],
+        [["todo_write", 404]]
+      ]
+    },
+    { "agent": 3, "rounds": [[["read_file", 54]]] },
+    { "agent": 3, "rounds": [[["read_file", 54]]] },
+    {
+      "agent": 2,
+      "rounds": [
+        [["read_file", 6848]],
+        [["run_command", 173]],
+        [["list_dir", 111]],
+        [["mcp_call", 107]],
+        [["search_files", 768]],
+        [["read_file", 4220]],
+        [["read_file", 4731]],
+        [["list_dir", 292]],
+        [["run_command", 653]],
+        [["run_command", 697]],
+        [["run_command", 5644]],
+        [["run_command", 8163]],
+        [["run_command", 9478]],
+        [["run_command", 521]],
+        [["run_command", 5738]],
+        [["run_command", 247]],
+        [["run_command", 935]],
+        [["run_command", 247]],
+        [["run_command", 159]],
+        [["run_command", 935]],
+        [["run_command", 159]],
+        [["run_command", 286]],
+        [["run_command", 227]],
+        [["run_command", 1858]],
+        [["run_command", 300]],
+        [["run_command", 97]],
+        [["run_command", 587]],
+        [["run_command", 6646]],
+        [["run_command", 137]],
+        [["run_command", 329]],
+        [["run_command", 202]],
+        [["run_command", 283]],
+        [["run_command", 244]],
+        [["run_command", 1664]],
+        [["run_command", 6547]],
+        [["run_command", 244]],
+        [["run_command", 102]],
+        [["run_command", 275]],
+        [["run_command", 477]],
+        [["run_command", 350]]
+      ]
+    },
+    {
+      "agent": 2,
+      "rounds": [[["run_command", 4382]], [["run_command", 293]], [["run_command", 141]]]
+    },
+    {
+      "agent": 1,
+      "rounds": [
+        [
+          ["mcp_call", 2247],
+          ["mcp_call", 22536]
+        ],
+        [["update_task", 562]]
+      ]
+    }
+  ]
+}
