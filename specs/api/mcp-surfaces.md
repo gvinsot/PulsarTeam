@@ -132,9 +132,9 @@ The genuinely instance-wide tools check `role === 'admin'` on the owner — re-r
 
 `get_board` and admin board responses include the full `workflow` (columns, transition actions and conditions, version), plugins and filters, excluding credentials. Read it before editing. `set_board_workflow` takes a full column list; omitting `transitions` preserves the existing rules, while `[]` explicitly removes them. Column renames migrate existing task statuses through the same helper as REST.
 
-Pour activer un aperçu en QA ou en développement, appelle `configure_social_preview` avec `board_id`, `provider` (`instagram` ou `youtube`) et `catalogUrl`. Tu peux fournir `intervalHours` (48 par défaut) et `alreadyPublished` (identifiants des clips à exclure). Cet outil exige le droit d'administration sur le board. Il renvoie `{success: true}`.
+Pour activer un aperçu en QA ou en développement, appelle `configure_social_preview` avec `project_id`, `provider` (`instagram` ou `youtube`) et `catalogUrl`. Tu peux fournir `intervalHours` (48 par défaut) et `alreadyPublished` (identifiants des clips à exclure). Cet outil exige le droit d'administration sur le projet. Il renvoie `{success: true}`.
 
-Pour lire le calendrier et les reçus de cet environnement, appelle `get_social_campaign_status` avec `board_id`. Cet outil exige le droit de lecture sur le board et renvoie la projection de [l’API des campagnes](boards.md#6-publication-vidéo). En production, connecte le compte et active sa campagne dans le board.
+Pour lire le calendrier et les reçus de cet environnement, appelle `get_social_campaign_status` avec `project_id`. Cet outil exige le droit de lecture sur le projet et renvoie la projection de [l’API des campagnes](projects.md#publication-vidéo). En production, connecte le compte et active sa campagne depuis un board du projet.
 
 MCP `tools/list` exposes the REST agent create/update schemas directly, plus explicit column, action, condition and recurrence schemas. Actions are discriminated by `type`: `run_agent`, `assign_agent`, `assign_agent_individual`, `change_status`. Unknown action types, invalid modes, malformed deadlines and invalid recurrence intervals fail before execution.
 

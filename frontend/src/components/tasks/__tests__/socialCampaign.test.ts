@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { campaignStatuses, campaignUpdate } from '../socialCampaign.ts';
+import { campaignStatuses, campaignUpdate, canManageCampaign } from '../socialCampaign.ts';
 import { t } from '../../../i18n/translations.ts';
 
 const catalogUrl = 'https://studio.example/videos/catalog.json';
@@ -90,4 +90,15 @@ test('preview runs without consent and never submits provider secrets', () => {
       update: { catalogUrl, intervalHours: 48, enabled: true },
     }
   );
+});
+
+test('only an admin or the project owner can manage a project video campaign', () => {
+  const project = { owner_id: 'owner' };
+  assert.equal(canManageCampaign({ userId: 'owner', role: 'basic' }, project), true);
+  assert.equal(canManageCampaign({ userId: 'someone', role: 'admin' }, project), true);
+  // A board share, even with admin permission, does not grant project administration.
+  assert.equal(canManageCampaign({ userId: 'someone', role: 'advanced' }, project), false);
+  assert.equal(canManageCampaign({ userId: 'owner', role: 'basic' }, { owner_id: null }), false);
+  assert.equal(canManageCampaign(null, project), false);
+  assert.equal(canManageCampaign({ userId: 'owner', role: 'basic' }, null), false);
 });

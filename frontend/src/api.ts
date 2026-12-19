@@ -1272,18 +1272,19 @@ export const api = {
 
   deleteBoard: (id: string) => del<SuccessAck>(`/boards/${id}`),
 
-  getSocialChannels: (boardId: string) =>
-    get<{ channels: SocialChannel[]; previewOnly: boolean }>(`/boards/${boardId}/social`),
-  updateSocialChannel: (boardId: string, provider: SocialProvider, update: SocialChannelUpdate) =>
-    put<unknown>(`/boards/${boardId}/social/${provider}`, update),
-  disconnectSocialChannel: (boardId: string, provider: SocialProvider) =>
-    del<unknown>(`/boards/${boardId}/social/${provider}`),
+  // Video campaigns are scoped to a project (shared by all of its boards).
+  getSocialChannels: (projectId: string) =>
+    get<{ channels: SocialChannel[]; previewOnly: boolean }>(`/projects/${projectId}/social`),
+  updateSocialChannel: (projectId: string, provider: SocialProvider, update: SocialChannelUpdate) =>
+    put<unknown>(`/projects/${projectId}/social/${provider}`, update),
+  disconnectSocialChannel: (projectId: string, provider: SocialProvider) =>
+    del<unknown>(`/projects/${projectId}/social/${provider}`),
   resolveSocialDelivery: (
-    boardId: string,
+    projectId: string,
     provider: SocialProvider,
     clipId: string,
     decision: 'published' | 'retry'
-  ) => post<unknown>(`/boards/${boardId}/social/${provider}/resolve`, { clipId, decision }),
+  ) => post<unknown>(`/projects/${projectId}/social/${provider}/resolve`, { clipId, decision }),
 
   // Board plugins
   getBoardPlugins: (boardId: string) => get<BoardPluginsResponse>(`/boards/${boardId}/plugins`),

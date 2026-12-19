@@ -191,9 +191,9 @@ test('MCP tools/list publishes agent fields and discriminated workflow actions',
   assert.ok(preview);
   assert.deepEqual(Object.keys(preview.inputSchema.properties || {}).sort(), [
     'alreadyPublished',
-    'board_id',
     'catalogUrl',
     'intervalHours',
+    'project_id',
     'provider',
   ]);
   const invalidPreview = await call(client, 'configure_social_preview', {

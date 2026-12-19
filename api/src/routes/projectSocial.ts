@@ -1,7 +1,7 @@
 import type { Response, Router } from 'express';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { validateBody, validateParams, idParamSchema } from '../lib/validate.js';
-import { authorizeBoardAccess } from '../middleware/authz.js';
+import { authorizeProjectAccess } from '../middleware/authz.js';
 import { socialDecision, socialParams, socialSettings } from '../schemas/social.js';
 import {
   SettingsError,
@@ -21,17 +21,23 @@ async function sendResult(res: Response, result: Promise<unknown>) {
   }
 }
 
+/**
+ * Video campaigns (`/api/projects/:id/social`). Channels belong to a project:
+ * reading needs project read access, every mutation needs project admin.
+ * Registered last in projectRoutes so `/:id/social/:provider` never shadows
+ * the literal `/boards/:boardId/...` routes.
+ */
 export function registerSocialRoutes(router: Router) {
   router.get(
     '/:id/social',
     validateParams(idParamSchema),
-    authorizeBoardAccess('read'),
+    authorizeProjectAccess('read'),
     asyncHandler((req, res) => sendResult(res, readSocialCampaign(req.params.id)))
   );
   router.put(
     '/:id/social/:provider',
     validateParams(socialParams),
-    authorizeBoardAccess('admin'),
+    authorizeProjectAccess('admin'),
     validateBody(socialSettings),
     asyncHandler((req, res) =>
       sendResult(res, configureSocialChannel(req.params.id, req.params.provider, req.body))
@@ -40,7 +46,7 @@ export function registerSocialRoutes(router: Router) {
   router.delete(
     '/:id/social/:provider',
     validateParams(socialParams),
-    authorizeBoardAccess('admin'),
+    authorizeProjectAccess('admin'),
     asyncHandler((req, res) =>
       sendResult(res, disconnectSocialChannel(req.params.id, req.params.provider))
     )
@@ -48,7 +54,7 @@ export function registerSocialRoutes(router: Router) {
   router.post(
     '/:id/social/:provider/resolve',
     validateParams(socialParams),
-    authorizeBoardAccess('admin'),
+    authorizeProjectAccess('admin'),
     validateBody(socialDecision),
     asyncHandler((req, res) =>
       sendResult(

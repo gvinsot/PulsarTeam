@@ -238,8 +238,8 @@ Long-running agent executions also surface live status on the card (e.g. running
 | Edit / move / delete a task | Edit or admin share |
 | Edit workflow | Edit or admin share |
 | Configure board plugins | Edit or admin share |
-| View video campaign status and publication history | Any board member |
-| Configure, pause, disconnect or reconcile a video campaign | Board owner, admin share or system admin |
+| View video campaign status and publication history | Any member of a board in the project |
+| Configure, pause, disconnect or reconcile a video campaign | Project owner or system admin |
 | Share board / change shares | Admin share |
 | Delete board | Owner (with admin) |
 | Restore / permanently delete a task | Admin role (system) |
@@ -247,7 +247,7 @@ Long-running agent executions also surface live status on the card (e.g. running
 
 ## Video campaigns
 
-Open **Video campaigns** from the board toolbar. Select Instagram Reels or YouTube. Each network has its own catalog URL, cadence, connection and publication history. Configure the catalog and hours between releases. Enter clip IDs already published on that network before enabling the schedule.
+Video campaigns belong to a project: every board of the project shows the same campaigns. Open **Video campaigns** from the board toolbar; the button only appears when the board is attached to a project. Select Instagram Reels or YouTube. Each network has its own catalog URL, cadence, connection and publication history. Configure the catalog and hours between releases. Enter clip IDs already published on that network before enabling the schedule.
 
 In production, enter the Instagram professional account’s long-lived token or the Google desktop OAuth credentials and refresh token for the chosen channel. Pausing keeps the connection and history. Disconnecting removes the credentials and pauses the schedule. In preview environments the campaign checks the next video without requesting credentials or publishing.
 

@@ -4,20 +4,22 @@ import { beforeEach, mock, test } from 'node:test';
 import express from 'express';
 import { createRouteHarness, harnessUser } from './helpers/routeHarness.js';
 
-const board = randomUUID();
+const project = randomUUID();
 const channel = randomUUID();
-const key = '/' + board + '/social';
+const key = '/' + project + '/social';
 const settings = { catalogUrl: 'https://example.org/video.json', intervalHours: 48, enabled: true };
 process.env.ENCRYPTION_KEY = randomBytes(32).toString('hex');
 process.env.APP_ENVIRONMENT = 'qa';
 
 mock.module('../database.js', {
   namedExports: {
-    getBoardById: async (id: string) => (id === board ? { id: board, user_id: 'owner' } : null),
-    getBoardShare: async (_id: string, user: string) =>
-      user === 'reader' ? { permission: 'read' } : null,
-    getProjectById: async () => null,
-    hasProjectBoardAccess: async () => false,
+    getBoardById: async () => null,
+    getBoardShare: async () => null,
+    getProjectById: async (id: string) =>
+      id === project ? { id: project, name: 'Studio', owner_id: 'owner' } : null,
+    // `reader` reaches the project through one of its boards (even with an
+    // admin board share), which grants read access but never administration.
+    hasProjectBoardAccess: async (id: string, user: string) => id === project && user === 'reader',
   },
 });
 const statements: { sql: string; values: unknown[] }[] = [];
@@ -47,7 +49,7 @@ mock.module('../social/youtube.js', {
     getYouTubeAccount: async () => ({ accountId: 'UCgame', name: 'Game' }),
   },
 });
-const { registerSocialRoutes } = await import('../../routes/boardSocial.js');
+const { registerSocialRoutes } = await import('../../routes/projectSocial.js');
 const { configureSocialPreview } = await import('../social/settings.js');
 const { decryptString } = await import('../../lib/crypto.js');
 const router = express.Router();
@@ -66,7 +68,7 @@ beforeEach(() => {
   refresh.mock.resetCalls();
 });
 
-test('board reading and administration are isolated and reject invalid configuration before checking credentials', async () => {
+test('project reading and administration are isolated and reject invalid configuration before checking credentials', async () => {
   process.env.APP_ENVIRONMENT = 'qa';
   assert.equal((await stranger.get(key)).status, 403);
   assert.equal(
@@ -101,7 +103,7 @@ test('board reading and administration are isolated and reject invalid configura
   assert.equal(instagram.mock.callCount(), 0);
   assert.equal(statements.length, 0);
   assert.deepEqual(await (await reader.get(key)).json(), { channels: [], previewOnly: true });
-  assert.deepEqual(statements[0].values, ['qa', board]);
+  assert.deepEqual(statements[0].values, ['qa', project]);
   assert.ok(!statements[0].sql.includes('checkpoint'));
 });
 
@@ -122,15 +124,18 @@ test('QA can preview a catalog with no account and rejects credentials before pr
 
 test('preview configuration reuses the environment-scoped channel and never writes a credential', async () => {
   await assert.rejects(
-    configureSocialPreview(board, 'instagram', settings),
+    configureSocialPreview(project, 'instagram', settings),
     /only be configured on a QA or development instance/
   );
   assert.equal(statements.length, 0);
   process.env.APP_ENVIRONMENT = 'qa';
-  await configureSocialPreview(board, 'instagram', { ...settings, alreadyPublished: ['old-clip'] });
+  await configureSocialPreview(project, 'instagram', {
+    ...settings,
+    alreadyPublished: ['old-clip'],
+  });
   assert.deepEqual(statements.find(q => q.sql.includes('pg_try_advisory_xact_lock'))?.values, [
     'qa',
-    board,
+    project,
     'instagram',
   ]);
   const update = statements.find(q => q.sql.includes('SET catalog_url'));
@@ -158,7 +163,7 @@ test('connected identities are checked, credentials encrypted and imported IDs s
   });
   assert.deepEqual(statements.find(q => q.sql.includes('pg_try_advisory_xact_lock'))?.values, [
     'prod',
-    board,
+    project,
     'instagram',
   ]);
   assert.deepEqual(statements.find(q => q.sql.includes('INSERT INTO social_deliveries'))?.values, [

@@ -463,6 +463,29 @@ const MIGRATIONS: Migration[] = [
   sqlMigration('202612040001_task_reasoning_effort', 'Reasoning effort override per task', [
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS reasoning_effort TEXT CHECK (reasoning_effort IN ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'))",
   ]),
+  // Video campaigns move from boards to projects. Each channel takes its board's
+  // project. When several boards of one project ran the same provider, the
+  // connected/enabled one wins; the others (and channels whose board had no
+  // project) keep their board_id and history but are detached and paused, and
+  // the worker ignores them. Migrated channels drop board_id so deleting the
+  // original board no longer cascades onto the project campaign.
+  sqlMigration('202612190001_social_channels_project', 'video campaigns belong to projects', [
+    'ALTER TABLE social_channels ADD COLUMN IF NOT EXISTS project_id UUID REFERENCES projects(id) ON DELETE CASCADE',
+    'UPDATE social_channels c SET project_id = b.project_id FROM boards b WHERE b.id = c.board_id',
+    `WITH ranked AS (
+       SELECT id, row_number() OVER (
+         PARTITION BY environment, project_id, provider
+         ORDER BY (credential IS NOT NULL) DESC, enabled DESC, next_run_at DESC, id
+       ) AS rn
+       FROM social_channels WHERE project_id IS NOT NULL
+     )
+     UPDATE social_channels c SET project_id = NULL FROM ranked r WHERE r.id = c.id AND r.rn > 1`,
+    "UPDATE social_channels SET enabled = false, last_status = 'paused' WHERE project_id IS NULL",
+    'ALTER TABLE social_channels DROP CONSTRAINT IF EXISTS social_channels_environment_board_id_provider_key',
+    'ALTER TABLE social_channels ALTER COLUMN board_id DROP NOT NULL',
+    'UPDATE social_channels SET board_id = NULL WHERE project_id IS NOT NULL',
+    'CREATE UNIQUE INDEX IF NOT EXISTS social_channels_project ON social_channels (environment, project_id, provider)',
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

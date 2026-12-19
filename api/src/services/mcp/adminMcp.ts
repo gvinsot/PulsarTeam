@@ -615,20 +615,20 @@ export function createAdminMcpServer(
 
   server.tool(
     'configure_social_preview',
-    'Enable a catalog preview for an Instagram or YouTube channel on this board. Requires board administration. Only available on QA and development instances. The preview reads public media without publishing.',
+    'Enable a catalog preview for an Instagram or YouTube channel of this project’s video campaign. Requires project administration. Only available on QA and development instances. The preview reads public media without publishing.',
     {
-      board_id: z.uuid().describe('Board UUID'),
+      project_id: z.uuid().describe('Project UUID'),
       provider: socialProvider,
       catalogUrl: socialSettings.shape.catalogUrl.describe('Public HTTPS URL of the video catalog'),
       intervalHours: socialSettings.shape.intervalHours.default(48),
       alreadyPublished: socialSettings.shape.alreadyPublished.describe('Catalog clip IDs to skip'),
     },
-    async ({ board_id, provider, catalogUrl, intervalHours, alreadyPublished }) => {
-      const board = await scopedBoard(actor, board_id, 'admin');
-      if (!board.ok) return board.error ?? notFound('Board');
+    async ({ project_id, provider, catalogUrl, intervalHours, alreadyPublished }) => {
+      const project = await scopedProject(actor, project_id, 'admin');
+      if (!project.ok) return project.error ?? notFound('Project');
       try {
         return jsonOk(
-          await configureSocialPreview(board_id, provider, {
+          await configureSocialPreview(project_id, provider, {
             catalogUrl,
             intervalHours,
             alreadyPublished,
@@ -644,13 +644,13 @@ export function createAdminMcpServer(
 
   server.tool(
     'get_social_campaign_status',
-    'Read this board’s publishing channels, scheduled runs and clip receipts. Requires board read access.',
-    { board_id: z.uuid().describe('Board UUID') },
-    async ({ board_id }) => {
-      const board = await scopedBoard(actor, board_id, 'read');
-      if (!board.ok) return board.error ?? notFound('Board');
+    'Read this project’s publishing channels, scheduled runs and clip receipts. Requires project read access.',
+    { project_id: z.uuid().describe('Project UUID') },
+    async ({ project_id }) => {
+      const project = await scopedProject(actor, project_id, 'read');
+      if (!project.ok) return project.error ?? notFound('Project');
       try {
-        return jsonOk(await readSocialCampaign(board_id));
+        return jsonOk(await readSocialCampaign(project_id));
       } catch (error) {
         return jsonError(
           error instanceof SettingsError ? error.message : 'Could not read the social campaign.'

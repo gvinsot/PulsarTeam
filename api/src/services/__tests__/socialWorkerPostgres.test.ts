@@ -27,12 +27,17 @@ test(
       await admin.end();
     });
     await admin.query('CREATE SCHEMA ' + schema);
-    await pool.query('CREATE TABLE boards(id uuid PRIMARY KEY)');
-    const migration = schemaMigrationsForTest.find(m => m.id.endsWith('_social_channels'));
-    assert.ok(migration);
-    await migration.up(pool);
-    const board = randomUUID();
-    await pool.query('INSERT INTO boards VALUES($1)', [board]);
+    await pool.query('CREATE TABLE projects(id uuid PRIMARY KEY)');
+    await pool.query(
+      'CREATE TABLE boards(id uuid PRIMARY KEY, project_id uuid REFERENCES projects)'
+    );
+    for (const suffix of ['_social_channels', '_social_channels_project']) {
+      const migration = schemaMigrationsForTest.find(m => m.id.endsWith(suffix));
+      assert.ok(migration);
+      await migration.up(pool);
+    }
+    const project = randomUUID();
+    await pool.query('INSERT INTO projects VALUES($1)', [project]);
     const clips = [
       {
         id: 'first',
@@ -103,9 +108,9 @@ test(
     const { runSocialTick } = await import('../social/worker.js');
     const insert = async (env: string, provider: string, credential: string | null) => {
       await pool.query(
-        `INSERT INTO social_channels(board_id,environment,provider,catalog_url,interval_hours,enabled,credential)
+        `INSERT INTO social_channels(project_id,environment,provider,catalog_url,interval_hours,enabled,credential)
       VALUES($1,$2,$3,'https://example.com/catalog.json',72,true,$4)`,
-        [board, env, provider, credential]
+        [project, env, provider, credential]
       );
     };
     await insert(
@@ -223,5 +228,73 @@ test(
     await runSocialTick(pool, 'qa');
     await tick();
     assert.equal(googleCalls(), currentCalls + 3);
+  }
+);
+
+test(
+  'Postgres migration moves board campaigns onto their project and detaches the losers',
+  { skip: !process.env.SOCIAL_TEST_DATABASE },
+  async t => {
+    const connectionString = process.env.SOCIAL_TEST_DATABASE;
+    const schema = 'social_mig_' + randomUUID().replaceAll('-', '');
+    const admin = new pg.Pool({ connectionString });
+    const pool = new pg.Pool({ connectionString, options: '-c search_path=' + schema });
+    t.after(async () => {
+      await pool.end();
+      await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
+      await admin.end();
+    });
+    await admin.query('CREATE SCHEMA ' + schema);
+    await pool.query('CREATE TABLE projects(id uuid PRIMARY KEY)');
+    await pool.query(
+      'CREATE TABLE boards(id uuid PRIMARY KEY, project_id uuid REFERENCES projects)'
+    );
+    const migrate = (suffix: string) => {
+      const migration = schemaMigrationsForTest.find(m => m.id.endsWith(suffix));
+      assert.ok(migration);
+      return migration.up(pool);
+    };
+    await migrate('_social_channels');
+    const project = randomUUID();
+    const [connected, idle, orphan] = [randomUUID(), randomUUID(), randomUUID()];
+    await pool.query('INSERT INTO projects VALUES($1)', [project]);
+    await pool.query('INSERT INTO boards VALUES($1,$4),($2,$4),($3,NULL)', [
+      connected,
+      idle,
+      orphan,
+      project,
+    ]);
+    const add = (board: string, credential: string | null) =>
+      pool.query(
+        `INSERT INTO social_channels(board_id,environment,provider,catalog_url,interval_hours,enabled,credential)
+         VALUES($1,'prod','youtube','https://example.com/c.json',48,true,$2)`,
+        [board, credential]
+      );
+    await add(idle, null);
+    await add(connected, 'secret');
+    await add(orphan, 'other');
+    await migrate('_social_channels_project');
+    const { rows } = await pool.query(
+      'SELECT board_id, project_id, enabled, credential FROM social_channels ORDER BY credential'
+    );
+    const byCredential = new Map(rows.map(r => [r.credential, r]));
+    assert.deepEqual(byCredential.get('secret'), {
+      board_id: null,
+      project_id: project,
+      enabled: true,
+      credential: 'secret',
+    });
+    assert.equal(byCredential.get(null)?.project_id, null);
+    assert.equal(byCredential.get(null)?.enabled, false);
+    assert.equal(byCredential.get('other')?.project_id, null);
+    assert.equal(byCredential.get('other')?.board_id, orphan);
+    // Deleting the original board no longer removes the project campaign.
+    await pool.query('DELETE FROM social_channels WHERE board_id=$1', [orphan]);
+    await pool.query('DELETE FROM boards WHERE id=$1', [connected]);
+    assert.equal(
+      (await pool.query('SELECT count(*) AS n FROM social_channels WHERE project_id=$1', [project]))
+        .rows[0].n,
+      '1'
+    );
   }
 );

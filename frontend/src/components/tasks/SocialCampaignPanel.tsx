@@ -5,7 +5,7 @@ import { api } from '../../api';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { errorMessage } from '../../utils/errors';
 import type { SocialChannel, SocialProvider } from '../../types';
-import { campaignStatuses, campaignUpdate } from './socialCampaign';
+import { campaignStatuses, campaignUpdate, canManageCampaign } from './socialCampaign';
 
 const networkNames = { instagram: 'Instagram Reels', youtube: 'YouTube' };
 const networks = ['instagram', 'youtube'] as const;
@@ -14,15 +14,14 @@ const button =
 const field =
   'mt-1 block w-full rounded-lg border border-dark-600 bg-dark-900 px-3 py-2 text-sm text-dark-100';
 
+/** Video campaigns belong to a project; every board of the project shares them. */
 export default function SocialCampaignPanel({
-  boardId,
-  boardName,
-  canManage,
+  projectId,
+  user,
   onClose,
 }: {
-  boardId: string;
-  boardName: string;
-  canManage: boolean;
+  projectId: string;
+  user?: { userId: string; role: string } | null;
   onClose: () => void;
 }) {
   const { t } = useLanguage();
@@ -31,11 +30,17 @@ export default function SocialCampaignPanel({
   const [previewOnly, setPreviewOnly] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [project, setProject] = useState<{ name: string; owner_id: string | null } | null>(null);
+  const canManage = canManageCampaign(user, project);
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const data = await api.getSocialChannels(boardId);
+      const [data, detail] = await Promise.all([
+        api.getSocialChannels(projectId),
+        api.getProject(projectId),
+      ]);
+      setProject(detail);
       setPreviewOnly(data.previewOnly);
       setChannels(data.channels);
     } catch (err) {
@@ -45,7 +50,7 @@ export default function SocialCampaignPanel({
     } finally {
       setLoading(false);
     }
-  }, [boardId, t]);
+  }, [projectId, t]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -60,7 +65,7 @@ export default function SocialCampaignPanel({
               <DialogTitle className="text-base font-semibold text-dark-100">
                 {t('social.title')}
               </DialogTitle>
-              <p className="truncate text-xs text-dark-400">{boardName}</p>
+              <p className="truncate text-xs text-dark-400">{project?.name}</p>
             </div>
             <button className={button} onClick={onClose} aria-label={t('social.close')}>
               <X size={16} />
@@ -101,7 +106,7 @@ export default function SocialCampaignPanel({
             {channels && (
               <Channel
                 key={provider}
-                boardId={boardId}
+                projectId={projectId}
                 provider={provider}
                 channel={channels.find(channel => channel.provider === provider)}
                 canManage={canManage}
@@ -118,7 +123,7 @@ export default function SocialCampaignPanel({
 }
 
 function Channel({
-  boardId,
+  projectId,
   provider,
   channel,
   canManage,
@@ -126,7 +131,7 @@ function Channel({
   load,
   loading,
 }: {
-  boardId: string;
+  projectId: string;
   provider: SocialProvider;
   channel?: SocialChannel;
   canManage: boolean;
@@ -169,7 +174,7 @@ function Channel({
       setError(t(data.error));
       return;
     }
-    void run(() => api.updateSocialChannel(boardId, provider, data.update));
+    void run(() => api.updateSocialChannel(projectId, provider, data.update));
   };
   const next = channel?.nextRunAt && new Date(channel.nextRunAt);
   const disabled = busy || loading;
@@ -219,7 +224,7 @@ function Channel({
               disabled={disabled}
               onClick={() =>
                 void run(() =>
-                  api.updateSocialChannel(boardId, provider, {
+                  api.updateSocialChannel(projectId, provider, {
                     catalogUrl: channel.catalogUrl,
                     intervalHours: channel.intervalHours,
                     enabled: !channel.enabled,
@@ -254,7 +259,7 @@ function Channel({
             <button
               className={button}
               disabled={disabled}
-              onClick={() => void run(() => api.disconnectSocialChannel(boardId, provider))}
+              onClick={() => void run(() => api.disconnectSocialChannel(projectId, provider))}
             >
               {t('social.disconnect')}
             </button>
@@ -395,7 +400,7 @@ function Channel({
                     disabled={disabled}
                     onClick={() =>
                       void run(() =>
-                        api.resolveSocialDelivery(boardId, provider, delivery.clipId, 'published')
+                        api.resolveSocialDelivery(projectId, provider, delivery.clipId, 'published')
                       )
                     }
                   >
@@ -406,7 +411,7 @@ function Channel({
                     disabled={disabled}
                     onClick={() =>
                       void run(() =>
-                        api.resolveSocialDelivery(boardId, provider, delivery.clipId, 'retry')
+                        api.resolveSocialDelivery(projectId, provider, delivery.clipId, 'retry')
                       )
                     }
                   >

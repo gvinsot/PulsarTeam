@@ -70,3 +70,28 @@ These routes proxy GitHub queries using the board's GitHub plugin token, with se
 | `GET /api/projects/github-branches/:owner/:repo` | 15 min | List of branches. |
 | `GET /api/projects/github-tree/:owner/:repo/:ref` | 5 min | Recursive file tree of a ref. |
 | `GET /api/projects/github-file/:owner/:repo/:ref/*` | 5 min | File content; binary files are flagged. |
+
+## Publication vidéo
+
+Les réglages et les publications appartiennent à un projet et à son environnement. Tous les boards du projet partagent les mêmes campagnes. Un canal représente une destination YouTube ou Instagram.
+
+| Méthode | Chemin après `/api/projects/:id` | Accès | Action |
+| --- | --- | --- | --- |
+| GET | `/social` | Lecture du projet | Lis les canaux, leur prochaine échéance et les reçus. |
+| PUT | `/social/:provider` | Administration du projet | Configure un canal ou renouvelle sa connexion. |
+| DELETE | `/social/:provider` | Administration du projet | Arrête le canal et révoque sa connexion locale. |
+| POST | `/social/:provider/resolve` | Administration du projet | Décide de la suite pour une vidéo en attente de vérification. |
+
+Utilise `instagram` ou `youtube` pour `:provider`.
+
+Pour configurer un canal, envoie `catalogUrl`, `intervalHours` (entier de 1 à 8760) et `enabled`. Le catalogue doit avoir une URL HTTPS publique. Utilise la liste facultative `alreadyPublished` pour marquer les identifiants de clips déjà diffusés.
+
+En production, connecte le compte avant d'activer le canal. Envoie le jeton Instagram longue durée dans `credentials.accessToken`. Pour YouTube, envoie `credentials.clientId`, `credentials.clientSecret` et `credentials.refreshToken`. Le serveur vérifie l'identité et les droits de publication. Il chiffre les identifiants. Pour renouveler une connexion, sélectionne le même compte. Omettre `credentials` conserve la connexion.
+
+Hors production, le mode aperçu accepte un canal sans connexion. Il refuse les identifiants.
+
+La lecture retourne `{previewOnly, channels}`. Chaque canal expose `provider`, `catalogUrl`, `intervalHours`, `enabled`, `connected`, `lastStatus`, `nextRunAt`, `accountLabel` et `deliveries`. Chaque reçu expose `clipId`, `status` et `remoteId`. La déconnexion conserve le nom du compte et les reçus.
+
+Pour un reçu `review`, vérifie la vidéo sur la plateforme. Envoie `{clipId, decision: "published"}` si elle existe. Envoie `{clipId, decision: "retry"}` pour autoriser un nouvel envoi. Une mutation réussie retourne `{success: true}`. Un canal occupé retourne HTTP 409.
+
+La lecture exige l'accès en lecture au projet (propriétaire, admin, ou accès à un de ses boards). Les mutations exigent l'administration du projet (propriétaire ou admin). Les canaux créés avant le passage aux projets ont rejoint le projet de leur board ; si plusieurs boards d'un même projet avaient un canal pour la même plateforme, le canal connecté est conservé et les autres sont détachés et mis en pause.

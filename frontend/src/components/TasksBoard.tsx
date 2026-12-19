@@ -1258,7 +1258,7 @@ function TasksBoard({
             </div>
           )}
 
-          {activeBoard && (
+          {activeBoard?.project_id && (
             <button
               onClick={() => setShowSocialCampaigns(true)}
               title={t('social.title')}
@@ -1514,17 +1514,11 @@ function TasksBoard({
       )}
 
       {/* Board Plugins modal */}
-      {showSocialCampaigns && activeBoard && (
+      {showSocialCampaigns && activeBoard?.project_id && (
         <SocialCampaignPanel
-          key={activeBoard.id}
-          boardId={activeBoard.id}
-          boardName={activeBoard.name}
-          canManage={
-            !!user &&
-            (user.role === 'admin' ||
-              user.userId === activeBoard.user_id ||
-              activeBoard.share_permission === 'admin')
-          }
+          key={activeBoard.project_id}
+          projectId={activeBoard.project_id}
+          user={user}
           onClose={() => setShowSocialCampaigns(false)}
         />
       )}

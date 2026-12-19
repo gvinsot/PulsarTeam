@@ -658,7 +658,7 @@ test('the admin surface exposes the declared administrative tool set', async () 
   ]);
 });
 
-test('social preview and status enforce board boundaries, including the production preview ban', async t => {
+test('social preview and status enforce project boundaries, including the production preview ban', async t => {
   const before = process.env.APP_ENVIRONMENT;
   t.after(() => {
     if (before === undefined) delete process.env.APP_ENVIRONMENT;
@@ -672,11 +672,20 @@ test('social preview and status enforce board boundaries, including the producti
     intervalHours: 48,
   };
   assertNotFound(
-    await tool(server, 'configure_social_preview')({ ...args, board_id: BOARD_B }),
-    'Board'
+    await tool(server, 'configure_social_preview')({ ...args, project_id: PROJECT_B }),
+    'Project'
   );
-  assertNotFound(await tool(server, 'get_social_campaign_status')({ board_id: BOARD_B }), 'Board');
-  const response = await tool(server, 'configure_social_preview')({ ...args, board_id: BOARD_A });
+  assertNotFound(
+    await tool(server, 'get_social_campaign_status')({ project_id: PROJECT_B }),
+    'Project'
+  );
+  const response = await tool(
+    server,
+    'configure_social_preview'
+  )({
+    ...args,
+    project_id: PROJECT_A,
+  });
   assert.equal(response.isError, true);
   assert.match(body(response).error, /only be configured on a QA or development instance/);
 });

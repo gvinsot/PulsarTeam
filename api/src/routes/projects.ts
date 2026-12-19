@@ -28,6 +28,7 @@ import {
   ProjectImportAuthorizationError,
 } from '../services/projectTransfer.js';
 import { errorMessage } from '../lib/errors.js';
+import { registerSocialRoutes } from './projectSocial.js';
 import type { AgentManager } from '../services/agentManager/index.js';
 import type { SkillManager } from '../services/skillManager.js';
 import type { MCPManager } from '../services/mcpManager.js';
@@ -788,6 +789,8 @@ export function projectRoutes(
       }
     })
   );
+
+  registerSocialRoutes(router);
 
   return router;
 }

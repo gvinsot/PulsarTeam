@@ -20,7 +20,7 @@ interface Channel {
 
 const refreshDue = `(environment = 'prod' AND credential IS NOT NULL AND
   (refresh_at <= now() OR (provider = 'youtube' AND refresh_at IS NULL)))`;
-const due = `environment = $1 AND (
+const due = `environment = $1 AND project_id IS NOT NULL AND (
   (enabled AND next_run_at <= now()) OR
   ${refreshDue}
 )`;

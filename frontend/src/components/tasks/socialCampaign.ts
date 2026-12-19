@@ -66,3 +66,15 @@ export function campaignUpdate(
     return { error: 'social.completeCredentials' };
   return { update };
 }
+
+/**
+ * Mirrors the API's project admin rule (checkProjectAccess): only an
+ * instance admin or the project owner may configure its video campaign.
+ */
+export function canManageCampaign(
+  user: { userId: string; role: string } | null | undefined,
+  project: { owner_id: string | null } | null
+): boolean {
+  if (!user || !project) return false;
+  return user.role === 'admin' || (!!project.owner_id && project.owner_id === user.userId);
+}

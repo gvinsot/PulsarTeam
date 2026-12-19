@@ -55,7 +55,7 @@ interface Channel {
 
 async function mutateChannel(
   environment: string,
-  boardId: string,
+  projectId: string,
   provider: SocialProvider,
   work: (client: PoolClient, channel: Channel) => Promise<void>,
   create?: SocialSettings
@@ -65,11 +65,11 @@ async function mutateChannel(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const scope = [environment, boardId, provider];
+    const scope = [environment, projectId, provider];
     if (create) {
       await client.query(
-        `INSERT INTO social_channels(environment, board_id, provider, catalog_url, interval_hours)
-         VALUES ($1,$2,$3,$4,$5) ON CONFLICT (environment,board_id,provider) DO NOTHING`,
+        `INSERT INTO social_channels(environment, project_id, provider, catalog_url, interval_hours)
+         VALUES ($1,$2,$3,$4,$5) ON CONFLICT (environment,project_id,provider) DO NOTHING`,
         [...scope, create.catalogUrl, create.intervalHours]
       );
     }
@@ -77,7 +77,7 @@ async function mutateChannel(
     // must see the record after obtaining the lock, including a refreshed token.
     const { rows: found } = await client.query<{ id: string; locked: boolean }>(
       `SELECT id, pg_try_advisory_xact_lock(hashtextextended(id::text,0)) AS locked
-       FROM social_channels WHERE environment=$1 AND board_id=$2 AND provider=$3`,
+       FROM social_channels WHERE environment=$1 AND project_id=$2 AND provider=$3`,
       scope
     );
     if (!found[0]) throw new SettingsError(404, 'Channel settings not found.');
@@ -99,7 +99,7 @@ async function mutateChannel(
   }
 }
 
-export async function readSocialCampaign(boardId: string) {
+export async function readSocialCampaign(projectId: string) {
   const environment = socialEnvironment();
   const pool = getPool();
   if (!pool) throw new SettingsError(503, 'Database unavailable');
@@ -109,14 +109,14 @@ export async function readSocialCampaign(boardId: string) {
               c.next_run_at AS "nextRunAt", c.account_label AS "accountLabel",
               COALESCE((SELECT json_agg(json_build_object('clipId',d.clip_id,'status',d.status,'remoteId',d.remote_id)
                 ORDER BY d.updated_at DESC, d.clip_id) FROM social_deliveries d WHERE d.channel_id=c.id), '[]') AS deliveries
-       FROM social_channels c WHERE c.environment=$1 AND c.board_id=$2 ORDER BY c.provider`,
-    [environment, boardId]
+       FROM social_channels c WHERE c.environment=$1 AND c.project_id=$2 ORDER BY c.provider`,
+    [environment, projectId]
   );
   return { channels: rows, previewOnly: environment !== 'prod' };
 }
 
 export async function configureSocialPreview(
-  boardId: string,
+  projectId: string,
   provider: SocialProvider,
   input: Pick<SocialSettings, 'catalogUrl' | 'intervalHours' | 'alreadyPublished'>
 ) {
@@ -126,7 +126,7 @@ export async function configureSocialPreview(
       403,
       'Social previews can only be configured on a QA or development instance.'
     );
-  return saveSettings(environment, boardId, provider, {
+  return saveSettings(environment, projectId, provider, {
     catalogUrl: input.catalogUrl,
     intervalHours: input.intervalHours,
     alreadyPublished: input.alreadyPublished,
@@ -135,7 +135,7 @@ export async function configureSocialPreview(
 }
 
 export async function configureSocialChannel(
-  boardId: string,
+  projectId: string,
   provider: SocialProvider,
   input: SocialSettings
 ) {
@@ -157,12 +157,12 @@ export async function configureSocialChannel(
       );
     }
   }
-  return saveSettings(environment, boardId, provider, input, connection);
+  return saveSettings(environment, projectId, provider, input, connection);
 }
 
 function saveSettings(
   environment: string,
-  boardId: string,
+  projectId: string,
   provider: SocialProvider,
   input: SocialSettings,
   connection?: Connection
@@ -170,7 +170,7 @@ function saveSettings(
   const previewOnly = environment !== 'prod';
   return mutateChannel(
     environment,
-    boardId,
+    projectId,
     provider,
     async (client, channel) => {
       if (input.enabled && !previewOnly && !channel.connected && !connection)
@@ -220,8 +220,8 @@ function saveSettings(
   );
 }
 
-export function disconnectSocialChannel(boardId: string, provider: SocialProvider) {
-  return mutateChannel(socialEnvironment(), boardId, provider, async (client, channel) => {
+export function disconnectSocialChannel(projectId: string, provider: SocialProvider) {
+  return mutateChannel(socialEnvironment(), projectId, provider, async (client, channel) => {
     await client.query(
       `UPDATE social_channels SET enabled=false,credential=NULL,refresh_at=NULL,
         last_status='disconnected',failures=0 WHERE id=$1`,
@@ -231,12 +231,12 @@ export function disconnectSocialChannel(boardId: string, provider: SocialProvide
 }
 
 export function resolveSocialDelivery(
-  boardId: string,
+  projectId: string,
   provider: SocialProvider,
   clipId: string,
   decision: 'published' | 'retry'
 ) {
-  return mutateChannel(socialEnvironment(), boardId, provider, async (client, channel) => {
+  return mutateChannel(socialEnvironment(), projectId, provider, async (client, channel) => {
     const { rowCount } = await client.query(
       `UPDATE social_deliveries SET status=$3,checkpoint=NULL,
           remote_id=CASE WHEN $3='pending' THEN NULL ELSE remote_id END, updated_at=now()
