@@ -374,7 +374,7 @@ def get_agent_project_dir(agent_id: str) -> Optional[str]:
     return None
 
 
-def _chown_recursive(path: str, uid: int, gid: int):
+def _chown_recursive(path: str, uid: int, gid: int) -> bool:
     """Best-effort recursive chown + chmod dirs to 0o700.
 
     Without the chmod, dirs created by the parent UID (e.g. via `git clone`)
@@ -391,22 +391,27 @@ def _chown_recursive(path: str, uid: int, gid: int):
         if len(examples) < 5:
             examples.append(f"{target}: {exc}")
 
+    def walk_error(exc: OSError) -> None:
+        record_failure(exc.filename or path, exc)
+
+    # Work relative to the open directory. A checkout can contain links to
+    # paths outside the agent's HOME, even on the first clone.
+    visited = False
     try:
-        for root, dirs, files in os.walk(path):
+        for root, _, files, fd in os.fwalk(path, onerror=walk_error):
+            visited = True
             try:
-                os.chown(root, uid, gid)
-                os.chmod(root, 0o700)
+                os.fchown(fd, uid, gid)
+                os.fchmod(fd, 0o700)
             except OSError as e:
                 record_failure(root, e)
             for name in files:
-                file_path = os.path.join(root, name)
                 try:
-                    os.chown(file_path, uid, gid)
+                    os.chown(name, uid, gid, dir_fd=fd, follow_symlinks=False)
                 except OSError as e:
-                    record_failure(file_path, e)
+                    record_failure(os.path.join(root, name), e)
     except OSError as e:
-        logger.warning(f"[Agent User] chown {path} -> uid={uid} failed: {e}")
-        return
+        walk_error(e)
 
     if failure_count:
         logger.warning(
@@ -417,6 +422,68 @@ def _chown_recursive(path: str, uid: int, gid: int):
             failure_count,
             f" (examples: {'; '.join(examples)})" if examples else "",
         )
+    return visited and not failure_count
+
+
+def _repo_ownership_signature(repo: Path, uid: int, gid: int) -> Optional[bytes]:
+    """Bounded probes, independent of the number of working tree files.
+
+    A restore can preserve ownership and mtime. Check directory identity and
+    ctime too, and never rely on the receipt alone for current permissions.
+    """
+    identity = [uid, gid]
+    git_dir = repo / ".git"
+    try:
+        for directory in (repo, git_dir, git_dir / "objects", git_dir / "refs"):
+            info = directory.lstat()
+            if (info.st_uid, info.st_gid, info.st_mode) != (uid, gid, stat.S_IFDIR | 0o700):
+                return None
+            identity.extend((info.st_dev, info.st_ino))
+            # Even a clean git status can create and remove .git/index.lock.
+            if directory != git_dir:
+                identity.append(info.st_ctime_ns)
+        for name in ("HEAD", "config", "index"):
+            try:
+                info = (git_dir / name).lstat()
+            except FileNotFoundError:
+                if name == "index":  # An empty repository has no index yet.
+                    continue
+                return None
+            if not stat.S_ISREG(info.st_mode) or (info.st_uid, info.st_gid) != (uid, gid):
+                return None
+    except OSError:
+        return None
+    return repr(identity).encode("ascii")
+
+
+def _ensure_repo_ownership(path: str, uid: int, gid: int, *, cloned: bool = False) -> None:
+    # Keep successful repairs on the persistent volume, outside agent-writable
+    # HOMEs. Each agent and checkout has its own record, including secondaries.
+    repo = Path(path)
+    key = hashlib.sha256(os.fsencode(path)).hexdigest()
+    receipt = Path(DATA_DIR, ".project-ownership", key)
+    if not cloned:
+        signature = _repo_ownership_signature(repo, uid, gid)
+        try:
+            if signature is not None and receipt.read_bytes() == signature:
+                return
+        except OSError:
+            pass
+
+    # Interrupted or partially failed walks must be retried on the next refresh.
+    try:
+        receipt.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("[Project] Cannot invalidate ownership record: %s", exc)
+    if not _chown_recursive(path, uid, gid):
+        return
+    signature = _repo_ownership_signature(repo, uid, gid)
+    if signature is not None:
+        try:
+            receipt.parent.mkdir(mode=0o700, exist_ok=True)
+            receipt.write_bytes(signature)
+        except OSError as exc:
+            logger.warning("[Project] Cannot persist ownership record: %s", exc)
 
 
 def _ensure_project_parents(projects_base: str, project_dir: str,
@@ -823,14 +890,14 @@ async def _clone_or_update_one(
     failure so the caller can fail the action). Credentials are assumed already
     installed in the agent HOME; the token is embedded only in the initial clone
     URL and then stripped from `.git/config`."""
+    _ensure_project_parents(projects_base, repo_dir, agent_uid, agent_gid)
     if os.path.isdir(os.path.join(repo_dir, ".git")):
         # A working copy belongs to the agent: preparing its context must never
         # reset its branch, index, uncommitted changes or local commits.
-        await asyncio.to_thread(_chown_recursive, repo_dir, agent_uid, agent_gid)
+        await asyncio.to_thread(_ensure_repo_ownership, repo_dir, agent_uid, agent_gid)
         return repo_dir
 
     # Clone path — fresh materialization.
-    _ensure_project_parents(projects_base, repo_dir, agent_uid, agent_gid)
     if os.path.exists(repo_dir) and os.listdir(repo_dir):
         raise RuntimeError(f"Refusing to replace non-empty workspace: {repo_dir}")
 
@@ -878,7 +945,7 @@ async def _clone_or_update_one(
         await p.wait()
 
     # Hand the freshly cloned tree to the agent UID so the dropped CLI can use it.
-    await asyncio.to_thread(_chown_recursive, repo_dir, agent_uid, agent_gid)
+    await asyncio.to_thread(_ensure_repo_ownership, repo_dir, agent_uid, agent_gid, cloned=True)
     return repo_dir
 
 
@@ -925,7 +992,16 @@ async def _ensure_agent_project_locked(
     username = _sanitize_agent_id(agent_id)
     agent_data_dir = os.path.join(DATA_DIR, "agents", username)
     projects_base = os.path.join(agent_data_dir, "projects")
-    project_dir = os.path.join(projects_base, project) if project else None
+
+    def project_path(name: str) -> str:
+        # Never repair through an agent-controlled link into a different HOME.
+        path = Path(projects_base, name)
+        if (os.path.isabs(name) or ".." in path.parts or path == Path(projects_base)
+                or path.resolve() != path.absolute() or (path / ".git").is_symlink()):
+            raise RuntimeError(f"Unsafe project path: {path}")
+        return str(path)
+
+    project_dir = project_path(project) if project else None
     if project and not git_url:
         raise ValueError("git_url is required when project is set")
     previous_project_dir = get_agent_project_dir(agent_id)
@@ -953,7 +1029,7 @@ async def _ensure_agent_project_locked(
         fn = (sr or {}).get("full_name")
         url = (sr or {}).get("git_url")
         if fn and url:
-            secondary_dirs.append((os.path.join(projects_base, fn), url))
+            secondary_dirs.append((project_path(fn), url))
 
     def _all_repos_present() -> bool:
         if not os.path.isdir(os.path.join(project_dir, ".git")):
@@ -964,7 +1040,10 @@ async def _ensure_agent_project_locked(
     # TTL fast path: same primary, ALL repos (primary + secondaries) present,
     # and refreshed very recently. If a secondary is missing, fall through so
     # it gets cloned.
-    if cached and cached.get("project") == project and _all_repos_present():
+    owner = (agent_uid, agent_gid)
+    secondaries = {directory for directory, _ in secondary_dirs}
+    if (cached and cached.get("project") == project and cached.get("owner") == owner
+            and cached.get("secondaries") == secondaries and _all_repos_present()):
         last = cached.get("updated_at", 0.0)
         if (time.monotonic() - last) < _PROJECT_REFRESH_TTL_SECONDS:
             return project_dir
@@ -996,7 +1075,10 @@ async def _ensure_agent_project_locked(
     if previous_project_dir != project_dir:
         await _close_project_terminal(agent_id)
     _write_primary_sentinel(projects_base, project, agent_uid, agent_gid)
-    _agent_projects[agent_id] = {"project": project, "path": project_dir, "updated_at": time.monotonic()}
+    _agent_projects[agent_id] = {
+        "project": project, "path": project_dir, "owner": owner,
+        "secondaries": secondaries, "updated_at": time.monotonic(),
+    }
     logger.info(
         f"[Project] Ready {project} (+{len(secondary_dirs)} secondary) for agent {agent_id[:12]} at {project_dir}"
     )
