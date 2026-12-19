@@ -42,6 +42,12 @@ export interface OAuthProviderSpec<TConfig extends { clientId: string; clientSec
    * `Accept: application/json` or the response parses to an empty object.
    */
   refreshHeaders?: Record<string, string>;
+  /**
+   * Called after a stored token is deleted (/disconnect, or a refresh token the
+   * provider declared revoked) so the provider can drop any in-memory state
+   * derived from it, e.g. GitHub's token-validation cache.
+   */
+  onTokenRemoved?(scopeType: OAuthTokenRecord['scopeType'], scopeId: string): void;
   /** Builds the provider consent URL for GET /auth-url (scopes/endpoint/extras live here). */
   buildAuthUrl(req: express.Request, config: TConfig, state: string): string;
   /** Issues the HMAC-signed OAuth state. `req` lets onedrive read its consumer-flow flag. */
@@ -109,6 +115,7 @@ export function makeRefresh<TConfig extends { clientId: string; clientSecret: st
       // Transient failures (429, 5xx) must keep the token so the next call retries.
       if (data.error === 'invalid_grant' || data.error === 'bad_refresh_token') {
         await deleteOAuthToken(spec.provider, record.scopeType, record.scopeId);
+        spec.onTokenRemoved?.(record.scopeType, record.scopeId);
       } else {
         console.warn(
           `⚠️ [${spec.label}] Token refresh failed (HTTP ${response.status}) for ${record.scopeType}:${record.scopeId} — keeping token for retry:`,
@@ -247,6 +254,7 @@ export function oauthProviderRoutes<TConfig extends { clientId: string; clientSe
       const username = authorized.username || 'default';
       const { scopeType, scopeId } = resolveScope(agentId, boardId, username);
       await deleteOAuthToken(spec.provider, scopeType, scopeId);
+      spec.onTokenRemoved?.(scopeType, scopeId);
       console.log(`🔌 [${spec.label}] Disconnected ${scopeType}:${scopeId}`);
       res.json({ success: true });
     })

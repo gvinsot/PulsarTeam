@@ -1,4 +1,5 @@
 import express from 'express';
+import { createHash } from 'node:crypto';
 import { errorMessage } from '../lib/errors.js';
 import {
   getAgentById,
@@ -271,15 +272,16 @@ export class GitHubReconnectRequiredError extends Error {
   }
 }
 
+/** Outcome of one `GET /user` probe. Only `rejected` (HTTP 401) proves a token dead. */
+type TokenProbe = 'ok' | 'rejected' | 'unknown';
+
 /**
- * Best-effort liveness check for a GitHub token: `GET /user` with the token and
- * report whether GitHub *definitively* rejected it (HTTP 401). Any other outcome
- * — 200, a 403 rate-limit, a 5xx, or a network failure that survives the retry
- * budget — returns `true` (usable): an ambiguous result must never cause us to
- * throw away a token that might be perfectly good. Only a clear 401 is treated
- * as dead, since that's what an expired/revoked OAuth token returns.
+ * Probe a GitHub token with `GET /user`. A 2xx is `ok`, a 401 is `rejected`.
+ * Anything else — a 403 rate-limit, a 5xx, or a network failure that survives
+ * the retry budget — is `unknown`: an ambiguous result must never cause us to
+ * throw away a token that might be perfectly good.
  */
-async function isGitHubTokenUsable(token: string): Promise<boolean> {
+async function probeGitHubToken(token: string): Promise<TokenProbe> {
   try {
     const res = await fetchWithRetry(
       'https://api.github.com/user',
@@ -292,11 +294,165 @@ async function isGitHubTokenUsable(token: string): Promise<boolean> {
       },
       2
     );
-    return res.status !== 401;
+    if (res.status === 401) return 'rejected';
+    return res.ok ? 'ok' : 'unknown';
   } catch {
     // Network error / timeout after retries — can't prove the token is dead, so
     // keep it rather than falling back on a transient blip.
-    return true;
+    return 'unknown';
+  }
+}
+
+/** Best-effort liveness check: only a definitive 401 counts as unusable. */
+async function isGitHubTokenUsable(token: string): Promise<boolean> {
+  return (await probeGitHubToken(token)) !== 'rejected';
+}
+
+/*
+ * ── Token validation cache ──────────────────────────────────────────────────
+ *
+ * `getGitHubCredentialsForAgent` runs when a chat message is prepared AND on
+ * every tool round, so without this an agent with the GitHub plugin waited on a
+ * `GET /user` round-trip before even a local file read. Two mechanisms cut it:
+ *
+ *   - single-flight: concurrent validations of the same connection + token
+ *     share one probe;
+ *   - a short positive cache: a token GitHub answered 2xx for is trusted again
+ *     for VALIDATION_TTL_MS without a new probe.
+ *
+ * The key is the connection (`scopeType:scopeId` of the stored record) plus a
+ * SHA-256 fingerprint of the token, so a rotated/refreshed token never reuses
+ * the old verdict, one agent's or board's connection never vouches for
+ * another's, and no secret is kept in memory as a key. Only confirmed `ok`
+ * probes are cached: `unknown` (network, 5xx, rate-limit) is re-probed next time
+ * and `rejected` purges every entry for that token.
+ *
+ * The cache only skips the network probe. Agent/board lookup, plugin
+ * attachment and token resolution still run on EVERY call, so detaching the
+ * plugin or deleting the token takes effect immediately.
+ */
+const DEFAULT_VALIDATION_TTL_MS = 60_000;
+const MAX_VALIDATION_ENTRIES = 1_000;
+
+function validationTtlMs(): number {
+  const raw = Number(process.env.GITHUB_TOKEN_VALIDATION_TTL_MS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_VALIDATION_TTL_MS;
+}
+
+interface ValidationEntry {
+  connection: string;
+  fingerprint: string;
+  expiresAt: number;
+}
+const validatedTokens = new Map<string, ValidationEntry>();
+const validationsInFlight = new Map<string, Promise<TokenProbe>>();
+/** Bumped on invalidation so a probe started before it cannot re-cache a stale verdict. */
+const connectionGenerations = new Map<string, number>();
+
+function tokenFingerprint(token: string): string {
+  return createHash('sha256').update(token).digest('hex').slice(0, 32);
+}
+
+function connectionKey(scopeType: string, scopeId: string): string {
+  return `${scopeType}:${scopeId}`;
+}
+
+function bumpGeneration(connection: string): void {
+  connectionGenerations.set(connection, (connectionGenerations.get(connection) ?? 0) + 1);
+}
+
+/** Forget every cached verdict for one connection (plugin removed, token deleted or rotated). */
+export function invalidateGitHubTokenValidation(scopeType: string, scopeId: string): void {
+  const connection = connectionKey(scopeType, scopeId);
+  bumpGeneration(connection);
+  for (const [key, entry] of validatedTokens) {
+    if (entry.connection === connection) validatedTokens.delete(key);
+  }
+  for (const key of validationsInFlight.keys()) {
+    if (key.startsWith(`${connection}#`)) validationsInFlight.delete(key);
+  }
+}
+
+/** Forget every cached verdict for a token GitHub just rejected, whatever the connection. */
+function invalidateTokenEverywhere(token: string): void {
+  const fingerprint = tokenFingerprint(token);
+  for (const [key, entry] of validatedTokens) {
+    if (entry.fingerprint !== fingerprint) continue;
+    validatedTokens.delete(key);
+    bumpGeneration(entry.connection);
+  }
+}
+
+/** Test hook: drop all cached validations. */
+export function resetGitHubTokenValidationCache(): void {
+  validatedTokens.clear();
+  validationsInFlight.clear();
+  connectionGenerations.clear();
+}
+
+function rememberValidation(
+  key: string,
+  connection: string,
+  fingerprint: string,
+  tokenExpiresAt: number | null | undefined
+): void {
+  const ttl = validationTtlMs();
+  if (ttl <= 0) return;
+  const now = Date.now();
+  // Never trust a verdict past the token's own expiry.
+  const expiresAt = Math.min(now + ttl, tokenExpiresAt ?? Infinity);
+  if (expiresAt <= now) return;
+  if (validatedTokens.size >= MAX_VALIDATION_ENTRIES) {
+    for (const [k, e] of validatedTokens) if (e.expiresAt <= now) validatedTokens.delete(k);
+    // Still full: evict the oldest insertion (Map preserves insertion order).
+    const oldest = validatedTokens.keys().next();
+    if (validatedTokens.size >= MAX_VALIDATION_ENTRIES && !oldest.done) {
+      validatedTokens.delete(oldest.value);
+    }
+  }
+  validatedTokens.set(key, { connection, fingerprint, expiresAt });
+}
+
+/**
+ * Validate `token` as the credential of the connection `record` describes,
+ * reusing a recent positive verdict or an in-flight probe when there is one.
+ */
+async function validateGitHubConnectionToken(
+  record: Pick<OAuthTokenRecord, 'scopeType' | 'scopeId' | 'expiresAt'>,
+  token: string
+): Promise<TokenProbe> {
+  const connection = connectionKey(record.scopeType, record.scopeId);
+  // Rotation: a different token for this connection makes older verdicts moot.
+  const fingerprint = tokenFingerprint(token);
+  const key = `${connection}#${fingerprint}`;
+
+  const cached = validatedTokens.get(key);
+  if (cached) {
+    if (cached.expiresAt > Date.now()) return 'ok';
+    validatedTokens.delete(key);
+  }
+  for (const [k, entry] of validatedTokens) {
+    if (entry.connection === connection && entry.fingerprint !== fingerprint) {
+      validatedTokens.delete(k);
+    }
+  }
+
+  const pending = validationsInFlight.get(key);
+  if (pending) return pending;
+
+  const generation = connectionGenerations.get(connection) ?? 0;
+  const probe = probeGitHubToken(token).then(result => {
+    if (result === 'rejected') invalidateTokenEverywhere(token);
+    else if (result === 'ok' && (connectionGenerations.get(connection) ?? 0) === generation) {
+      rememberValidation(key, connection, fingerprint, record.expiresAt);
+    }
+    return result;
+  });
+  validationsInFlight.set(key, probe);
+  try {
+    return await probe;
+  } finally {
+    if (validationsInFlight.get(key) === probe) validationsInFlight.delete(key);
   }
 }
 
@@ -315,6 +471,9 @@ export async function getGitHubCredentialsForAgent(
   const board = agent.boardId ? await getBoardById(agent.boardId) : null;
   const agentAttached = Array.isArray(agent.skills) && agent.skills.includes('skill-github');
   const boardAttached = Array.isArray(board?.plugins) && board.plugins.includes('skill-github');
+  // A detached plugin no longer authorizes its connection: drop its verdicts.
+  if (!agentAttached) invalidateGitHubTokenValidation('agent', agent.id);
+  if (!boardAttached && agent.boardId) invalidateGitHubTokenValidation('board', agent.boardId);
   if (!agentAttached && !boardAttached) return null;
 
   const hit = await resolveOAuthTokenRecord(
@@ -329,7 +488,9 @@ export async function getGitHubCredentialsForAgent(
     login: recordLogin(hit.record),
     provider: 'github' as const,
   };
-  if (await isGitHubTokenUsable(oauthCreds.token)) return oauthCreds;
+  if ((await validateGitHubConnectionToken(hit.record, oauthCreds.token)) !== 'rejected') {
+    return oauthCreds;
+  }
   const recovered = await recoverRejectedGitHubToken(hit.record);
   if (recovered) return { ...oauthCreds, token: recovered };
   throw new GitHubReconnectRequiredError();
@@ -507,6 +668,7 @@ const githubSpec: OAuthProviderSpec<{ clientId: string; clientSecret: string }> 
   refreshTokenUrl: () => GITHUB_TOKEN_URL,
   // Without this GitHub answers in form-urlencoded and the response parses empty.
   refreshHeaders: { Accept: 'application/json' },
+  onTokenRemoved: (scopeType, scopeId) => invalidateGitHubTokenValidation(scopeType, scopeId),
   refreshNotConfiguredError:
     'Cannot refresh the GitHub token: GITHUB_OAUTH_CLIENT_ID / GITHUB_OAUTH_CLIENT_SECRET are not set.',
 };
