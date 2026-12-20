@@ -616,6 +616,7 @@ function listChanges(scan: ChangeScan): { changedFiles: ChangedFileList; truncat
 export class CodeIndexService {
   storageRoot: string;
   allowedRoots: string[];
+  privateRoots: string[] = [];
   maxFiles: number;
   maxFileSize: number;
   embeddingDimension: number;
@@ -703,6 +704,25 @@ export class CodeIndexService {
       this.vectorStorePromise = this.vectorStoreFactory();
     }
     return this.vectorStorePromise;
+  }
+
+  /**
+   * Allow one more root. A `private` root (the agent project mirrors, see
+   * codeIndexMirror.ts) holds code the REST readers must not serve: its access
+   * is decided per agent by the Code Index MCP.
+   */
+  addAllowedRoot(root: string, { private: isPrivate = false }: { private?: boolean } = {}): void {
+    const resolved = path.resolve(root);
+    if (!this.allowedRoots.includes(resolved)) this.allowedRoots.push(resolved);
+    if (isPrivate && !this.privateRoots.includes(resolved)) this.privateRoots.push(resolved);
+  }
+
+  /** True when `targetPath` is inside a root registered as private. */
+  isPrivatePath(targetPath: string): boolean {
+    return this.privateRoots.some(root => {
+      const relative = path.relative(root, path.resolve(targetPath));
+      return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+    });
   }
 
   isPathAllowed(targetPath: string): boolean {

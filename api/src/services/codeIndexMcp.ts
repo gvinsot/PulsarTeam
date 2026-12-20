@@ -10,6 +10,7 @@ import type {
   SyncResult,
 } from './codeIndexService.js';
 import { CODE_INDEX_SERVER_INSTRUCTIONS } from './codeIndexGuidance.js';
+import { CodeIndexMirror } from './codeIndexMirror.js';
 
 /**
  * The repo-header fields rendered below. Two different results reach them:
@@ -306,7 +307,66 @@ function summarizeCallers(result: RenderedCallers) {
   return `${header}\n${lines.join('\n')}`;
 }
 
-export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
+/** Who is calling, and the mirror of agent projects (see codeIndexMirror.ts). */
+export interface CodeIndexMcpOptions {
+  agentId?: string | null;
+  mirror?: CodeIndexMirror | null;
+}
+
+export function createCodeIndexMcpServer(
+  codeIndexService: CodeIndexService,
+  { agentId = null, mirror = null }: CodeIndexMcpOptions = {}
+) {
+  /** Refuse folders inside another project's mirror. */
+  const assertFolderAccess = async (folderPath: string) => {
+    if (!mirror) return;
+    const absolute = await codeIndexService.resolveInputFolder(folderPath);
+    if (!(await mirror.canAccess(agentId, absolute))) {
+      throw new Error(`Path "${absolute}" is outside allowed roots`);
+    }
+  };
+
+  /** resolveRepoId, plus the mirror access check on the repo it names. */
+  const resolveRepo = async (selector: {
+    repoId?: string | null;
+    repoName?: string | null;
+  }): Promise<string> => {
+    const repoId = await codeIndexService.resolveRepoId(selector);
+    if (!mirror) return repoId;
+    const repoIndex = await codeIndexService.loadIndex(repoId).catch(() => null);
+    if (repoIndex && !(await mirror.canAccess(agentId, repoIndex.repo.rootPath))) {
+      throw new Error(
+        `Indexed repo "${repoIndex.repo.name}" is a mirror of another project and is not readable by this agent`
+      );
+    }
+    return repoId;
+  };
+
+  /** Drop the repos the caller may not read (other projects' mirrors). */
+  const visibleRepos = async <T extends { rootPath: string }>(repos: T[]): Promise<T[]> => {
+    if (!mirror) return repos;
+    const allowed = await Promise.all(repos.map(repo => mirror.canAccess(agentId, repo.rootPath)));
+    return repos.filter((_, index) => allowed[index]);
+  };
+
+  /**
+   * The folder ensure_indexed should index: the requested one when it exists on
+   * this host, otherwise the server-side mirror of the agent's current project.
+   */
+  const resolveEnsureTarget = async (folderPath: string, repoName: string | undefined) => {
+    if (!mirror || !agentId) return { folderPath, repoName, mirrored: null };
+    const absolute = await codeIndexService.resolveInputFolder(folderPath);
+    const local =
+      codeIndexService.isPathAllowed(absolute) &&
+      (await fs
+        .stat(absolute)
+        .then(stat => stat.isDirectory())
+        .catch(() => false));
+    if (local) return { folderPath, repoName, mirrored: null };
+    const mirrored = await mirror.ensure(agentId, { requestedPath: folderPath, repoName });
+    return { folderPath: mirrored.folder, repoName: repoName || mirrored.project, mirrored };
+  };
+
   const server = new McpServer(
     {
       name: 'Code Index',
@@ -339,6 +399,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
         .describe('Maximum file size in bytes'),
     },
     async ({ path: folderPath, repoName, maxFiles, maxFileSize }) => {
+      await assertFolderAccess(folderPath);
       const repo = await codeIndexService.indexFolder({
         folderPath,
         repoName,
@@ -377,6 +438,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
     async ({ subpath = '', repoName, maxFiles, maxFileSize }) => {
       const workspaceRoot = await detectWorkspaceRoot();
       const targetPath = subpath ? path.resolve(workspaceRoot, subpath) : workspaceRoot;
+      await assertFolderAccess(targetPath);
 
       const repo = await codeIndexService.indexFolder({
         folderPath: targetPath,
@@ -401,7 +463,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
     'List all indexed repositories currently available in the code index.',
     {},
     async () => {
-      const repos = await codeIndexService.listRepos();
+      const repos = await visibleRepos(await codeIndexService.listRepos());
       const summary = repos.length
         ? repos
             .map(
@@ -429,7 +491,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       project: z.string().min(1).describe('Project/repository name, e.g. "PulsarTeam"'),
     },
     async ({ project }) => {
-      const repos = await codeIndexService.findReposByProject(project);
+      const repos = await visibleRepos(await codeIndexService.findReposByProject(project));
       const summary = repos.length
         ? repos
             .map(
@@ -457,7 +519,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       ...REPO_SELECTOR,
     },
     async ({ repoId: repoIdArg, repoName }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const [summary, freshness] = await Promise.all([
         codeIndexService.getRepoSummary(repoId),
         codeIndexService.getFreshness(repoId),
@@ -480,7 +542,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       ...REPO_SELECTOR,
     },
     async ({ repoId: repoIdArg, repoName }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const tree = await codeIndexService.getFileTree(repoId);
       return {
         content: [
@@ -501,7 +563,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       filePath: z.string().describe('Indexed file path, relative to repo root'),
     },
     async ({ repoId: repoIdArg, repoName, filePath }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const outline = await codeIndexService.getFileOutline(repoId, filePath);
       return {
         content: [
@@ -533,7 +595,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
         .describe('Extra context lines around the symbol'),
     },
     async ({ repoId: repoIdArg, repoName, symbolId, verify = false, contextLines = 0 }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const symbol = await codeIndexService.getSymbol(repoId, symbolId, { verify, contextLines });
       return {
         content: [
@@ -563,7 +625,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
         ),
     },
     async ({ repoId: repoIdArg, repoName, filePath, startLine, endLine }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const range = await codeIndexService.readFileRange(repoId, filePath, { startLine, endLine });
       const width = String(range.endLine).length;
       const numbered = range.content
@@ -606,7 +668,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       pathPrefix: pathPrefixSchema,
     },
     async ({ repoId: repoIdArg, repoName, query, kind, topK = 10, pathPrefix }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const [results, freshness] = await Promise.all([
         codeIndexService.searchSymbols(repoId, { query, kind, topK, pathPrefix }),
         codeIndexService.getFreshness(repoId),
@@ -632,7 +694,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       pathPrefix: pathPrefixSchema,
     },
     async ({ repoId: repoIdArg, repoName, query, topK = 10, pathPrefix }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const [results, freshness] = await Promise.all([
         codeIndexService.searchSemantic(repoId, { query, topK, pathPrefix }),
         codeIndexService.getFreshness(repoId),
@@ -658,7 +720,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       pathPrefix: pathPrefixSchema,
     },
     async ({ repoId: repoIdArg, repoName, query, topK = 10, pathPrefix }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const [results, freshness] = await Promise.all([
         codeIndexService.searchText(repoId, { query, topK, pathPrefix }),
         codeIndexService.getFreshness(repoId),
@@ -719,7 +781,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
         .describe('Lines of context before/after each match (default 0)'),
     },
     async ({ repoId: repoIdArg, repoName, ...options }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const [result, freshness] = await Promise.all([
         codeIndexService.searchFulltext(repoId, options),
         codeIndexService.getFreshness(repoId),
@@ -751,7 +813,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
         .describe('Maximum number of files returned (default 50)'),
     },
     async ({ repoId: repoIdArg, repoName, pattern, pathPrefix, limit }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const result = await codeIndexService.findFiles(repoId, { pattern, pathPrefix, limit });
       const list = result.files.length
         ? result.files
@@ -797,7 +859,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
         .describe('Include import/re-export statements (default true)'),
     },
     async ({ repoId: repoIdArg, repoName, symbolId, limit, minConfidence, includeImports }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const result = await codeIndexService.findReferences(repoId, symbolId, {
         limit,
         minConfidence,
@@ -824,7 +886,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       minConfidence: confidenceSchema,
     },
     async ({ repoId: repoIdArg, repoName, symbolId, limit, minConfidence }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const result = await codeIndexService.findCallers(repoId, symbolId, { limit, minConfidence });
       return {
         content: [
@@ -851,13 +913,22 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
           'Display name when a new index is created (default: folder name); also picks among several indexes of the same folder'
         ),
     },
-    async ({ path: folderPath, repoName }) => {
-      const result = await codeIndexService.ensureIndexed({ folderPath, repoName });
+    async ({ path: requestedPath, repoName: requestedName }) => {
+      await assertFolderAccess(requestedPath);
+      const target = await resolveEnsureTarget(requestedPath, requestedName);
+      const result = await codeIndexService.ensureIndexed({
+        folderPath: target.folderPath,
+        repoName: target.repoName,
+      });
+      const mirrorNote = target.mirrored
+        ? `\nIndexed from a server-side mirror of ${target.mirrored.project} (remote default branch): ` +
+          `your unpushed workspace changes are not in it. Pass repoName "${result.repo.name}" to the other tools.`
+        : '';
       return {
         content: [
           {
             type: 'text',
-            text: `${summarizeEnsureIndexed(result)}\n\nJSON:\n${formatJson(result)}`,
+            text: `${summarizeEnsureIndexed(result)}${mirrorNote}\n\nJSON:\n${formatJson(result)}`,
           },
         ],
       };
@@ -871,7 +942,14 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       ...REPO_SELECTOR,
     },
     async ({ repoId: repoIdArg, repoName }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
+      // A mirror only changes when it is fetched: pull the remote first.
+      const mirroredProject = mirror?.projectOf(
+        (await codeIndexService.loadIndex(repoId)).repo.rootPath
+      );
+      if (mirror && mirroredProject && agentId) {
+        await mirror.ensure(agentId, { repoName: mirroredProject });
+      }
       const result = await codeIndexService.syncRepo(repoId);
       return {
         content: [
@@ -891,7 +969,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       ...REPO_SELECTOR,
     },
     async ({ repoId: repoIdArg, repoName }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const freshness = await codeIndexService.getFreshness(repoId, { useCache: false });
       return {
         content: [
@@ -924,7 +1002,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
         .describe('Files to update'),
     },
     async ({ repoId: repoIdArg, repoName, files }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const result = await codeIndexService.updateFiles(repoId, files);
       return {
         content: [
@@ -944,7 +1022,7 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
       ...REPO_SELECTOR,
     },
     async ({ repoId: repoIdArg, repoName }) => {
-      const repoId = await codeIndexService.resolveRepoId({ repoId: repoIdArg, repoName });
+      const repoId = await resolveRepo({ repoId: repoIdArg, repoName });
       const result = await codeIndexService.invalidate(repoId);
       return {
         content: [
@@ -960,6 +1038,33 @@ export function createCodeIndexMcpServer(codeIndexService: CodeIndexService) {
   return server;
 }
 
-export function createCodeIndexMcpHandler(codeIndexService: CodeIndexService) {
-  return createMcpHttpHandler('Code Index', () => createCodeIndexMcpServer(codeIndexService));
+/**
+ * Where agent project mirrors live: CODE_SEARCH_MIRROR_ROOT, else a sibling of
+ * the index storage root (writable in the production image, see Dockerfile).
+ */
+export function defaultMirrorRoot(codeIndexService: CodeIndexService): string {
+  return (
+    process.env.CODE_SEARCH_MIRROR_ROOT ||
+    path.join(path.dirname(codeIndexService.storageRoot), 'code-index-mirrors')
+  );
+}
+
+export function createCodeIndexMcpHandler(
+  codeIndexService: CodeIndexService,
+  mirror: CodeIndexMirror | null = new CodeIndexMirror(defaultMirrorRoot(codeIndexService), {
+    // Lazy imports: the DB and GitHub modules are only needed once an agent calls.
+    getAgent: async agentId => {
+      const { getAgentById } = await import('./database.js');
+      return getAgentById(agentId);
+    },
+    getCredentials: async agent => {
+      const { getGitHubCredentialsForAgent } = await import('../routes/github.js');
+      return getGitHubCredentialsForAgent(agent.id, agent.boardId || null);
+    },
+  })
+) {
+  if (mirror) codeIndexService.addAllowedRoot(mirror.root, { private: true });
+  return createMcpHttpHandler('Code Index', ({ agentId }) =>
+    createCodeIndexMcpServer(codeIndexService, { agentId, mirror })
+  );
 }

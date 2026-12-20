@@ -72,6 +72,25 @@ function handleValidationError(res: express.Response, error: unknown) {
 export function codeIndexRoutes(codeIndexService: CodeIndexService) {
   const router = express.Router();
 
+  // Agent project mirrors (services/codeIndexMirror.ts) hold the code of one
+  // project, readable only by that project's agents through the MCP. These
+  // tenant-agnostic readers must not serve them to anyone but an admin.
+  const hidesPrivate = (req: express.Request) => req.user?.role !== 'admin';
+  router.param('repoId', (req, res, next, repoId: string) => {
+    if (!hidesPrivate(req)) return next();
+    codeIndexService
+      .loadIndex(repoId)
+      .then(repoIndex => {
+        if (codeIndexService.isPrivatePath(repoIndex.repo.rootPath)) {
+          res.status(404).json({ error: `Repo "${repoId}" not found` });
+          return;
+        }
+        next();
+      })
+      // Unknown ids keep their existing per-route error.
+      .catch(() => next());
+  });
+
   // Index an arbitrary server-side path. Admin only: the body is a free-form
   // absolute path on the API container's filesystem — unlike /index-project,
   // which is confined to REPOS_BASE_DIR — so any authenticated user of any
@@ -101,10 +120,14 @@ export function codeIndexRoutes(codeIndexService: CodeIndexService) {
 
   router.get(
     '/repos',
-    asyncHandler(async (_req, res) => {
+    asyncHandler(async (req, res) => {
       try {
         const repos = await codeIndexService.listRepos();
-        res.json(repos);
+        res.json(
+          hidesPrivate(req)
+            ? repos.filter(repo => !codeIndexService.isPrivatePath(repo.rootPath))
+            : repos
+        );
       } catch (error) {
         res.status(500).json({ error: errorMessage(error) });
       }
