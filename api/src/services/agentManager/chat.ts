@@ -62,6 +62,7 @@ import {
   taskPlanSection,
 } from './promptSections.js';
 import { currentTaskPlan } from './taskPlan.js';
+import { PROMPT_CACHE_BOUNDARY, splitPromptCacheBoundary } from '../promptCache.js';
 
 /** _safeMaxTokens never goes below this, even when the window is full. */
 const OUTPUT_FLOOR_TOKENS = 1024;
@@ -254,8 +255,12 @@ export const chatMethods = {
     }
 
     const messages: any[] = [];
-    const systemContent = await this._buildSystemPrompt(agent, id, delegationDepth);
-    messages.push({ role: 'system', content: systemContent });
+    // The builder marks where the stable (cacheable) prefix ends; the marker is
+    // stripped here and only its offset travels on, see promptCache.ts.
+    const { content: systemContent, cachePrefixLength } = splitPromptCacheBoundary(
+      await this._buildSystemPrompt(agent, id, delegationDepth)
+    );
+    messages.push({ role: 'system', content: systemContent, cachePrefixLength });
 
     const modelUserMessage = userMessage;
     const { managesContext, isTaskExecution, activeTaskId } = await this._assembleMessages(
@@ -969,13 +974,54 @@ export const chatMethods = {
     id: string,
     delegationDepth: number
   ): Promise<string> {
+    // Order matters for prompt caching (promptCache.ts): every section that is
+    // stable across turns comes first, then PROMPT_CACHE_BOUNDARY, then the
+    // sections that change between turns (date, roster statuses, RAG docs,
+    // relevant tasks, file tree). Anthropic caches the part before the
+    // boundary; OpenAI caches any stable prefix on its own. Do not move a
+    // per-turn section above the boundary: it would invalidate the cache on
+    // every request.
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
-    let systemContent = `Your name is "${agent.name}".${agent.role ? ` Your role: ${agent.role}.` : ''}\n\nToday's date is ${todayStr}.\n\n${agent.instructions || 'You are a helpful AI assistant.'}`;
+    let systemContent = `Your name is "${agent.name}".${agent.role ? ` Your role: ${agent.role}.` : ''}\n\n${agent.instructions || 'You are a helpful AI assistant.'}`;
 
     // Everything this prompt may name about the rest of the instance — sibling
     // agents, boards, repos — is bounded by the agent's own tenant. Resolved
     // once here and threaded through every section below (lib/agentScope.ts).
     const boardScope = await getAgentBoardScope(agent);
+
+    const skills = await skillPrompt(agent, this.skillManager);
+    systemContent += skills.instructions;
+
+    // Empty inside the external-task profile (security/externalRunProfile.ts).
+    systemContent += credentialsSection(effectiveCredentials(agent));
+
+    if (skills.directAccess) {
+      const askableAgents = agentsVisibleTo(agent, Array.from(this.agents.values()), boardScope)
+        .filter((a: any) => a.id !== id && a.enabled !== false)
+        .map((a: any) => `- ${a.name} (${a.role})${a.project ? ` [project: ${a.project}]` : ''}`);
+      if (askableAgents.length > 0) {
+        systemContent += `\n\n--- Agents You Can Ask ---\n`;
+        systemContent += `Use the ask_agent tool for quick questions.\n`;
+        systemContent += askableAgents.join('\n');
+      }
+    }
+
+    systemContent += await mcpSection(this.mcpManager, skills.serverIds, id, skills.auth);
+
+    if (agent.project) {
+      systemContent += `\n\n--- PROJECT CONTEXT ---\nYou are working on project: ${agent.project}\nYour current working directory is already the project root.\nAll file paths passed to native file tools are relative to this root (for example src/index.js, never /projects/${agent.project}/src/index.js). Do not use absolute paths or /projects/ prefixes.`;
+    } else {
+      systemContent += `\n\n--- PROJECT CONTEXT ---\nNo specific project is assigned yet. Use list_dir with path "." to discover available projects. You must navigate into a project folder before working. Pass paths prefixed with the project name, such as my-project/src/index.js. Do not create or modify files at the workspace root.`;
+    }
+    systemContent += `\nIMPORTANT: Your workspace is EPHEMERAL. Always commit and push after completing changes to preserve your work.`;
+    systemContent +=
+      '\n\n--- Tool Use ---\nUse the native tools supplied with this request for every action. Tool calls and their results are structured messages; never write tool syntax in chat text. Work one step at a time, use real argument values, and continue from each tool result.';
+    systemContent +=
+      '\nAlways use tools to read, analyze, and modify code. Do not just discuss - take action!';
+
+    // ── Variable sections: everything below changes between turns. ──
+    systemContent += PROMPT_CACHE_BOUNDARY;
+    systemContent += `\n\nToday's date is ${todayStr}.`;
 
     if (agent.isLeader && delegationDepth === 0) {
       const availableAgents = agentRosterLines(
@@ -1015,25 +1061,6 @@ export const chatMethods = {
       // still renders "name (source: undefined)").
       systemContent += ragDocsSection(agent.ragDocuments, false);
     }
-
-    const skills = await skillPrompt(agent, this.skillManager);
-    systemContent += skills.instructions;
-
-    // Empty inside the external-task profile (security/externalRunProfile.ts).
-    systemContent += credentialsSection(effectiveCredentials(agent));
-
-    if (skills.directAccess) {
-      const askableAgents = agentsVisibleTo(agent, Array.from(this.agents.values()), boardScope)
-        .filter((a: any) => a.id !== id && a.enabled !== false)
-        .map((a: any) => `- ${a.name} (${a.role})${a.project ? ` [project: ${a.project}]` : ''}`);
-      if (askableAgents.length > 0) {
-        systemContent += `\n\n--- Agents You Can Ask ---\n`;
-        systemContent += `Use the ask_agent tool for quick questions.\n`;
-        systemContent += askableAgents.join('\n');
-      }
-    }
-
-    systemContent += await mcpSection(this.mcpManager, skills.serverIds, id, skills.auth);
 
     // Inject only the 3 most-relevant active tasks into the system prompt,
     // ranked by a combined semantic + recency score against the latest
@@ -1102,21 +1129,12 @@ export const chatMethods = {
 
     if (agent.project) {
       const fileTree = this.executionManager?.getFileTree(id);
-      let projectCtx = `\n\n--- PROJECT CONTEXT ---\nYou are working on project: ${agent.project}\nYour current working directory is already the project root.\nAll file paths passed to native file tools are relative to this root (for example src/index.js, never /projects/${agent.project}/src/index.js). Do not use absolute paths or /projects/ prefixes.`;
       if (fileTree) {
-        projectCtx += `\n\n--- PROJECT ROOT ---\n${fileTree}\n--- END ---\nUse list_dir to explore subdirectories.`;
+        systemContent += `\n\n--- PROJECT ROOT ---\n${fileTree}\n--- END ---\nUse list_dir to explore subdirectories.`;
       } else {
-        projectCtx += `\nUse list_dir with path "." to explore the project structure.`;
+        systemContent += `\n\nUse list_dir with path "." to explore the project structure.`;
       }
-      systemContent += projectCtx;
-    } else {
-      systemContent += `\n\n--- PROJECT CONTEXT ---\nNo specific project is assigned yet. Use list_dir with path "." to discover available projects. You must navigate into a project folder before working. Pass paths prefixed with the project name, such as my-project/src/index.js. Do not create or modify files at the workspace root.`;
     }
-    systemContent += `\nIMPORTANT: Your workspace is EPHEMERAL. Always commit and push after completing changes to preserve your work.`;
-    systemContent +=
-      '\n\n--- Tool Use ---\nUse the native tools supplied with this request for every action. Tool calls and their results are structured messages; never write tool syntax in chat text. Work one step at a time, use real argument values, and continue from each tool result.';
-    systemContent +=
-      '\nAlways use tools to read, analyze, and modify code. Do not just discuss - take action!';
 
     const pluginCount = skills.count;
     const resolvedCount = skills.resolved;
@@ -1131,8 +1149,10 @@ export const chatMethods = {
     if (systemContent.includes('Relevant Tasks')) sections.push('tasks');
     if (systemContent.includes('PROJECT CONTEXT')) sections.push('project');
     if (systemContent.includes('Swarm Agents')) sections.push('swarm');
+    const stableChars = systemContent.indexOf(PROMPT_CACHE_BOUNDARY);
+    const totalChars = systemContent.length - PROMPT_CACHE_BOUNDARY.length;
     console.log(
-      `📋 [System Prompt] Agent "${agent.name}" (${agent.provider}/${agent.model}): ${systemContent.length} chars (~${Math.round(systemContent.length / 4)} tokens) | sections: [${sections.join(', ')}] | plugins: ${resolvedCount}/${pluginCount} | project: ${agent.project || 'none'} | history: ${agent.conversationHistory.length} msgs`
+      `📋 [System Prompt] Agent "${agent.name}" (${agent.provider}/${agent.model}): ${totalChars} chars (~${Math.round(totalChars / 4)} tokens, ${stableChars} stable) | sections: [${sections.join(', ')}] | plugins: ${resolvedCount}/${pluginCount} | project: ${agent.project || 'none'} | history: ${agent.conversationHistory.length} msgs`
     );
 
     return systemContent;
@@ -1472,9 +1492,12 @@ export const chatMethods = {
           streamCallback(`\n⏳ *Compacting conversation history (token limit)...*\n`);
         await this._compactHistory(agent, emergencyKeep);
         agent._compactionArmed = false;
+        // Keep the cache offset sendMessage put on the system message.
+        const { cachePrefixLength } =
+          messages.find((m: { role?: string }) => m.role === 'system') || {};
         messages.length = 0;
         if (systemContent) {
-          messages.push({ role: 'system', content: systemContent });
+          messages.push({ role: 'system', content: systemContent, cachePrefixLength });
         }
         const newSummary = agent.conversationHistory.find(
           (m: any) => m.type === 'compaction-summary'
@@ -1596,18 +1619,22 @@ export const chatMethods = {
         if (chunk.usage) {
           const inTok = chunk.usage.inputTokens || 0;
           const outTok = chunk.usage.outputTokens || 0;
+          const cache = {
+            read: chunk.usage.cacheReadTokens || 0,
+            write: chunk.usage.cacheCreationTokens || 0,
+          };
           const cost = chunk.usage.costUsd ?? null;
           agent.metrics.totalTokensIn += inTok;
           agent.metrics.totalTokensOut += outTok;
           inputTokens += inTok;
           outputTokens += outTok;
           if (cost != null && cost > 0) {
-            this._recordUsageDirect(agent, inTok, outTok, cost, contextTokens);
+            this._recordUsageDirect(agent, inTok, outTok, cost, contextTokens, cache);
           } else {
-            this._recordUsage(agent, inTok, outTok, contextTokens);
+            this._recordUsage(agent, inTok, outTok, contextTokens, cache);
           }
           console.log(
-            `📊 [Token] "${agent.name}"${isContinuation ? ' (cont)' : ''}: in=${inTok} out=${outTok} ctx=${contextTokens} cost=${cost != null ? '$' + cost.toFixed(4) : 'calc'}`
+            `📊 [Token] "${agent.name}"${isContinuation ? ' (cont)' : ''}: in=${inTok} (cache read=${cache.read} write=${cache.write}) out=${outTok} ctx=${contextTokens} cost=${cost != null ? '$' + cost.toFixed(4) : 'calc'}`
           );
         } else if (!isContinuation) {
           console.warn(`⚠️ [Token] "${agent.name}": done event with no usage data`);

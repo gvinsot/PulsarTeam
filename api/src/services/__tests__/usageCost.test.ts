@@ -60,3 +60,16 @@ test('model ids match across provider prefix, context tag, date snapshot and cas
   assert.ok(!sameModelId('', ''));
   assert.ok(!sameModelId(undefined, 'claude-opus-4-5'));
 });
+
+test('cached prompt tokens are billed at Anthropic cache rates', () => {
+  const manager = managerWith([opus]);
+  // 1M prompt tokens: 800k read from cache (0.1×), 100k written (1.25×), 100k
+  // uncached, plus 1M output at $25.
+  const cost = manager._resolveUsageCost(agent, 1e6, 1e6, undefined, {
+    read: 800_000,
+    write: 100_000,
+  });
+  const expected = (100_000 * 5 + 100_000 * 5 * 1.25 + 800_000 * 5 * 0.1) / 1e6 + 25;
+  assert.ok(Math.abs(cost - expected) < 1e-9, `${cost} ≠ ${expected}`);
+  assert.ok(cost < manager._resolveUsageCost(agent, 1e6, 1e6));
+});

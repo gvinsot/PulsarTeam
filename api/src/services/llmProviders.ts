@@ -5,6 +5,12 @@ import { readSecret } from '../secrets.js';
 import { runnerServiceUrl, resolveRunnerService } from './execution/runnerRegistry.js';
 import { isCliRunner } from './runners.js';
 import { toAnthropicTools, type NativeToolCall } from './nativeTools.js';
+import {
+  anthropicSystemBlocks,
+  anthropicUsage,
+  openAICachedTokens,
+  withHistoryBreakpoint,
+} from './promptCache.js';
 
 // Helper: returns { temperature } object if temperature is set, or empty object to omit it
 function tempParam(options: { temperature?: number | null }): { temperature?: number } {
@@ -188,11 +194,18 @@ interface NativeToolCallBuffer {
   };
 }
 
+/** `{ cacheReadTokens }` when the provider reported cached prompt tokens. */
+function cachedTokensField(usage: unknown): { cacheReadTokens?: number } {
+  const cached = openAICachedTokens(usage);
+  return cached > 0 ? { cacheReadTokens: cached } : {};
+}
+
 function defaultMapDone(usage: any): StreamDone {
   return {
     usage: {
       inputTokens: usage?.prompt_tokens || 0,
       outputTokens: usage?.completion_tokens || 0,
+      ...cachedTokensField(usage),
     },
   };
 }
@@ -640,24 +653,43 @@ export class ClaudeProvider {
     );
   }
 
-  async chat(messages: any[], options: any = {}): Promise<any> {
+  /**
+   * Request parameters shared by chat() and chatStream(). The system prompt is
+   * sent as blocks with a cache breakpoint after its stable prefix (the system
+   * message's `cachePrefixLength`, set by sendMessage), and a second breakpoint
+   * closes the conversation so the next turn of the loop reads it from cache.
+   * See promptCache.ts.
+   */
+  _buildParams(messages: any[], options: any = {}): Anthropic.MessageCreateParamsNonStreaming {
     const systemMsg = messages.find(m => m.role === 'system');
-    const chatMessages = this._mapMessages(messages);
-
     // Ensure messages alternate correctly
-    const sanitized = this._sanitizeMessages(chatMessages);
-
-    const params: any = {
+    const sanitized = this._sanitizeMessages(this._mapMessages(messages));
+    // A one-shot call (a single user message, no marked system prefix) would
+    // pay the cache-write premium for a prefix nobody reads again.
+    const cacheHistory =
+      options.promptCache !== false &&
+      (sanitized.length > 1 || typeof systemMsg?.cachePrefixLength === 'number');
+    const params: Anthropic.MessageCreateParamsNonStreaming = {
       model: this.model,
       max_tokens: options.maxTokens || 4096,
       ...tempParam(options),
-      messages: sanitized,
+      messages: cacheHistory ? withHistoryBreakpoint(sanitized) : sanitized,
       ...(options.reasoningEffort ? { output_config: { effort: options.reasoningEffort } } : {}),
     };
-    if (systemMsg) params.system = systemMsg.content;
+    if (systemMsg?.content) {
+      params.system =
+        options.promptCache === false
+          ? systemMsg.content
+          : anthropicSystemBlocks(systemMsg.content, systemMsg.cachePrefixLength);
+    }
     if (Array.isArray(options.tools) && options.tools.length > 0) {
       params.tools = toAnthropicTools(options.tools);
     }
+    return params;
+  }
+
+  async chat(messages: any[], options: any = {}): Promise<any> {
+    const params = this._buildParams(messages, options);
 
     const response = await this.rateLimiter.schedule(() => this.client.messages.create(params));
 
@@ -671,31 +703,13 @@ export class ClaudeProvider {
         .map((c: any) => ({ id: c.id, name: c.name, arguments: c.input || {} })),
       model: this.model,
       provider: 'claude',
-      usage: {
-        inputTokens: response.usage?.input_tokens || 0,
-        outputTokens: response.usage?.output_tokens || 0,
-      },
+      usage: anthropicUsage(response.usage),
     };
   }
 
   async *chatStream(messages: any[], options: any = {}): AsyncGenerator<any> {
-    const systemMsg = messages.find(m => m.role === 'system');
-    const chatMessages = this._mapMessages(messages);
-
-    const sanitized = this._sanitizeMessages(chatMessages);
-
-    const params: any = {
-      model: this.model,
-      max_tokens: options.maxTokens || 4096,
-      ...tempParam(options),
-      messages: sanitized,
-      ...(options.reasoningEffort ? { output_config: { effort: options.reasoningEffort } } : {}),
-      stream: true,
-    };
-    if (systemMsg) params.system = systemMsg.content;
-    if (Array.isArray(options.tools) && options.tools.length > 0) {
-      params.tools = toAnthropicTools(options.tools);
-    }
+    // messages.stream() sets `stream: true` itself.
+    const params = this._buildParams(messages, options);
 
     const streamOpts: any = {};
     if (options.signal) streamOpts.signal = options.signal;
@@ -724,10 +738,7 @@ export class ClaudeProvider {
     yield {
       type: 'done',
       finishReason: finalMessage.stop_reason === 'max_tokens' ? 'length' : 'stop',
-      usage: {
-        inputTokens: finalMessage.usage?.input_tokens || 0,
-        outputTokens: finalMessage.usage?.output_tokens || 0,
-      },
+      usage: anthropicUsage(finalMessage.usage),
     };
   }
 
@@ -881,6 +892,7 @@ export class OpenAIProvider {
       usage: {
         inputTokens: response.usage?.prompt_tokens || 0,
         outputTokens: response.usage?.completion_tokens || 0,
+        ...cachedTokensField(response.usage),
       },
     };
   }
@@ -915,6 +927,7 @@ export class OpenAIProvider {
       usage: {
         inputTokens: response.usage?.input_tokens || 0,
         outputTokens: response.usage?.output_tokens || 0,
+        ...cachedTokensField(response.usage),
       },
     };
   }
@@ -1046,8 +1059,9 @@ export class OpenAIProvider {
           type: 'done',
           finishReason: status === 'incomplete' ? 'length' : 'stop',
           usage: {
-            inputTokens: (event as any).response?.usage?.input_tokens || 0,
-            outputTokens: (event as any).response?.usage?.output_tokens || 0,
+            inputTokens: response?.usage?.input_tokens || 0,
+            outputTokens: response?.usage?.output_tokens || 0,
+            ...cachedTokensField(response?.usage),
           },
         };
       }

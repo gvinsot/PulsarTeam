@@ -154,9 +154,13 @@ export async function recordTokenUsage(
   cost: number,
   userId: string | null = null,
   contextTokens = 0,
-  idempotencyKey: string | null = null
+  idempotencyKey: string | null = null,
+  cache: { read?: number; write?: number } = {}
 ) {
   const pool = getPool();
+  // Prompt-cache counts (promptCache.ts), already included in inputTokens.
+  const cacheRead = Math.max(0, Math.round(Number(cache.read) || 0));
+  const cacheWrite = Math.max(0, Math.round(Number(cache.write) || 0));
   if (!pool) return false;
   // token_usage_log.agent_id is free TEXT; only a uuid can match a task column
   // (casting anything else would fail the whole insert).
@@ -166,8 +170,8 @@ export async function recordTokenUsage(
       // Idempotent insert: retried reports with the same key hit the partial
       // unique index and are skipped — already recorded counts as success.
       await pool.query(
-        `INSERT INTO token_usage_log (agent_id, agent_name, provider, model, input_tokens, output_tokens, cost, user_id, context_tokens, idempotency_key, task_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ${taskForAgentSql('$11')})
+        `INSERT INTO token_usage_log (agent_id, agent_name, provider, model, input_tokens, output_tokens, cost, user_id, context_tokens, idempotency_key, cache_read_tokens, cache_creation_tokens, task_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, ${taskForAgentSql('$13')})
          ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`,
         [
           agentId,
@@ -180,14 +184,16 @@ export async function recordTokenUsage(
           userId,
           contextTokens || 0,
           idempotencyKey,
+          cacheRead,
+          cacheWrite,
           agentUuid,
         ]
       );
       return true;
     }
     await pool.query(
-      `INSERT INTO token_usage_log (agent_id, agent_name, provider, model, input_tokens, output_tokens, cost, user_id, context_tokens, task_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, ${taskForAgentSql('$10')})`,
+      `INSERT INTO token_usage_log (agent_id, agent_name, provider, model, input_tokens, output_tokens, cost, user_id, context_tokens, cache_read_tokens, cache_creation_tokens, task_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, ${taskForAgentSql('$12')})`,
       [
         agentId,
         agentName,
@@ -198,6 +204,8 @@ export async function recordTokenUsage(
         cost,
         userId,
         contextTokens || 0,
+        cacheRead,
+        cacheWrite,
         agentUuid,
       ]
     );
@@ -439,6 +447,8 @@ export interface TaskUsageByAgentRow {
   input_tokens: number;
   output_tokens: number;
   context_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
   cost: number;
   request_count: number;
   /** True when (some of) the rows were matched by execution window rather than
@@ -468,6 +478,8 @@ export async function getTaskTokenUsage(
               COALESCE(SUM(input_tokens), 0)       AS input_tokens,
               COALESCE(SUM(output_tokens), 0)      AS output_tokens,
               COALESCE(SUM(context_tokens), 0)     AS context_tokens,
+              COALESCE(SUM(cache_read_tokens), 0)  AS cache_read_tokens,
+              COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens,
               COALESCE(SUM(cost), 0)               AS cost,
               COUNT(*)                             AS request_count,
               BOOL_OR(task_id IS NULL)             AS estimated

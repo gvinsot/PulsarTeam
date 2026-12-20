@@ -216,7 +216,12 @@ export interface TaskCostAgent {
   inputTokens: number;
   outputTokens: number;
   contextTokens: number;
-  /** In the configured currency (Settings.currency is a symbol, not a rate). */
+  /** Part of inputTokens read from the provider's prompt cache. */
+  cacheReadTokens: number;
+  /** Part of inputTokens written to the provider's prompt cache. */
+  cacheCreationTokens: number;
+  /** In the configured currency (Settings.currency is a symbol, not a rate).
+   *  Cached input tokens are already billed at the provider's cache rates. */
   cost: number;
   requests: number;
   /** Summed duration of the agent's completed runs, in milliseconds. */

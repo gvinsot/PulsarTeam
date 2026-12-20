@@ -25,6 +25,7 @@ import { tasksMethods } from './tasks.js';
 import { workflowMethods } from './workflow.js';
 import { compactionMethods, type LlmRequestError } from './compaction.js';
 import { defaultAgentListProjection } from './projection.js';
+import { cacheRatesFor, priceTokens, type CacheTokens } from '../promptCache.js';
 
 /** One entry of a `getLastMessages` payload: a stored conversation message plus
  * the position it holds in the agent's FULL history (not in the returned
@@ -770,11 +771,15 @@ export class AgentManager {
     agent: any,
     inputTokens: number,
     outputTokens: number,
-    reportedModel?: string
+    reportedModel?: string,
+    cache: CacheTokens = {}
   ): number {
-    const price = (perInput: number, perOutput: number) =>
-      (inputTokens / 1e6) * perInput + (outputTokens / 1e6) * perOutput;
     const resolved = this.resolveLlmConfig(agent);
+    // `inputTokens` includes cached prompt tokens; those are billed at the
+    // vendor's cache rates (promptCache.ts) instead of the full input price.
+    const rates = cacheRatesFor(resolved.provider, reportedModel || resolved.model);
+    const price = (perInput: number, perOutput: number) =>
+      priceTokens(inputTokens, outputTokens, perInput, perOutput, cache, rates);
     const configs = this._getLlmConfigsCached();
     if (reportedModel && !sameModelId(reportedModel, resolved.model)) {
       const reported = configs.find(
@@ -806,7 +811,13 @@ export class AgentManager {
     return price(3, 15);
   }
 
-  _recordUsage(agent: any, inputTokens: number, outputTokens: number, contextTokens: number = 0) {
+  _recordUsage(
+    agent: any,
+    inputTokens: number,
+    outputTokens: number,
+    contextTokens: number = 0,
+    cache: CacheTokens = {}
+  ) {
     if (!inputTokens && !outputTokens) return;
     const resolved = this.resolveLlmConfig(agent);
     try {
@@ -817,9 +828,11 @@ export class AgentManager {
         resolved.model || 'unknown',
         inputTokens,
         outputTokens,
-        this._resolveUsageCost(agent, inputTokens, outputTokens),
+        this._resolveUsageCost(agent, inputTokens, outputTokens, undefined, cache),
         agent.ownerId || null,
-        contextTokens
+        contextTokens,
+        null,
+        cache
       );
     } catch (err: any) {
       console.warn('Failed to record token usage:', err.message);
@@ -831,7 +844,8 @@ export class AgentManager {
     inputTokens: number,
     outputTokens: number,
     costUsd: number,
-    contextTokens: number = 0
+    contextTokens: number = 0,
+    cache: CacheTokens = {}
   ) {
     // Record usage with the actual cost reported by the provider (e.g. Claude Paid Plan via coder-service).
     // This bypasses the token-based cost calculation used by _recordUsage.
@@ -849,7 +863,9 @@ export class AgentManager {
         outputTokens,
         costUsd,
         userId,
-        contextTokens
+        contextTokens,
+        null,
+        cache
       );
     } catch (err: any) {
       console.warn('Failed to record direct token usage:', err.message);

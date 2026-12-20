@@ -23,6 +23,11 @@ export interface TaskCostAgent {
   inputTokens: number;
   outputTokens: number;
   contextTokens: number;
+  /** Part of inputTokens read from the provider's prompt cache (billed ~0.1×). */
+  cacheReadTokens: number;
+  /** Part of inputTokens written to the prompt cache (billed 1.25× on Anthropic). */
+  cacheCreationTokens: number;
+  /** Includes the cache rates: computed per request when the usage was recorded. */
   cost: number;
   requests: number;
   /** Summed duration of the agent's completed runs, in milliseconds. */
@@ -57,6 +62,8 @@ const emptyAgent = (agentName: string, agentId: string | null = null): TaskCostA
   inputTokens: 0,
   outputTokens: 0,
   contextTokens: 0,
+  cacheReadTokens: 0,
+  cacheCreationTokens: 0,
   cost: 0,
   requests: 0,
   timeMs: 0,
@@ -90,6 +97,8 @@ export function buildTaskCostSummary(
     entry.inputTokens += Number(row.input_tokens) || 0;
     entry.outputTokens += Number(row.output_tokens) || 0;
     entry.contextTokens += Number(row.context_tokens) || 0;
+    entry.cacheReadTokens += Number(row.cache_read_tokens) || 0;
+    entry.cacheCreationTokens += Number(row.cache_creation_tokens) || 0;
     entry.cost += Number(row.cost) || 0;
     entry.requests += Number(row.request_count) || 0;
     entry.estimated = entry.estimated || !!row.estimated;
@@ -102,6 +111,8 @@ export function buildTaskCostSummary(
       inputTokens: t.inputTokens + a.inputTokens,
       outputTokens: t.outputTokens + a.outputTokens,
       contextTokens: t.contextTokens + a.contextTokens,
+      cacheReadTokens: t.cacheReadTokens + a.cacheReadTokens,
+      cacheCreationTokens: t.cacheCreationTokens + a.cacheCreationTokens,
       cost: t.cost + a.cost,
       requests: t.requests + a.requests,
       timeMs: t.timeMs + a.timeMs,

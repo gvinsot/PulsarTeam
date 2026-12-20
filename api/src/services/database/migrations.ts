@@ -486,6 +486,12 @@ const MIGRATIONS: Migration[] = [
     'UPDATE social_channels SET board_id = NULL WHERE project_id IS NOT NULL',
     'CREATE UNIQUE INDEX IF NOT EXISTS social_channels_project ON social_channels (environment, project_id, provider)',
   ]),
+  // Prompt caching (services/promptCache.ts): the part of input_tokens read
+  // from / written to the provider's prompt cache, billed at cache rates.
+  sqlMigration('202612200001_token_usage_cache_tokens', 'prompt-cache token counts per usage row', [
+    'ALTER TABLE token_usage_log ADD COLUMN IF NOT EXISTS cache_read_tokens INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE token_usage_log ADD COLUMN IF NOT EXISTS cache_creation_tokens INTEGER NOT NULL DEFAULT 0',
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

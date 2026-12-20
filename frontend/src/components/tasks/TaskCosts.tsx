@@ -138,7 +138,9 @@ export default function TaskCosts({ taskId, refreshKey }: TaskCostsProps) {
           icon={Cpu}
           label="Tokens"
           value={formatTokens(totalTokens)}
-          sub={`${formatTokens(totals.inputTokens)} in · ${formatTokens(totals.outputTokens)} out`}
+          sub={`${formatTokens(totals.inputTokens)} in · ${formatTokens(totals.outputTokens)} out${
+            totals.cacheReadTokens > 0 ? ` · ${formatTokens(totals.cacheReadTokens)} cached` : ''
+          }`}
           accent="text-indigo-400"
         />
         <StatTile

@@ -40,6 +40,11 @@ export function internalTokenUsageRoutes(agentManager: AgentManager) {
         const inputTokens = Math.max(0, Number(body.input_tokens) || 0);
         const outputTokens = Math.max(0, Number(body.output_tokens) || 0);
         const contextTokens = Math.max(0, Number(body.context_tokens) || 0);
+        // Optional prompt-cache counts, already included in input_tokens.
+        const cache = {
+          read: Math.max(0, Number(body.cache_read_tokens) || 0),
+          write: Math.max(0, Number(body.cache_creation_tokens) || 0),
+        };
         const costUsd = body.cost_usd != null ? Number(body.cost_usd) : 0;
         if (!inputTokens && !outputTokens && !costUsd) {
           res.json({ recorded: false, reason: 'empty-usage' });
@@ -73,7 +78,13 @@ export function internalTokenUsageRoutes(agentManager: AgentManager) {
         const price =
           Number.isFinite(costUsd) && costUsd > 0
             ? costUsd
-            : agentManager._resolveUsageCost(agent, inputTokens, outputTokens, reportedModel);
+            : agentManager._resolveUsageCost(
+                agent,
+                inputTokens,
+                outputTokens,
+                reportedModel,
+                cache
+              );
 
         const recorded = await recordTokenUsage(
           agent.id,
@@ -85,7 +96,8 @@ export function internalTokenUsageRoutes(agentManager: AgentManager) {
           price,
           userId,
           contextTokens,
-          idempotencyKey
+          idempotencyKey,
+          cache
         );
 
         // recordTokenUsage never throws; when a pool is configured but the
