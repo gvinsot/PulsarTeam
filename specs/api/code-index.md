@@ -87,3 +87,11 @@ JSON-RPC MCP endpoint that exposes the same operations as tools, for agents to i
 
 ### Steering agents towards the index
 Agents tend to fall back to `grep`/`find`. When the Code Index server is attached, the same directive from `api/src/services/codeIndexGuidance.ts` tells them to prefer it and names the shell command each tool replaces. It reaches agents in four places: the MCP server `instructions` (read by MCP-native clients), a `--- Code Search ---` block after the `--- MCP Tools ---` prompt section (chat agents), a `code_search` field in the gateway's `list_mcps` result (CLI runner agents), and the built-in `Code Index` / coding skills. The tool descriptions of `ensure_indexed`, `search_fulltext`, `find_files`, `search_symbols`, `search_semantic`, `find_references` and `get_file_outline` also say which shell search they replace.
+
+---
+
+## 6. Storage and visible folders
+
+- **Index storage**: `CODE_SEARCH_INDEX_ROOT`, default `<cwd>/.data/code-index`. The production image runs as uid 10001, which cannot write under `/app`, so the Dockerfile sets `CODE_SEARCH_INDEX_ROOT=/home/pulsar/.cache/code-index`. The index is a rebuildable cache (no volume). An unwritable root fails with `Code index storage "…" is not writable … Set CODE_SEARCH_INDEX_ROOT`.
+- **Allowed roots**: `CODE_SEARCH_ALLOWED_ROOTS` (comma-separated), plus `REPOS_BASE_DIR` when set. Default: the working directory and its parent, but never the filesystem root (in the image the parent of `/app` is `/`, which would expose the whole container).
+- **Only folders on the API host can be indexed.** The service runs inside `team-api`, which mounts no project volume. Agent workspaces live in runner containers, so `ensure_indexed` / `index_folder` on such a path fail with `Folder "…" does not exist on the Code Index server …`, and the error tells the agent to use shell search instead of retrying.

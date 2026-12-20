@@ -21,7 +21,7 @@ import {
   type FileReferences,
   type ImportRecord,
 } from './codeSearch/referenceExtractor.js';
-import { errorMessage } from '../lib/errors.js';
+import { errorCode, errorMessage } from '../lib/errors.js';
 import { compileFilePattern, compilePathFilter } from './codeSearch/pathFilter.js';
 
 function parsePositiveInt(rawValue: string | undefined, fallback: number): number {
@@ -34,7 +34,14 @@ function parsePositiveInt(rawValue: string | undefined, fallback: number): numbe
 
 const DEFAULT_MAX_FILES = parsePositiveInt(process.env.CODE_SEARCH_MAX_FILES, 5000);
 const DEFAULT_MAX_FILE_SIZE = parsePositiveInt(process.env.CODE_SEARCH_MAX_FILE_SIZE, 512 * 1024);
+/**
+ * Where indexes are written when CODE_SEARCH_INDEX_ROOT is unset. The production
+ * image runs as an unprivileged user that cannot write under /app, so the
+ * Dockerfile points CODE_SEARCH_INDEX_ROOT at the user's home instead.
+ */
 const DEFAULT_STORAGE_ROOT = path.resolve(process.cwd(), '.data', 'code-index');
+/** mkdir failures that mean "this storage root can never be written". */
+const UNWRITABLE_STORAGE_CODES = new Set(['EACCES', 'EPERM', 'EROFS']);
 const REPO_CACHE_TTL_MS = 60_000;
 const FILE_IO_CONCURRENCY = 32;
 const MAX_STORED_SOURCE_LENGTH = 16384;
@@ -463,6 +470,19 @@ function createPreview(source: string, query = '') {
   return source.slice(start, end).trim();
 }
 
+/**
+ * Allowed roots when CODE_SEARCH_ALLOWED_ROOTS is unset: the working directory
+ * and its parent (the repo root when the API runs from `api/` in dev). The
+ * parent is dropped when it is the filesystem root, which is the case in the
+ * production image (WORKDIR /app): allowing "/" would let any agent index
+ * and read every file of the API container.
+ */
+export function defaultAllowedRoots(cwd: string): string[] {
+  const resolved = path.resolve(cwd);
+  const parent = path.dirname(resolved);
+  return parent === path.parse(parent).root ? [resolved] : [resolved, parent];
+}
+
 async function pathExists(targetPath: string): Promise<boolean> {
   try {
     await fs.access(targetPath);
@@ -624,7 +644,7 @@ export class CodeIndexService {
     this.storageRoot = path.resolve(storageRoot);
     const defaultRoots = process.env.CODE_SEARCH_ALLOWED_ROOTS
       ? process.env.CODE_SEARCH_ALLOWED_ROOTS.split(',')
-      : [process.cwd(), path.resolve(process.cwd(), '..')];
+      : defaultAllowedRoots(process.cwd());
     if (process.env.REPOS_BASE_DIR) defaultRoots.push(process.env.REPOS_BASE_DIR);
     this.allowedRoots = (allowedRoots || Array.from(new Set(defaultRoots)))
       .map(root => path.resolve(root.trim()))
@@ -705,7 +725,39 @@ export class CodeIndexService {
   }
 
   async ensureStorageRoot() {
-    await fs.mkdir(this.storageRoot, { recursive: true });
+    try {
+      await fs.mkdir(this.storageRoot, { recursive: true });
+    } catch (error) {
+      const code = errorCode(error);
+      if (code && UNWRITABLE_STORAGE_CODES.has(code)) {
+        throw new Error(
+          `Code index storage "${this.storageRoot}" is not writable by the API process (${code}). ` +
+            'Set CODE_SEARCH_INDEX_ROOT to a writable directory.',
+          { cause: error }
+        );
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Throws unless `absoluteRoot` is an allowed directory that exists on THIS
+   * host. The index runs inside the API process: agent workspaces that live in
+   * runner containers are not visible here, so the message tells the agent to
+   * stop retrying and fall back to shell search.
+   */
+  async _assertIndexableFolder(absoluteRoot: string): Promise<void> {
+    if (!this.isPathAllowed(absoluteRoot)) {
+      throw new Error(`Path "${absoluteRoot}" is outside allowed roots`);
+    }
+    const stat = await fs.stat(absoluteRoot).catch(() => null);
+    if (!stat || !stat.isDirectory()) {
+      throw new Error(
+        `Folder "${absoluteRoot}" does not exist on the Code Index server or is not a directory. ` +
+          'Code Index runs inside the PulsarTeam API and cannot see agent workspaces on runners: ' +
+          'use shell search (grep/rg/find) for this project instead of retrying.'
+      );
+    }
   }
 
   repoDir(repoId: string): string {
@@ -935,17 +987,9 @@ export class CodeIndexService {
     maxFiles?: number;
     maxFileSize?: number;
   }) {
-    await this.ensureStorageRoot();
-
     const absoluteRoot = await this.resolveInputFolder(folderPath);
-    if (!this.isPathAllowed(absoluteRoot)) {
-      throw new Error(`Path "${absoluteRoot}" is outside allowed roots`);
-    }
-
-    const stat = await fs.stat(absoluteRoot).catch(() => null);
-    if (!stat || !stat.isDirectory()) {
-      throw new Error(`Folder "${absoluteRoot}" does not exist or is not a directory`);
-    }
+    await this._assertIndexableFolder(absoluteRoot);
+    await this.ensureStorageRoot();
 
     const safeRepoName = repoName || path.basename(absoluteRoot);
     const repoId = createRepoId(safeRepoName, absoluteRoot);
@@ -2307,9 +2351,7 @@ export class CodeIndexService {
     repoName?: string | null;
   }): Promise<EnsureIndexedResult> {
     const absoluteRoot = await this.resolveInputFolder(folderPath);
-    if (!this.isPathAllowed(absoluteRoot)) {
-      throw new Error(`Path "${absoluteRoot}" is outside allowed roots`);
-    }
+    await this._assertIndexableFolder(absoluteRoot);
 
     const sameRoot = (await this.listRepos()).filter(repo => repo.rootPath === absoluteRoot);
     const normalizedName = repoName?.trim().toLowerCase();

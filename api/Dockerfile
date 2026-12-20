@@ -116,6 +116,10 @@ ENV HOME=/home/pulsar
 # ZVEC native binary requires glibc but Alpine uses musl — always use the
 # in-memory vector store.
 ENV CODE_SEARCH_VECTOR_BACKEND=memory
+# The default index root is <cwd>/.data/code-index, i.e. /app/.data, which the
+# unprivileged user cannot create (every Code Index call failed with EACCES).
+# Its home is writable; the index is a rebuildable cache, so no volume needed.
+ENV CODE_SEARCH_INDEX_ROOT=/home/pulsar/.cache/code-index
 
 # Git identity is configured at runtime by the entrypoint.
 ENV GIT_USER_NAME=""

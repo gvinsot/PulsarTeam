@@ -38,6 +38,7 @@ export const CODE_INDEX_PREFERENCE_DIRECTIVE = [
   'First call Code Index ensure_indexed with {"path": "/projects/<project>", "repoName": "<project>"} (idempotent: indexes or syncs), then pass repoName to the other tools.',
   ...CODE_INDEX_GREP_REPLACEMENTS.map(line => `- ${line}`),
   'Only fall back to shell search when Code Index errors, the file type is not indexed, or you search outside the project. If a result says STALE, call sync first.',
+  'If ensure_indexed says the folder does not exist on the Code Index server, it cannot see this workspace: use shell search for the rest of the task, do not retry.',
 ].join('\n');
 
 /** Server-level `instructions` returned by the Code Index MCP at initialize. */
