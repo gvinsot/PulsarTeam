@@ -68,6 +68,11 @@ command. Pin custom rules that must apply without any MCP tool call.
 The owner or an administrator can edit this flag. Explicit choices survive
 built-in refreshes.
 
+Basic Tools tells agents to load `skill-code-index` before exploring code when
+it appears in Available Skills. It also gives the native tool and read-before-edit
+rules once. Chat includes those rules in Project Context when Basic Tools is
+absent or deferred.
+
 ### PUT `/api/plugins/:id`
 - **Auth**: `admin`, except: a non-admin caller may update **only their per-agent user-config** for plugins they have attached.
 - Preserves API keys that come back masked from the client.
@@ -140,7 +145,7 @@ Built-in plugin **Prompt Inspector** (`skill-prompt-inspector`) attaches the int
 
 Tool `get_prompt_breakdown({ refresh?: boolean = true, max_items?: 1-200 = 20, format?: 'text' | 'json' })` reports on the **calling agent only**. The default text report limits each section to `max_items`. Choose `format: 'json'` for the complete `{ breakdown, extras }` object without the text report.
 
-- **System prompt** split by section, in characters and estimated tokens (`ceil(chars / 4)`), largest first. Chat agents (`_buildSystemPrompt`), in prompt order: cached prefix `identity`, `plugins`, `credentials`, `ask_agents`, `mcp_tools`, `code_search`, `mcp_unavailable`, `project`, `tool_use`; then, after the prompt-cache boundary (`promptCache.ts`), the per-turn `available_skills`, `date`, `swarm`, `rag_docs`, `tasks`, `project_tree`, plus `task_plan` once the per-turn plan is applied. Each chat section carries `cached: true|false` and the breakdown reports `stableChars` (the cacheable prefix; the boundary marker itself is never counted). CLI runners (`buildRunnerInstructions`): `identity`, `pulsar_tools`, `swarm`, `rag_docs`, `plugins`, `credentials`, `tasks`, `project`, plus `available_skills`, `mcp_tools`, `code_search` and `mcp_unavailable` in lazy skill-loading mode. `available_skills` is the one-line catalogue of deferred skills (`skillLoading: 'lazy'`).
+- **System prompt** split by section, in characters and estimated tokens (`ceil(chars / 4)`), largest first. Chat agents (`_buildSystemPrompt`), in prompt order: cached prefix `identity`, `plugins`, `credentials`, `ask_agents`, `mcp_tools`, `code_search`, `mcp_unavailable`, `project`. Then, after the prompt-cache boundary (`promptCache.ts`), the per-turn `available_skills`, `date`, `swarm`, `rag_docs`, `tasks`, `project_tree`, plus `task_plan` once the per-turn plan is applied. Each chat section carries `cached: true|false` and the breakdown reports `stableChars` (the cacheable prefix; the boundary marker itself is never counted). CLI runners (`buildRunnerInstructions`): `identity`, `pulsar_tools`, `swarm`, `rag_docs`, `plugins`, `credentials`, `tasks`, `project`, plus `available_skills`, `mcp_tools`, `code_search` and `mcp_unavailable` in lazy skill-loading mode. `available_skills` is the one-line catalogue of deferred skills (`skillLoading: 'lazy'`).
 - **Items** inside sections: one per plugin or deferred skill (`detail`: `agent`, `board` or `agent+board`), one per MCP server in `mcp_tools` (`detail`: tool count), and one per reference document.
 - **Outside the prompt**: chat agents get the native tool schemas sent with every request (per tool, `load_skill` only in lazy mode). For CLI runners the inspector measures the default `list_mcps` response, including hints, unavailable servers and any Code Index guidance. Each per-server figure counts just that server's entry.
 

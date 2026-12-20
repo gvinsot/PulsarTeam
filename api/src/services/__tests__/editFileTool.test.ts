@@ -220,6 +220,9 @@ test('edit_file is advertised and preferred over write_file in the descriptions'
   ]);
   assert.match(editDef.description, /PREFER THIS over write_file/);
   assert.match(byName.get('write_file')?.description || '', /use edit_file instead/);
+  for (const name of ['edit_file', 'write_file']) {
+    assert.doesNotMatch(byName.get(name)?.description || '', /read first/i);
+  }
 });
 
 // ─── Helpers ────────────────────────────────────────────────────────────────

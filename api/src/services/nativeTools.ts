@@ -62,7 +62,7 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   ),
   tool(
     'edit_file',
-    'PREFER THIS over write_file for edits. Read first. Match whitespace exactly, omit line numbers and include enough context for a unique match. Returns a unified diff.',
+    'PREFER THIS over write_file for edits. Match whitespace exactly, omit line numbers and include enough context for a unique match. Returns a unified diff.',
     object(
       {
         path: string('Relative file path.'),
@@ -78,7 +78,7 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   ),
   tool(
     'write_file',
-    'Create or fully replace a file. Read first before replacing. For partial changes use edit_file instead.',
+    'Create or fully replace a file. For partial changes use edit_file instead.',
     object({ path: string('Relative file path.'), content: string('Complete file contents.') }, [
       'path',
       'content',

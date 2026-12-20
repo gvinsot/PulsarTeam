@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { makeTaskDbFake } from './helpers/taskDbFake.js';
+import { BUILTIN_SKILLS } from '../../data/skills.js';
 
 const realDb = await import('../database.js');
 const { exports: taskDb } = makeTaskDbFake();
@@ -199,7 +200,8 @@ test('the chat prompt breakdown splits plugins and MCP servers and matches the p
     'every character belongs to exactly one section'
   );
   const byId = new Map(breakdown.sections.map(s => [s.id, s]));
-  for (const id of ['identity', 'rag_docs', 'plugins', 'mcp_tools', 'project', 'tool_use']) {
+  assert.equal(byId.has('tool_use'), false);
+  for (const id of ['identity', 'rag_docs', 'plugins', 'mcp_tools', 'project']) {
     assert.ok(byId.has(id), `section ${id}`);
   }
 
@@ -229,6 +231,23 @@ test('the chat prompt breakdown splits plugins and MCP servers and matches the p
   assert.equal(byId.get('mcp_tools')?.cached, true);
   assert.equal(byId.get('rag_docs')?.cached, false, 'RAG docs change per turn');
   assert.equal(byId.get('date')?.cached, false);
+});
+
+test('Basic Tools directs chat and CLI agents to load Code Index before exploring code', async () => {
+  const { agent, manager } = makeManager('sandbox');
+  agent.skillLoading = 'lazy';
+  agent.skills = ['skill-basic-tools', 'skill-code-index'];
+  manager.skillManager.getById = (id: string) => BUILTIN_SKILLS.find(skill => skill.id === id);
+  for (const text of [
+    await manager._buildSystemPrompt(agent, agent.id, 0),
+    await manager.buildRunnerInstructions(agent.id),
+  ]) {
+    assert.match(text, /For all code exploration, load skill-code-index/);
+    assert.match(text, /^- skill-code-index — /m);
+    assert.doesNotMatch(text, /Code Index MCP server is available|--- Tool Use ---|ensure_indexed/);
+    assert.equal(text.match(/Use native tools/g)?.length, 1);
+    assert.equal(text.match(/Use read_file before/g)?.length, 1);
+  }
 });
 
 test('the runner instructions breakdown matches the instructions', async () => {

@@ -1,3 +1,6 @@
+export const NATIVE_TOOL_RULES =
+  'Use native tools with real arguments for every action. Check each result and never write tool calls in chat. Use read_file before changing any existing file.';
+
 export const BUILTIN_SKILLS = [
   {
     id: 'skill-swarm-reader',
@@ -58,13 +61,13 @@ DEPLOY: deploy_stack with repo_name, ssh_url and version, track with get_action_
     icon: '🔧',
     builtin: true,
     instructions: `## WORKING RULES
-- Explore first (list_dir, glob, search_files), then read_file every file you will change.
+- For all code exploration, load skill-code-index if listed under Available Skills.
+- ${NATIVE_TOOL_RULES}
 - Change existing files with edit_file (old_string exact and unique); write_file only creates or fully rewrites a file. Follow the existing style.
 - Verify with run_command (tests, build), then commit and push with Git through run_command, agent name in the message; rebase and retry if the push is rejected. Commits link to the active task automatically.
 - Large non-text documents (.docx, .pptx, .xlsx, .odt, .epub, .html, .rtf…): convert them to Markdown with pandoc through run_command, then read the result.
 - Never claim a change a tool did not confirm. Keep going until the task is genuinely done.
-- Finish with update_task: final column plus a useful summary. For a question task, the full answer goes in the comment.
-- If the Code Index MCP server is available, use it instead of search_files or grep: ensure_indexed on the project first, then search_fulltext (text), search_symbols (definitions), search_semantic ("where is X done"), find_references (usages).`,
+- Finish with update_task: final column plus a useful summary. For a question task, the full answer goes in the comment.`,
   },
   {
     id: 'skill-pulsar-team-admin',

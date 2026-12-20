@@ -235,7 +235,13 @@ test('the agent system prompt puts stable sections before the cache boundary', a
   assert.ok(boundary > 0, 'boundary present');
   const stable = prompt.slice(0, boundary);
   const variable = prompt.slice(boundary);
-  for (const part of ['Your name is "Dev"', 'Write clean code.', 'PROJECT CONTEXT', 'Tool Use']) {
+  for (const part of [
+    'Your name is "Dev"',
+    'Write clean code.',
+    'PROJECT CONTEXT',
+    'Use native tools',
+    'Use read_file',
+  ]) {
     assert.ok(stable.includes(part), `stable part has ${part}`);
   }
   for (const part of ["Today's date is", 'RAG BODY', 'Fix the login bug', 'PROJECT ROOT']) {

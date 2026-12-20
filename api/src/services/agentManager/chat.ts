@@ -1,4 +1,5 @@
 import type { AgentManager } from './index.js';
+import { NATIVE_TOOL_RULES } from '../../data/skills.js';
 import { cancellable, throwIfStopped } from './cancellation.js';
 import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
 import { waitForProjectSwitch } from './crud.js';
@@ -1057,11 +1058,10 @@ export const chatMethods = {
       'Project Context',
       `\nIMPORTANT: Your workspace is EPHEMERAL. Always commit and push after completing changes to preserve your work.`
     );
-    prompt.add(
-      'tool_use',
-      'Tool Use',
-      '\n\n--- Tool Use ---\nUse native tools for every action, including reading, analyzing and editing code. Pass real values, follow each result and never write tool syntax in chat.'
-    );
+    // Chat still exposes file tools when Basic Tools is unassigned or deferred.
+    if (!skills.instructions.includes(NATIVE_TOOL_RULES)) {
+      prompt.add('project', 'Project Context', `\n${NATIVE_TOOL_RULES}`);
+    }
 
     // ── Variable sections: everything below changes between turns. ──
     prompt.markCacheBoundary(PROMPT_CACHE_BOUNDARY);
