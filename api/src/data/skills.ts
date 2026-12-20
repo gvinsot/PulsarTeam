@@ -402,10 +402,11 @@ Call these tools with native mcp_call (server: "AWS S3"). Tool names and argumen
   },
   {
     id: 'skill-azure-cli',
-    pinned: true,
     name: 'Azure CLI',
+    // No MCP server gates its first use, so the catalogue line itself asks for
+    // a load before any az command (it carries the confirmation rules).
     description:
-      'Manage Azure resources with the az CLI, authenticated with a service principal (CLI runners)',
+      'Azure via the az CLI (service principal, CLI runners). Load before running any az command.',
     category: 'cloud',
     icon: '☁️',
     builtin: true,

@@ -31,10 +31,10 @@ test('agent CRUD can override a lazy board and return to inheritance', async () 
   assert.equal((await manager.update(agent.id, { skillLoading: null })).skillLoading, null);
 });
 
-test('only plugins without an MCP server to gate are pinned by default, pin edits survive reseeding', async () => {
+test('only core rules are pinned by default, pin edits survive reseeding', async () => {
   const manager = new SkillManager();
-  // No MCP server: nothing could deliver their rules on first use.
-  for (const id of ['skill-basic-tools', 'skill-agents-direct-access', 'skill-azure-cli'])
+  // Core working rules and the ask_agent tool must be in every prompt.
+  for (const id of ['skill-basic-tools', 'skill-agents-direct-access'])
     assert.equal(manager.getById(id)?.pinned, true, id);
   // Their rules reach the agent through load_skill or the first-call gate.
   for (const id of [
@@ -51,12 +51,17 @@ test('only plugins without an MCP server to gate are pinned by default, pin edit
     'skill-pulsar-team-admin',
     'skill-pulsar-team-insert',
     'skill-code-index',
+    'skill-azure-cli',
   ])
     assert.equal(manager.getById(id)?.pinned, false, id);
   for (const skill of BUILTIN_SKILLS) {
     const hasServer = Array.isArray(skill.mcpServerIds) && skill.mcpServerIds.length > 0;
     if (hasServer) assert.notEqual(skill.pinned, true, `${skill.id} has a server to gate`);
   }
+  // On demand, its one-line catalogue entry (96 chars max) asks for a load first.
+  const azure = manager.getById('skill-azure-cli');
+  assert.ok(azure?.description && azure.description.length <= 96);
+  assert.match(azure.description, /Load before running any az command/);
   await manager.seedDefaults(BUILTIN_SKILLS);
   await manager.update('skill-code-index', { pinned: true });
   await manager.update('skill-basic-tools', { pinned: false });

@@ -505,6 +505,11 @@ const MIGRATIONS: Migration[] = [
     "UPDATE boards SET skill_loading = 'lazy' WHERE skill_loading = 'eager'",
     "UPDATE skills SET data = data - 'pinned' WHERE data->>'builtin' = 'true' AND data ? 'pinned'",
   ]),
+  // Azure CLI loads on demand like other plugins. Its seeded pin was re-saved
+  // by the reseed that followed the migration above.
+  sqlMigration('202612200004_azure_cli_on_demand', 'Azure CLI plugin loads on demand', [
+    "UPDATE skills SET data = data - 'pinned' WHERE id = 'skill-azure-cli'",
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

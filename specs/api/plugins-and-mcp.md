@@ -59,11 +59,12 @@ Single plugin.
 - **Body**: `{ name, description?, category?, icon?, instructions, pinned?, userConfigFields?: [...], mcpServerIds?: string[] }`.
 
 The optional boolean `pinned` keeps an assigned plugin's instructions and MCP
-signatures in the prompt in lazy mode. Only built-ins without an MCP server
-(Basic Tools, Agents Direct Access, Azure CLI) and plugins in the `security`
-category default to pinned: the first call to a deferred plugin's tools returns
-its instructions instead of running, so consent rules on MCP-backed plugins
-need no pin. Pin custom rules that must apply without any MCP tool call.
+signatures in the prompt in lazy mode. Only Basic Tools, Agents Direct Access
+and plugins in the `security` category default to pinned: the first call to a
+deferred plugin's tools returns its instructions instead of running, so consent
+rules on MCP-backed plugins need no pin. Azure CLI has no MCP server; it loads
+on demand and its catalogue line asks the agent to load it before any `az`
+command. Pin custom rules that must apply without any MCP tool call.
 The owner or an administrator can edit this flag. Explicit choices survive
 built-in refreshes.
 
