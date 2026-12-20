@@ -62,6 +62,9 @@ test('internal MCP agent-context set matches the per-agent credential servers', 
 
   assert.deepEqual(agentContextUrls, [
     '__internal__auth_browser',
+    // ensure_indexed mirrors the calling agent's project (codeIndexMirror.ts).
+    '__internal__code-index',
+    '__internal__code_index',
     '__internal__gdrive',
     '__internal__github',
     '__internal__gmail',

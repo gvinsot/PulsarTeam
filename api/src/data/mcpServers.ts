@@ -19,9 +19,13 @@ export const INTERNAL_MCP_SERVERS = new Map<string, { path: string; agentContext
   // Local Folder bridge — agentContext:true so X-Agent-Id flows; the connector
   // resolves it to agent.ownerId and proxies to that user's desktop app.
   ['__internal__local_folder', { path: '/api/local-folder/mcp', agentContext: true }],
-  ['__internal__code_index', { path: '/api/code-index/mcp', agentContext: false }],
+  // Code Index — agentContext:true so X-Agent-Id flows: ensure_indexed mirrors
+  // the calling agent's project (runner workspaces are not on the API host,
+  // see services/codeIndexMirror.ts). Without it every "/projects/…" call fails
+  // with "outside allowed roots".
+  ['__internal__code_index', { path: '/api/code-index/mcp', agentContext: true }],
   // Legacy alias kept for configs that still reference the dashed form.
-  ['__internal__code-index', { path: '/api/code-index/mcp', agentContext: false }],
+  ['__internal__code-index', { path: '/api/code-index/mcp', agentContext: true }],
   ['__internal__gandi_dns', { path: '/api/gandi-dns/mcp', agentContext: false }],
   ['__internal__swarm_api', { path: '/api/swarm-api/mcp', agentContext: false }],
   // The Pulsar Gateway is agentContext:true so X-Agent-Id / X-Board-Id always
