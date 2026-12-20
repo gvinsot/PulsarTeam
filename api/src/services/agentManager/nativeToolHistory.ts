@@ -54,7 +54,6 @@ export function toolResultContent(
         success?: boolean;
         result?: unknown;
         error?: unknown;
-        skillContext?: string;
         meta?: { exitCode?: unknown; truncated?: unknown } | null;
       }
     | undefined,
@@ -71,7 +70,6 @@ export function toolResultContent(
       ...(typeof exitCode === 'number' ? { exit_code: exitCode } : {}),
       ...(typeof truncated === 'boolean' ? { truncated } : {}),
       result: result?.result ?? null,
-      ...(result?.skillContext ? { skillContext: result.skillContext } : {}),
       error: success ? null : result?.error || 'Tool execution failed.',
     }),
     maxChars

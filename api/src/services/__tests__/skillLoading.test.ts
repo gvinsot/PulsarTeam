@@ -96,13 +96,15 @@ test('agent settings and native schema accept the loading mode, pins and skill i
   assert.deepEqual(tool?.function.parameters.required, ['id']);
 });
 
-test('default and eager prompts still inject all plugins and MCP signatures', async () => {
+test('lazy is the default, eager still injects all plugins and MCP signatures', async () => {
   const implicit = await setup(undefined).prompt();
-  assert.equal(implicit, await setup('eager').prompt());
-  assert.match(implicit, /--- Active Plugins ---/);
-  assert.match(implicit, /Full instructions for mail/);
-  assert.match(implicit, /files\.read\(/);
-  assert.doesNotMatch(implicit, /Available Skills|load_skill/);
+  assert.equal(implicit, await setup('lazy').prompt());
+  assert.match(implicit, /--- Available Skills ---/);
+  const eager = await setup('eager').prompt();
+  assert.match(eager, /--- Active Plugins ---/);
+  assert.match(eager, /Full instructions for mail/);
+  assert.match(eager, /files\.read\(/);
+  assert.doesNotMatch(eager, /Available Skills|load_skill/);
 });
 
 test('lazy chat and CLI avoid discovery and list each assigned skill once on a short line', async () => {
@@ -181,19 +183,22 @@ test('pins, old loads, missing definitions and another board cannot grant access
   assert.equal(discover.mock.callCount(), 0);
 });
 
-test('a direct MCP protocol error keeps the server explanation and supports one corrected call', async () => {
+test('a direct call to an unloaded skill returns its rules first, then runs normally', async () => {
   const { agent, invoke, dispatch, discover, prompt } = setup('lazy');
   const args = { server: 'mail', tool: 'read', arguments: { key: '123' } };
   taskId = 'active';
   try {
-    dispatch.mock.mockImplementationOnce(async () => ({ success: false, result: 'Unknown key' }));
     const first = await invoke('mcp_call', args);
     assert.equal(first.success, false);
-    assert.match(first.error, /Unknown key[\s\S]*mail\.read\(/);
+    assert.match(first.error, /NOT executed[\s\S]*Full instructions for mail[\s\S]*mail\.read\(/);
     assert.doesNotMatch(first.error, /board-key|files\.read/);
-    assert.equal(dispatch.mock.callCount(), 1);
+    assert.equal(dispatch.mock.callCount(), 0);
     assert.deepEqual(agent.loadedSkills, { taskId: 'active', ids: ['mail'] });
     assert.match(await prompt(), /^- mail .*loaded earlier, reload if needed/m);
+    dispatch.mock.mockImplementationOnce(async () => ({ success: false, result: 'Unknown key' }));
+    const failed = await invoke('mcp_call', args);
+    assert.equal(failed.success, false);
+    assert.match(failed.result, /Unknown key/);
     assert.equal((await invoke('mcp_call', { ...args, arguments: { key: '456' } })).success, true);
     assert.equal(dispatch.mock.callCount(), 2);
     assert.equal(discover.mock.callCount(), 1);

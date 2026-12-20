@@ -227,6 +227,39 @@ async function applyBoardLevelUpdate(
  * run completion BEFORE the status mutation so the task is still active when
  * the execute wait/commit auto-detection look at it.
  */
+/**
+ * What an update_task call echoes back: the fields it can change, not the
+ * whole task. The full row carries the description, every comment and the
+ * history with past run prompts (often 15k+ characters), which the caller
+ * already knows and would otherwise re-read on every status change.
+ */
+export function taskUpdateSummary(
+  task: {
+    id: string;
+    title?: string | null;
+    status?: string;
+    boardId?: string | null;
+    repoFullName?: string | null;
+    repoProvider?: string | null;
+    storagePath?: string | null;
+    storageProvider?: string | null;
+    commits?: unknown;
+  } | null
+) {
+  if (!task) return null;
+  return {
+    id: task.id,
+    title: task.title ?? null,
+    status: task.status,
+    boardId: task.boardId ?? null,
+    repoFullName: task.repoFullName ?? null,
+    repoProvider: task.repoProvider ?? null,
+    storagePath: task.storagePath ?? null,
+    storageProvider: task.storageProvider ?? null,
+    commits: Array.isArray(task.commits) ? task.commits.length : 0,
+  };
+}
+
 export async function applyTaskUpdate(
   agentManager: AgentManager,
   {
@@ -752,7 +785,7 @@ export function createSwarmApiMcpServer(
         return jsonOk({
           success: true,
           completed: Boolean(r.completed),
-          task: r.task,
+          task: taskUpdateSummary(r.task),
           agent: r.boardLevel ? null : { id: r.agent.id, name: r.agent.name },
         });
       } else {

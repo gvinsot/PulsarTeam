@@ -15,9 +15,11 @@ export const text = (s: string) => ({
   content: [{ type: 'text' as const, text: s }],
 });
 
-/** Success envelope: pretty-printed JSON text content. */
+/** Success envelope: compact JSON text content. The text goes straight into a
+ * model's context, where pretty-printing only costs tokens (~35% of a typical
+ * result is indentation). */
 export const jsonOk = (obj: unknown) => ({
-  content: [{ type: 'text' as const, text: JSON.stringify(obj, null, 2) }],
+  content: [{ type: 'text' as const, text: JSON.stringify(obj) }],
 });
 
 /** Error envelope: compact `{ error }` JSON text content flagged isError. */

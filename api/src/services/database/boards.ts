@@ -142,7 +142,7 @@ export async function createBoard(
   name: unknown,
   workflow = {},
   filters = {},
-  skillLoading: 'eager' | 'lazy' = 'eager'
+  skillLoading: 'eager' | 'lazy' = 'lazy'
 ) {
   const pool = getPool();
   if (!pool) throw new Error('Database not connected');

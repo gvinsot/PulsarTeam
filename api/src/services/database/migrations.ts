@@ -495,6 +495,16 @@ const MIGRATIONS: Migration[] = [
   sqlMigration('202612200002_board_skill_loading', 'Default plugin loading mode per board', [
     "ALTER TABLE boards ADD COLUMN IF NOT EXISTS skill_loading TEXT NOT NULL DEFAULT 'eager' CHECK (skill_loading IN ('eager', 'lazy'))",
   ]),
+  // Lazy plugin loading by default (agentManager/skillLoading.ts). The column
+  // default above filled every board with 'eager' hours earlier, so no board
+  // chose it. Built-in plugins lose the `pinned` flag their first reseed
+  // persisted: skillManager re-derives it from data/skills.ts, where only
+  // plugins without an MCP server to gate stay pinned.
+  sqlMigration('202612200003_lazy_skill_loading_default', 'Lazy plugin loading by default', [
+    "ALTER TABLE boards ALTER COLUMN skill_loading SET DEFAULT 'lazy'",
+    "UPDATE boards SET skill_loading = 'lazy' WHERE skill_loading = 'eager'",
+    "UPDATE skills SET data = data - 'pinned' WHERE data->>'builtin' = 'true' AND data ? 'pinned'",
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

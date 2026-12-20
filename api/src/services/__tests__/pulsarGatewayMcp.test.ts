@@ -298,9 +298,14 @@ test('update_task moves the column AND finishes when given status + comment', as
   assert.equal(am._calls.recordTaskCompletion.length, 1);
   assert.equal(am._calls.setTaskStatus.length, 1);
   assert.equal(am._calls.setTaskStatus[0].status, 'done');
+  // Echo the fields an update can change, never the description or history.
+  assert.equal(body.task.id, 'task-1');
+  assert.equal(body.task.text, undefined);
+  assert.equal(body.task.history, undefined);
+  assert.equal(typeof body.task.commits, 'number');
 });
 
-test('list_mcps groups tools by server and includes input schemas', async () => {
+test('list_mcps gives one signature line per tool, full schemas for one server on demand', async () => {
   const am = makeFakeAgentManager();
   const server = createPulsarGatewayMcpServer(
     am as any,
@@ -311,15 +316,34 @@ test('list_mcps groups tools by server and includes input schemas', async () => 
   );
   const handler = getToolHandler(server, 'list_mcps');
 
-  const body = parseResult(await handler({}));
+  const result = await handler({});
+  assert.doesNotMatch(result.content[0].text, /\n {2}/, 'compact JSON, no indentation');
+  const body = parseResult(result);
   assert.equal(body.count, 1);
   assert.equal(body.mcps[0].server, 'Swarm API');
-  assert.equal(body.mcps[0].tools[0].name, 'list_boards');
-  assert.ok(
-    body.mcps[0].tools[0].input_schema,
-    'schema must be surfaced for correct argument construction'
-  );
+  assert.equal(typeof body.mcps[0].tools[0], 'string');
+  assert.match(body.mcps[0].tools[0], /^list_boards\(\{.*\}\) - /);
+  assert.match(body.hint, /list_mcps\(\{ server \}\)/);
   assert.equal(body.code_search, undefined, 'no Code Index guidance without Code Index');
+
+  const full = parseResult(await handler({ server: 'swarm api' }));
+  assert.equal(full.mcps[0].tools[0].name, 'list_boards');
+  assert.ok(full.mcps[0].tools[0].input_schema, 'schema available for exact arguments');
+  const unknown = await handler({ server: 'GitHub' });
+  assert.equal(unknown.isError, true);
+  assert.match(parseResult(unknown).error, /not available to you/);
+});
+
+test('list_mcps overview keeps the first sentence of long descriptions', async () => {
+  const { toolSignature } = await import('../pulsarGatewayMcp.js');
+  const line = toolSignature({
+    name: 'search_logs',
+    description: '\nSearch the container logs.\n\n## Standard mode\n' + 'x'.repeat(5000),
+    input_schema: { properties: { query: { type: 'string' } }, required: ['query'] },
+  });
+  assert.equal(line, 'search_logs({"query":"<string, required>"}) - Search the container logs.');
+  const capped = toolSignature({ name: 't', description: 'y'.repeat(400), input_schema: {} });
+  assert.ok(capped.length < 180);
 });
 
 test('list_mcps tells agents to prefer Code Index over grep when it is attached', async () => {
@@ -382,7 +406,7 @@ test('call_mcp_tool blocks a server not in the agent available set', async () =>
   assert.equal(mm._calls.callToolByNameForAgent.length, 0);
 });
 
-test('CLI agents inherit lazy loading and recover on a direct gateway call', async () => {
+test('CLI agents inherit lazy loading and get the skill rules before a direct call runs', async () => {
   const am = makeFakeAgentManager();
   const agent = am.agents.get('agent-1');
   assert.ok(agent);
@@ -403,9 +427,13 @@ test('CLI agents inherit lazy loading and recover on a direct gateway call', asy
     assert.equal(lazy, true);
     const server = createPulsarGatewayMcpServer(am, mm, catalogue, agent.id, agent.boardId, lazy);
     const call = getToolHandler(server, 'call_mcp_tool');
+    const gated = await call({ server: 'Swarm API', tool: 'list_boards' });
+    assert.equal(gated.isError, true);
+    assert.match(gated.content[0].text, /NOT executed[\s\S]*Inspect the boards/);
+    assert.equal(mm._calls.callToolByNameForAgent.length, 0);
     const result = await call({ server: 'Swarm API', tool: 'list_boards' });
     assert.equal(result.content[0].text, 'ok:Swarm API:list_boards');
-    assert.match(result.content[1].text, /Inspect the boards/);
+    assert.equal(result.content.length, 1);
     assert.equal(mm._calls.callToolByNameForAgent.length, 1);
     const load = getToolHandler(server, 'load_skill');
     assert.match((await load({ id: 'swarm' })).content[0].text, /Inspect the boards/);

@@ -31,15 +31,16 @@ test('agent CRUD can override a lazy board and return to inheritance', async () 
   assert.equal((await manager.update(agent.id, { skillLoading: null })).skillLoading, null);
 });
 
-test('core, security and consent rules are pinned by default, explicit pin edits survive reseeding', async () => {
+test('only plugins without an MCP server to gate are pinned by default, pin edits survive reseeding', async () => {
   const manager = new SkillManager();
+  // No MCP server: nothing could deliver their rules on first use.
+  for (const id of ['skill-basic-tools', 'skill-agents-direct-access', 'skill-azure-cli'])
+    assert.equal(manager.getById(id)?.pinned, true, id);
+  // Their rules reach the agent through load_skill or the first-call gate.
   for (const id of [
-    'skill-basic-tools',
     'skill-delegation',
-    'skill-agents-direct-access',
     'skill-auth-browser',
     'skill-web-browser',
-    'skill-azure-cli',
     'skill-gmail',
     'skill-gdrive',
     'skill-onedrive',
@@ -49,15 +50,19 @@ test('core, security and consent rules are pinned by default, explicit pin edits
     'skill-github',
     'skill-pulsar-team-admin',
     'skill-pulsar-team-insert',
+    'skill-code-index',
   ])
-    assert.equal(manager.getById(id)?.pinned, true, id);
-  assert.equal(manager.getById('skill-code-index')?.pinned, false);
+    assert.equal(manager.getById(id)?.pinned, false, id);
+  for (const skill of BUILTIN_SKILLS) {
+    const hasServer = Array.isArray(skill.mcpServerIds) && skill.mcpServerIds.length > 0;
+    if (hasServer) assert.notEqual(skill.pinned, true, `${skill.id} has a server to gate`);
+  }
   await manager.seedDefaults(BUILTIN_SKILLS);
   await manager.update('skill-code-index', { pinned: true });
-  await manager.update('skill-github', { pinned: false });
+  await manager.update('skill-basic-tools', { pinned: false });
   await manager.seedDefaults(BUILTIN_SKILLS);
   assert.equal(manager.getById('skill-code-index')?.pinned, true);
-  assert.equal(manager.getById('skill-github')?.pinned, false);
+  assert.equal(manager.getById('skill-basic-tools')?.pinned, false);
   assert.equal((await manager.create({ category: 'security' })).pinned, true);
   assert.equal((await manager.create({ pinned: true })).pinned, true);
 });

@@ -6,8 +6,8 @@ const translations = {
   'skillLoading.eager': { en: 'All at startup', fr: 'Tous au démarrage' },
   'skillLoading.lazy': { en: 'On demand', fr: 'À la demande' },
   'skillLoading.hint': {
-    en: 'Agent settings override the board. Pinned plugins always load in full.',
-    fr: 'Le réglage de l’agent prime sur celui du tableau. Les plugins épinglés sont toujours chargés intégralement.',
+    en: 'On demand (default) keeps the prompt short: agents load a plugin when they need it. Agent settings override the board. Pinned plugins always load in full.',
+    fr: 'À la demande (par défaut) garde le prompt court : l’agent charge un plugin quand il en a besoin. Le réglage de l’agent prime sur celui du tableau. Les plugins épinglés sont toujours chargés intégralement.',
   },
   'skillLoading.error': {
     en: 'Could not save loading mode.',
@@ -15,8 +15,8 @@ const translations = {
   },
   'skillLoading.pinned': { en: 'Always load this plugin', fr: 'Toujours charger ce plugin' },
   'skillLoading.pinHint': {
-    en: 'Pin plugins that contain security rules so agents receive them before any tool call.',
-    fr: 'Épinglez les plugins contenant des règles de sécurité pour que les agents les reçoivent avant tout appel d’outil.',
+    en: 'Agents always read a plugin before its first tool call. Pin only rules that must apply even without an MCP tool call.',
+    fr: 'Un agent lit toujours un plugin avant le premier appel de ses outils. N’épinglez que des règles qui doivent s’appliquer même sans appel d’outil MCP.',
   },
   'maxToolRounds.label': { en: 'Max tool rounds per turn', fr: 'Tours d’outils max par tour' },
   'maxToolRounds.hint': {

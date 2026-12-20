@@ -56,46 +56,17 @@ DEPLOY: deploy_stack with repo_name, ssh_url and version, track with get_action_
     category: 'general',
     icon: '🔧',
     builtin: true,
-    instructions: `## NATIVE TOOLS
-Use the structured tools supplied with the request for every action. Never write tool syntax in chat text.
-
-- read_file: path, optional start_line and end_line. Examine existing code before changing it.
-- list_dir: path. Explore the project structure first.
-- list_projects: list the available projects.
-- edit_file: path, old_string, new_string, optional replace_all. Preferred way to modify an existing file: old_string must match the file exactly and be unique (add surrounding lines). Follow the existing style.
-- write_file: path and complete content. Only to create a file or replace it entirely.
-- search_files: query (regex) and optional pattern, case_sensitive, context_lines, files_only, max_results. Find relevant code before editing.
-- glob: pattern and optional path. Find files by name, most recently modified first.
-- run_command: command. Run builds, tests, and Git commands.
-- list_my_tasks: list assigned tasks and their statuses.
-- update_task: task_id, status, comment, and optional commits. Move the task to its final workflow column with a complete summary when the work is done.
-
-DOCUMENT CONVERSION
-Pandoc is installed. Before reading a large non-text document, use run_command with a Pandoc conversion command, then read the generated Markdown file. Supported formats include .docx, .pptx, .xlsx, .odt, .ods, .odp, .epub, .rst, .tex, .latex, .html, .rtf, .csv, .tsv, .json, and .xml.
-
-GIT WORKFLOW
-Use run_command for Git operations. Commit and push completed work, including the agent name in the commit message. If a push is rejected because of remote changes, rebase before retrying. Commits are linked to the active task automatically.
-
-WORKFLOW
-1. Explore the structure and study existing conventions.
-2. Read affected files before modifying them.
-3. Make each change with edit_file (write_file only for new files).
-4. Read back changes and run the relevant tests or builds.
-5. Commit and push the verified work.
-6. Use update_task to move the assigned task to its final column and record a useful summary.
-
-CRITICAL RULES
-- Work one step at a time and wait for each tool result.
-- Do not claim a file changed unless edit_file or write_file completed successfully.
-- Keep working until the task is genuinely complete.
-- For a question task, research first, then put the full answer in update_task.comment while moving it to the final column.
-
-CODE INDEX
-When the Code Index MCP server is available, explore code with it INSTEAD of search_files or grep/find through run_command: it answers in one call with far fewer tokens. Use native mcp_call with server "Code Index". Start with its ensure_indexed tool on your project folder (it indexes the project if needed, syncs it if files changed, and returns the repoId), then pass the project name as repoName (or the repoId) to the other tools. If a search reports the index as STALE, run sync before trusting the results. Map your habits: grep for text -> search_fulltext; grep for a definition -> search_symbols; "where is X done" -> search_semantic; find/ls -> find_files; grep for usages -> find_references. Fall back to search_files only when Code Index fails or the file is not indexed.`,
+    instructions: `## WORKING RULES
+- Explore first (list_dir, glob, search_files), then read_file every file you will change.
+- Change existing files with edit_file (old_string exact and unique); write_file only creates or fully rewrites a file. Follow the existing style.
+- Verify with run_command (tests, build), then commit and push with Git through run_command, agent name in the message; rebase and retry if the push is rejected. Commits link to the active task automatically.
+- Large non-text documents (.docx, .pptx, .xlsx, .odt, .epub, .html, .rtf…): convert them to Markdown with pandoc through run_command, then read the result.
+- Never claim a change a tool did not confirm. Keep going until the task is genuinely done.
+- Finish with update_task: final column plus a useful summary. For a question task, the full answer goes in the comment.
+- If the Code Index MCP server is available, use it instead of search_files or grep: ensure_indexed on the project first, then search_fulltext (text), search_symbols (definitions), search_semantic ("where is X done"), find_references (usages).`,
   },
   {
     id: 'skill-pulsar-team-admin',
-    pinned: true,
     name: 'PulsarTeam Admin',
     description: 'Configure agents, boards, projects, workflows and shares via PulsarTeam Admin',
     category: 'general',
@@ -113,7 +84,6 @@ Preserve omitted secrets and configuration fields. set_board_workflow takes the 
   {
     // Preserve the former plugin ID so existing agent/board assignments survive.
     id: 'skill-delegation',
-    pinned: true,
     name: 'PulsarTeam Management',
     description:
       'Create, delegate, run and manage tasks and recurring rules via PulsarTeam Management',
@@ -135,7 +105,6 @@ Board and agent configuration belongs to the Admin plugin. Never use the legacy 
   },
   {
     id: 'skill-pulsar-team-insert',
-    pinned: true,
     name: 'PulsarTeam Insert',
     description: 'Create tasks on the board bound to an insert API key via PulsarTeam Insert',
     category: 'general',
@@ -152,7 +121,6 @@ Only get_board and create_task are available. Tasks cannot be read, assigned, up
   },
   {
     id: 'skill-onedrive',
-    pinned: true,
     name: 'OneDrive',
     description:
       'Browse, search, read, upload, and manage files in Microsoft OneDrive via the Graph API',
@@ -175,7 +143,6 @@ Call these tools with native mcp_call (server: "OneDrive"). Tool names and argum
   },
   {
     id: 'skill-gdrive',
-    pinned: true,
     name: 'Google Drive',
     description:
       'Browse, search, read, upload, share, and manage files in Google Drive (per-agent OAuth)',
@@ -197,7 +164,6 @@ Call these tools with native mcp_call (server: "GoogleDrive"). Tool names and ar
   },
   {
     id: 'skill-gmail',
-    pinned: true,
     name: 'Gmail',
     description:
       'Read, search, send, reply, and manage emails in Gmail via the Gmail API (per-agent OAuth)',
@@ -309,7 +275,6 @@ PATH GUIDANCE:
   },
   {
     id: 'skill-slack',
-    pinned: true,
     name: 'Slack',
     description:
       'Read channels, send messages, reply in threads, list users, and react to messages in Slack (per-agent OAuth)',
@@ -332,7 +297,6 @@ Call these tools with native mcp_call (server: "Slack"). Tool names and argument
   },
   {
     id: 'skill-jira',
-    pinned: true,
     name: 'Jira',
     description:
       'Search, create, update, and manage Jira issues, boards, sprints, and comments (per-agent API key)',
@@ -352,7 +316,6 @@ Call these tools with native mcp_call (server: "Jira"). Tool names and argument 
   },
   {
     id: 'skill-github',
-    pinned: true,
     name: 'GitHub',
     description:
       'Browse repos, manage issues and PRs, search code, view commits and CI workflows (per-agent OAuth)',
@@ -371,7 +334,6 @@ Call these tools with native mcp_call (server: "GitHub"). Tool names and argumen
   },
   {
     id: 'skill-auth-browser',
-    pinned: true,
     name: 'Authenticated Browser',
     description:
       'Browse signed-in websites on the cluster after logging in locally and explicitly sharing each session. Several websites can be shared; access can be limited to one agent or shared with a board.',
@@ -395,7 +357,6 @@ Cloudflare challenges are solved automatically by browser_navigate. If a page st
   },
   {
     id: 'skill-web-browser',
-    pinned: true,
     name: 'Web Browser',
     description: 'Search, crawl and extract content from the web.',
     category: 'general',
@@ -419,7 +380,6 @@ Call these tools with native mcp_call (server: "Web Browser"). Tool names and ar
   },
   {
     id: 'skill-aws-s3',
-    pinned: true,
     name: 'AWS S3',
     description:
       'Browse buckets, read/write/delete objects, generate presigned URLs, and manage files on Amazon S3',

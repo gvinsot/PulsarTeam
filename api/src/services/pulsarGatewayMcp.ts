@@ -1,10 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { createMcpHttpHandler } from './mcpHttpHandler.js';
-import { applyTaskUpdate } from './swarmApiMcp.js';
+import { applyTaskUpdate, taskUpdateSummary } from './swarmApiMcp.js';
 import { BUILTIN_MCP_SERVERS } from '../data/mcpServers.js';
 import {
-  autoLoadForServer,
+  gateDeferredSkill,
   loadSkill,
   mcpAccess,
   usesLazySkills,
@@ -17,6 +17,7 @@ import { readAnswerFile, removeAnswerFile, submitLlmAnswer } from './llmAnswers.
 import { errorMessage } from '../lib/errors.js';
 import { CODE_INDEX_PREFERENCE_DIRECTIVE, hasCodeIndexTool } from './codeIndexGuidance.js';
 import type { AgentMcpTool, UnavailableMcpServer } from './mcpManager.js';
+import { simplifyMcpSchema } from './agentManager/helpers.js';
 
 /**
  * Pulsar Gateway MCP — the SINGLE MCP server injected into every CLI runner
@@ -139,6 +140,52 @@ export async function listMcpServersForAgent(
   return { mcps: [...byServer.values()], tools, unavailable };
 }
 
+/** Longest tool description list_mcps shows in its overview. */
+const LISTED_DESCRIPTION_MAX = 160;
+
+/** First sentence of a tool description, capped for the list_mcps overview. */
+function shortDescription(text: string): string {
+  const flat = text.replace(/\s+/gu, ' ').trim();
+  const sentence = /^.*?[.!?](?=\s|$)/u.exec(flat)?.[0] ?? flat;
+  return sentence.length > LISTED_DESCRIPTION_MAX
+    ? sentence.slice(0, LISTED_DESCRIPTION_MAX - 1) + '…'
+    : sentence;
+}
+
+/** One overview line per tool: `name({"arg":"<type, required>"}) - summary`. */
+export function toolSignature(tool: ListedMcpServer['tools'][number]): string {
+  return `${tool.name}(${simplifyMcpSchema(tool.input_schema)}) - ${shortDescription(tool.description)}`;
+}
+
+/**
+ * The list_mcps overview: one signature line per tool. Full JSON schemas and
+ * descriptions of EVERY server cost a runner ~30k tokens per call, mostly for
+ * servers it never uses, so they come only for the one server asked for
+ * (mcpServerDetail, `list_mcps({ server })`).
+ */
+export function mcpOverview(mcps: ListedMcpServer[]) {
+  return {
+    count: mcps.length,
+    mcps: mcps.map(entry => ({
+      server: entry.server,
+      server_id: entry.server_id,
+      tools: entry.tools.map(toolSignature),
+    })),
+  };
+}
+
+/** One listed server, full descriptions and schemas; null when not listed. */
+export function mcpServerDetail(mcps: ListedMcpServer[], server: string) {
+  const wanted = server.trim().toLowerCase();
+  const entry = mcps.find(
+    m => m.server.toLowerCase() === wanted || m.server_id.toLowerCase() === wanted
+  );
+  return entry ? { count: 1, mcps: [entry] } : null;
+}
+
+const LISTING_HINT =
+  'Invoke a tool with call_mcp_tool({ server, tool, args }). Call list_mcps({ server }) for the full descriptions and JSON input schemas of one server. To move your task between columns or mark it finished, use update_task({ status, comment }).';
+
 /**
  * Resolve the agent's current task id — the same resolution as
  * recordTaskCompletion (agentManager/currentTask.ts): its live run first, then
@@ -240,7 +287,11 @@ export function createPulsarGatewayMcpServer(
         storage_provider,
       });
       if (r.ok) {
-        return jsonOk({ success: true, completed: Boolean(r.completed), task: r.task });
+        return jsonOk({
+          success: true,
+          completed: Boolean(r.completed),
+          task: taskUpdateSummary(r.task),
+        });
       } else {
         return jsonError(r.error || 'Failed to update task.');
       }
@@ -279,10 +330,17 @@ export function createPulsarGatewayMcpServer(
   server.tool(
     'list_mcps',
     lazy
-      ? 'Discover additional MCP servers and tools. Use load_skill for assigned skills.'
-      : 'List the MCP servers currently available to you and the tools each one exposes (with input schemas). Plugins can be attached to you or to your board at any time, so ALWAYS call this first to discover what you can do — then invoke a tool with call_mcp_tool. Servers reported under "unavailable" need a credential that is not configured yet.',
-    {},
-    async () => {
+      ? 'Discover additional MCP servers and tools (one line per tool). Use load_skill for assigned skills. Pass server for the full JSON schemas of one server.'
+      : 'List the MCP servers available to you, one line per tool with its arguments. Pass server to get the full descriptions and JSON input schemas of that server. Plugins can be attached to you or to your board at any time. Servers reported under "unavailable" need a credential that is not configured yet.',
+    {
+      server: z
+        .string()
+        .optional()
+        .describe(
+          'Server name or id. Returns only that server, with full tool descriptions and JSON input schemas.'
+        ),
+    },
+    async ({ server: serverFilter }) => {
       if (!callerAgentId) {
         return jsonError('No agent context. list_mcps is only available to CLI runner agents.');
       }
@@ -299,9 +357,16 @@ export function createPulsarGatewayMcpServer(
         callerAgentId,
         callerBoardId
       );
+      const listing = serverFilter?.trim()
+        ? mcpServerDetail(mcps, serverFilter)
+        : mcpOverview(mcps);
+      if (!listing) {
+        return jsonError(
+          `MCP server "${serverFilter}" is not available to you. Call list_mcps without arguments to see what you can use.`
+        );
+      }
       return jsonOk({
-        count: mcps.length,
-        mcps,
+        ...listing,
         // Agents otherwise default to grep/find; spell out the preference.
         ...(hasCodeIndexTool(tools) ? { code_search: CODE_INDEX_PREFERENCE_DIRECTIVE } : {}),
         unavailable: unavailable.map(u => ({
@@ -310,7 +375,7 @@ export function createPulsarGatewayMcpServer(
           status: u.status,
           reason: u.reason,
         })),
-        hint: 'Invoke a tool with call_mcp_tool({ server, tool, args }). To move your task between columns or mark it finished, use update_task({ status, comment }).',
+        hint: LISTING_HINT,
       });
     }
   );
@@ -398,7 +463,9 @@ export function createPulsarGatewayMcpServer(
         );
       }
 
-      const guidance = await autoLoadForServer(
+      // A deferred skill is delivered instead of running its first call
+      // (skillLoading.ts gateDeferredSkill): its rules must precede any action.
+      const skillText = await gateDeferredSkill(
         agent,
         callerAgentId,
         resolvedId,
@@ -406,6 +473,8 @@ export function createPulsarGatewayMcpServer(
         mcpManager,
         true
       );
+      if (skillText)
+        return { content: [{ type: 'text', text: skillText }], isError: true as const };
       try {
         const result = await mcpManager.callToolByNameForAgent(
           serverName,
@@ -416,7 +485,6 @@ export function createPulsarGatewayMcpServer(
           agent.boardId || callerBoardId || null
         );
         const content: any[] = [{ type: 'text', text: result.result ?? result.error ?? '' }];
-        if (guidance) content.push({ type: 'text', text: guidance });
         if (Array.isArray(result.images)) {
           for (const img of result.images) {
             content.push({ type: 'image', data: img.data, mimeType: img.mediaType });
@@ -425,7 +493,7 @@ export function createPulsarGatewayMcpServer(
         return { content, ...(result.success ? {} : { isError: true as const }) };
       } catch (err: any) {
         return jsonError(
-          `call_mcp_tool failed for ${serverName} → ${toolName}: ${err?.message || 'unknown error'}${guidance}`
+          `call_mcp_tool failed for ${serverName} → ${toolName}: ${err?.message || 'unknown error'}`
         );
       }
     }

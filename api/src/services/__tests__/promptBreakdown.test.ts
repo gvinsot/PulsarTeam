@@ -154,6 +154,8 @@ function makeManager(runner: string) {
     runner,
     boardId: BOARD.id,
     skills: ['plugin-agent'],
+    // Measures the full plugin + MCP sections; lazy (the default) has its own test.
+    skillLoading: 'eager',
     ragDocuments: [{ id: 'd1', name: 'Guide', type: 'text', content: 'G'.repeat(300) }],
     mcpServers: [],
     project: 'demo',

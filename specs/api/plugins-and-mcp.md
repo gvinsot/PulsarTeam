@@ -59,9 +59,11 @@ Single plugin.
 - **Body**: `{ name, description?, category?, icon?, instructions, pinned?, userConfigFields?: [...], mcpServerIds?: string[] }`.
 
 The optional boolean `pinned` keeps an assigned plugin's instructions and MCP
-signatures in the prompt in lazy mode. Basic Tools, Management, Agents Direct
-Access, built-ins with security or consent rules and plugins in the `security`
-category default to pinned. Authors should pin custom rules in other categories.
+signatures in the prompt in lazy mode. Only built-ins without an MCP server
+(Basic Tools, Agents Direct Access, Azure CLI) and plugins in the `security`
+category default to pinned: the first call to a deferred plugin's tools returns
+its instructions instead of running, so consent rules on MCP-backed plugins
+need no pin. Pin custom rules that must apply without any MCP tool call.
 The owner or an administrator can edit this flag. Explicit choices survive
 built-in refreshes.
 
@@ -139,6 +141,6 @@ Tool `get_prompt_breakdown({ refresh?: boolean = true, max_items?: 1-200 = 20 })
 
 - **System prompt** split by section, in characters and estimated tokens (`ceil(chars / 4)`), largest first. Chat agents (`_buildSystemPrompt`), in prompt order: cached prefix `identity`, `plugins`, `credentials`, `ask_agents`, `mcp_tools`, `code_search`, `mcp_unavailable`, `project`, `tool_use`; then, after the prompt-cache boundary (`promptCache.ts`), the per-turn `available_skills`, `date`, `swarm`, `rag_docs`, `tasks`, `project_tree`, plus `task_plan` once the per-turn plan is applied. Each chat section carries `cached: true|false` and the breakdown reports `stableChars` (the cacheable prefix; the boundary marker itself is never counted). CLI runners (`buildRunnerInstructions`): `identity`, `pulsar_tools`, `swarm`, `rag_docs`, `plugins`, `credentials`, `tasks`, `project`, plus `available_skills`, `mcp_tools`, `code_search` and `mcp_unavailable` in lazy skill-loading mode. `available_skills` is the one-line catalogue of deferred skills (`skillLoading: 'lazy'`).
 - **Items** inside sections: one per plugin or deferred skill (`detail`: `agent`, `board` or `agent+board`), one per MCP server in `mcp_tools` (`detail`: tool count), and one per reference document.
-- **Outside the prompt**: chat agents get the native tool schemas sent with every request (per tool; `load_skill` only in lazy mode). CLI runners get the size of the gateway `list_mcps` result, per MCP server, because their MCP schemas arrive as that tool result and not in the instructions.
+- **Outside the prompt**: chat agents get the native tool schemas sent with every request (per tool; `load_skill` only in lazy mode). CLI runners get the size of the gateway `list_mcps` overview, per MCP server, because their MCP tools arrive as that tool result and not in the instructions.
 
 `refresh: false` returns the breakdown recorded when the last prompt was actually built (kept in memory, per agent, bounded). Each chat prompt build also logs `tokens by section: identity=… plugins=… mcp_tools=…` on the `📋 [System Prompt]` line. Source: `api/src/services/agentManager/promptBreakdown.ts`, `api/src/services/promptInspectorMcp.ts`.

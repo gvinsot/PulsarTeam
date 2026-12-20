@@ -114,34 +114,34 @@ test('board lazy mode defers only unpinned plugins, and an explicit agent overri
   assert.match(await eager.prompt(), /Reference instructions[\s\S]*CATALOG\.lookup/);
 });
 
-test('direct lazy mcp_call executes once with board auth and remembers the assigned skill', async () => {
+test('a direct call to an unloaded skill delivers its rules instead of running', async () => {
   const { prompt, call, calls } = await setup();
   const before = splitPromptCacheBoundary(await prompt());
-  const result = await call({ key: 'x' });
-  assert.equal(result.success, true);
-  assert.equal(result.result, 'record found');
-  assert.match(result.skillContext, /Reference instructions/);
-  assert.match(toolResultContent(result, Infinity), /CATALOG\.lookup/);
+  const gated = await call({ key: 'x' });
+  assert.equal(gated.success, false);
+  assert.match(gated.error, /was NOT executed/);
+  assert.match(gated.error, /Reference instructions/);
+  assert.match(toolResultContent(gated, Infinity), /CATALOG\.lookup/);
+  assert.deepEqual(calls, [], 'consent rules come before the first action');
   const after = splitPromptCacheBoundary(await prompt());
   assert.equal(
     after.content.slice(0, after.cachePrefixLength),
     before.content.slice(0, before.cachePrefixLength)
   );
   assert.match(after.content.slice(after.cachePrefixLength), /loaded earlier, reload if needed/);
+  const repeated = await call({ key: 'x' });
+  assert.equal(repeated.success, true);
+  assert.equal(repeated.result, 'record found');
   assert.deepEqual(calls, [
     { server: 'CATALOG', name: 'lookup', args: { key: 'x' }, auth: board.mcp_auth },
   ]);
-  assert.match(await prompt(), /reference .*loaded earlier, reload if needed/);
 });
 
-test('a failed direct call carries signatures for a single corrected retry', async () => {
-  const { call, calls } = await setup();
-  const failed = await call({});
-  assert.equal(failed.success, false);
-  assert.match(failed.error, /Missing key/);
-  assert.match(failed.error, /CATALOG\.lookup.*key/);
-  assert.equal((await call({ key: 'x' })).success, true);
-  assert.equal(calls.length, 2);
+test('a skill loaded with load_skill runs its first call directly', async () => {
+  const { run, call, calls } = await setup();
+  assert.equal((await run('load_skill', { id: 'reference' })).success, true);
+  assert.equal((await call({ key: 'x' })).result, 'record found');
+  assert.equal(calls.length, 1);
 });
 
 test('recovery cannot discover or call an unassigned server', async () => {
@@ -183,49 +183,46 @@ test('a summary drops the trace but leaves the catalogue reloadable for the same
   assert.doesNotMatch(await prompt(), /loaded earlier/);
 });
 
-test('discovery errors cannot prevent the actual call', async () => {
-  const { manager, call, calls, prompt } = await setup();
-  const discover = manager.mcpManager.getToolsForAgent;
+test('a failed discovery still delivers the rules and never blocks the server for good', async () => {
+  const { manager, call, calls } = await setup();
   manager.mcpManager.getToolsForAgent = async () => {
     throw new Error('Unavailable inventory');
   };
+  const gated = await call({ key: 'x' });
+  assert.match(gated.error, /Reference instructions/);
+  assert.equal(calls.length, 0);
   assert.equal((await call({ key: 'x' })).result, 'record found');
   assert.equal(calls.length, 1);
-  manager.mcpManager.getToolsForAgent = discover;
-  assert.doesNotMatch(await prompt(), /loaded earlier/);
-  const retry = await call({});
-  assert.match(retry.error, /CATALOG\.lookup/);
-  assert.equal(calls.length, 2);
 });
 
-test('a thrown MCP error also carries signatures and never triggers an automated replay', async () => {
-  const { manager, call } = await setup();
+test('a thrown MCP error is reported once and never replayed', async () => {
+  const { manager, run, call } = await setup();
+  await run('load_skill', { id: 'reference' });
   const dispatch = mock.fn(async () => {
     throw new Error('Invalid arguments');
   });
   manager.mcpManager.callToolByNameForAgent = dispatch;
   const result = await call({});
   assert.equal(result.success, false);
-  assert.match(result.error, /Invalid arguments[\s\S]*CATALOG\.lookup/);
+  assert.match(result.error, /Invalid arguments/);
   assert.equal(dispatch.mock.callCount(), 1);
 });
 
-test('auto-loading a multi-server skill includes all its bindings exactly once', async () => {
+test('the gate includes all bindings of a multi-server skill exactly once', async () => {
   const { plugins, call, discoveries, calls } = await setup();
   const plugin = plugins.get('reference');
   assert.ok(plugin);
   plugin.mcpServerIds = ['archive', 'catalog', 'archive'];
   const first = await call({ key: 'a' });
-  assert.match(first.skillContext, /CATALOG\.lookup[\s\S]*ARCHIVE\.lookup/);
-  assert.doesNotMatch(first.skillContext, /PRIVATE\.lookup|RULES\.lookup/);
+  assert.match(first.error, /CATALOG\.lookup[\s\S]*ARCHIVE\.lookup/);
+  assert.doesNotMatch(first.error, /PRIVATE\.lookup|RULES\.lookup/);
   await call({ key: 'b' });
-  assert.deepEqual(discoveries, [['catalog', 'archive']]);
-  assert.equal(calls.length, 2);
+  assert.deepEqual(discoveries, [['catalog', 'archive']], 'delivered once, not rediscovered');
+  assert.equal(calls.length, 1);
 });
 
-test('an unavailable notice does not suppress recovery once the server reconnects', async () => {
-  const { manager, call, calls, prompt } = await setup();
-  const discover = manager.mcpManager.getToolsForAgent;
+test('an offline server notice comes with the rules, the next call goes through', async () => {
+  const { manager, call, calls } = await setup();
   manager.mcpManager.getToolsForAgent = async () => ({
     tools: [],
     unavailable: [
@@ -234,10 +231,7 @@ test('an unavailable notice does not suppress recovery once the server reconnect
   });
   const first = await call({});
   assert.match(first.error, /offline/);
-  manager.mcpManager.getToolsForAgent = discover;
-  assert.doesNotMatch(await prompt(), /loaded earlier/);
-  const next = await call({ key: 'x' });
-  assert.match(next.skillContext, /CATALOG\.lookup/);
-  assert.match(await prompt(), /loaded earlier/);
-  assert.equal(calls.length, 2);
+  assert.match(first.error, /Reference instructions/);
+  assert.equal((await call({ key: 'x' })).result, 'record found');
+  assert.equal(calls.length, 1);
 });

@@ -7,6 +7,9 @@ import { pluginBlock, pluginsSection } from './promptSections.js';
 import { estimateTokens, promptItem, type PromptSectionItem } from './promptBreakdown.js';
 import { resolveExecutingTaskId } from './taskPlan.js';
 
+/** Mode used when neither the agent nor its board chooses one. */
+export const DEFAULT_SKILL_LOADING = 'lazy' as const;
+
 type McpAuth = NonNullable<Parameters<MCPManager['getToolsForAgent']>[2]>;
 interface SkillAgent {
   id: string;
@@ -30,7 +33,9 @@ async function skillAccess(agent: SkillAgent) {
   const ids = new Set<string>(Array.isArray(agent.skills) ? agent.skills : []);
   if (Array.isArray(board?.plugins)) for (const id of board.plugins) ids.add(id);
   const auth: McpAuth = { ...board?.mcp_auth, ...agent.mcpAuth };
-  const lazy = (agent.skillLoading ?? board?.skillLoading) === 'lazy';
+  // Lazy is the default: a full plugin + MCP signature dump costs every request
+  // thousands of tokens (see DEFAULT_SKILL_LOADING). Eager is an explicit opt-in.
+  const lazy = (agent.skillLoading ?? board?.skillLoading ?? DEFAULT_SKILL_LOADING) === 'lazy';
   const boardIds = new Set<string>(Array.isArray(board?.plugins) ? board.plugins : []);
   return { ids, auth, lazy, boardIds };
 }
@@ -248,10 +253,15 @@ function rememberSkill(agent: SkillAgent, taskId: string | null, id: string) {
   if (!agent.loadedSkills.ids.includes(id)) agent.loadedSkills.ids.push(id);
 }
 
-/** Run only after authorization. Include the skill alongside the first direct
- * result so the model need not ask for it. Never replay a side-effecting call,
- * and never let failed discovery mask a successful action or its original error. */
-export async function autoLoadForServer(
+/** Run only after authorization. A deferred skill's tools are never executed
+ * before its instructions were delivered in this task: they may hold consent
+ * or safety rules (confirm before deleting, sending, paying…), which must be
+ * read BEFORE the first action, not attached to its result. Returns '' when
+ * the call may proceed, otherwise the skill text to return INSTEAD of running
+ * the call; the agent then repeats the call itself if it complies. The skill
+ * counts as loaded once its instructions were delivered, even when signature
+ * discovery fails, so a broken inventory can never block the server for good. */
+export async function gateDeferredSkill(
   agent: SkillAgent,
   agentId: string,
   serverId: string,
@@ -265,22 +275,22 @@ export async function autoLoadForServer(
   const loaded = agent.loadedSkills?.taskId === taskId ? agent.loadedSkills.ids : [];
   const missing = matching.filter(plugin => !loaded.includes(plugin.id));
   if (!missing.length) return '';
-  // Loaded state is per skill. Include its other bindings too, or the next
-  // server of the same skill would silently skip discovery. Put the requested
-  // server first and deduplicate bindings shared by several assigned skills.
+  // Include the skill's other bindings too, or the next server of the same
+  // skill would come without signatures. Requested server first, deduplicated.
   const ids = [...new Set([serverId, ...missing.flatMap(servers)])];
-  const instructions = pluginsSection(missing);
+  let signatures = '';
   try {
-    const inventory = await manager.getToolsForAgent(ids, agentId, access.auth);
-    const signatures = renderMcpSection(inventory, cli);
-    // A disconnected server produces an unavailable notice, not an exception.
-    // Retry incomplete inventories without reloading unrelated complete skills.
-    const discovered = new Set(inventory.tools.map(tool => tool.serverId));
-    for (const plugin of missing) {
-      if (servers(plugin).every(id => discovered.has(id))) rememberSkill(agent, taskId, plugin.id);
-    }
-    return signatures + instructions;
+    signatures = renderMcpSection(await manager.getToolsForAgent(ids, agentId, access.auth), cli);
   } catch {
-    return instructions;
+    /* instructions alone are enough to proceed safely */
   }
+  for (const plugin of missing) rememberSkill(agent, taskId, plugin.id);
+  const names = missing.map(plugin => `"${plugin.id}"`).join(', ');
+  return (
+    `Skill ${names} was not loaded, so this call was NOT executed. ` +
+    `Read the skill below, then repeat the call if it complies with its rules ` +
+    `(next time, call load_skill first).` +
+    pluginsSection(missing) +
+    signatures
+  );
 }

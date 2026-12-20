@@ -43,7 +43,7 @@ Create a board.
 
 ### PUT `/api/boards/:id`
 Update top-level board fields, including `skillLoading`. Both creation and
-update accept `eager` (the default) or `lazy`. This setting applies to agents
+update accept `eager` or `lazy` (the default). This setting applies to agents
 that have no explicit override.
 - **Auth**: board edit. The default board is read-only.
 

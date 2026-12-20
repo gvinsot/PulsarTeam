@@ -31,7 +31,7 @@ export default function SkillLoadingSelect(props: Props) {
         {t('skillLoading.label')}
         <select
           className="rounded-lg border border-dark-600 bg-dark-800 px-3 py-2 disabled:opacity-50"
-          value={props.value ?? (props.scope === 'board' ? 'eager' : '')}
+          value={props.value ?? (props.scope === 'board' ? 'lazy' : '')}
           disabled={saving}
           onChange={event => void save(event.target.value)}
         >

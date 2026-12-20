@@ -43,7 +43,7 @@ import {
   taskPlanProgress,
 } from '../taskPlan.js';
 import { renderTaskPlan } from '../promptSections.js';
-import { autoLoadForServer, loadSkill, mcpAccess } from '../skillLoading.js';
+import { gateDeferredSkill, loadSkill, mcpAccess } from '../skillLoading.js';
 import { checkTerminalUpdate } from '../completionGuard.js';
 
 export interface HandlerCtx {
@@ -1168,13 +1168,19 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
     return { tool: 'mcp_call', args: call.args, success: false, error: errMsg };
   }
 
-  const guidance = await autoLoadForServer(
+  // A deferred skill is delivered instead of running its first call
+  // (skillLoading.ts gateDeferredSkill): its rules must precede any action.
+  const skillText = await gateDeferredSkill(
     agent,
     agentId,
     _resolvedServerId,
     access,
     mgr.mcpManager
   );
+  if (skillText) {
+    if (streamCallback) streamCallback(`\n📘 Skill loaded for ${serverName}\n`);
+    return { tool: 'mcp_call', args: call.args, success: false, error: skillText };
+  }
   const mcpLabel = `MCP: ${serverName} → ${toolName}`;
   agent.currentThinking = mcpLabel;
   mgr._emit('agent:thinking', { agentId, thinking: mcpLabel });
@@ -1218,14 +1224,7 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
       success: mcpResult.success,
       preview: (mcpResult.result || '').slice(0, 300),
     });
-    const response = { tool: 'mcp_call', args: call.args, ...mcpResult };
-    if (guidance) {
-      if (response.success) response.skillContext = guidance;
-      // MCPManager._shape puts protocol errors in result. Preserve their
-      // explanation alongside the signatures in the corrective error.
-      else response.error = (response.error || response.result || 'MCP call failed') + guidance;
-    }
-    return response;
+    return { tool: 'mcp_call', args: call.args, ...mcpResult };
   } catch (mcpErr: any) {
     console.error(`❌ [MCP] Agent "${agent.name}" mcp_call failed: ${mcpErr.message}`);
     if (streamCallback) streamCallback(`\n✗ ${mcpLabel}: ${mcpErr.message}\n`);
@@ -1236,7 +1235,7 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
       tool: 'mcp_call',
       error: mcpErr.message,
     });
-    return { tool: 'mcp_call', args: call.args, success: false, error: mcpErr.message + guidance };
+    return { tool: 'mcp_call', args: call.args, success: false, error: mcpErr.message };
   }
 };
 

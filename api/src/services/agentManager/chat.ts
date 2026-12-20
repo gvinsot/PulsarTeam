@@ -451,16 +451,11 @@ export const chatMethods = {
         const capStored = isLot2Enabled();
         nativeToolTrace.push(
           ...streamResult.toolCalls.map((call: NativeToolCall) => {
-            // The first direct call supplies guidance for this round. Keep
-            // the actual MCP payload intact and avoid persisting a second
-            // inventory alongside it. The catalogue can reload it later.
-            const result = resultsByCallId.get(call.id);
-            const stored = result?.skillContext ? { ...result, skillContext: undefined } : result;
             const entry = {
               id: call.id,
               name: call.name,
               arguments: call.arguments,
-              result: withoutImages(stored),
+              result: withoutImages(resultsByCallId.get(call.id)),
             };
             return capStored ? capStoredTraceEntry(entry) : entry;
           })
@@ -1279,8 +1274,7 @@ export const chatMethods = {
         `You have a single MCP server, the Pulsar Gateway, which is always available:\n` +
         (skills.lazy
           ? `- Use call_mcp_tool({ server, tool, args }) for MCP tools, including references to mcp_call in skill instructions. Use list_mcps for additional servers.\n`
-          : `- ALWAYS start by calling \`list_mcps\` to discover the MCP servers and tools currently available to you. More can be attached to you or your board at any time, so do not assume — list them.\n` +
-            `- To run any tool a server exposes, call \`call_mcp_tool({ server, tool, args })\` with the names and argument schema reported by list_mcps.\n`) +
+          : `- When you need a tool beyond update_task, call \`list_mcps\` (one line per tool; plugins can be attached at any time) and run it with \`call_mcp_tool({ server, tool, args })\`. Plugin instructions that mention mcp_call or an "MCP Tools" section mean these two tools.\n`) +
         `- To move YOUR current task between board columns (e.g. to "In Review" or "Done") and/or mark it finished, use the native update_task tool. It auto-detects your active task when task_id is omitted.\n` +
         `- To finish a task: after committing and pushing, move it to its final column with a summary through native update_task. There is no separate completion tool.`
     );

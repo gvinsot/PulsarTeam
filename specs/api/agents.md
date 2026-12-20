@@ -31,8 +31,9 @@ Update an agent. Any field is optional.
 
 Both create and update accept `skillLoading` and `pinnedSkills`. An explicit
 `eager` or `lazy` on the agent overrides the board. Send `null` to restore
-inheritance. A new agent with no mode inherits from its board, with `eager`
-as the fallback.
+inheritance. A new agent with no mode inherits from its board, with `lazy`
+as the fallback (the default since migration `202612200003`: a full plugin and
+MCP-signature dump cost every request thousands of tokens).
 
 With `"skillLoading": "lazy"`, chat and CLI agents see a short **Available Skills**
 list for plugins attached to the agent or its board. Set `pinnedSkills` to an
@@ -44,11 +45,12 @@ the agent's pin list. Independent MCP servers remain available.
 instructions and the signatures for its servers. Agent credentials override
 board credentials for the same server. Use `mcp_call` in chat or `call_mcp_tool`
 on the CLI. The agent tracks loaded IDs for the current conversation or task.
-A direct call to an authorized server automatically loads the associated
-deferred skills and executes the tool once. The first result includes guidance
-and signatures for each server bound to those skills, starting with the
-requested server. If discovery fails, the tool still runs once and the next
-call can retry discovery.
+A direct call to an authorized server whose deferred skill is not loaded yet
+is **not executed**: the result (an error) carries that skill's instructions
+and the signatures of every server bound to it, starting with the requested
+server, and the agent repeats the call if it complies. Consent and safety rules
+therefore always arrive before the first action. The skill counts as loaded
+once delivered, even if signature discovery failed, so the repeated call runs.
 
 The catalogue marks previously loaded entries with “loaded earlier, reload if
 needed” even if compaction removed their tool traces. A pin or past load grants

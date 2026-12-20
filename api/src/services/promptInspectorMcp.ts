@@ -6,6 +6,7 @@ import { isCliRunner } from './runners.js';
 import { NATIVE_TOOL_DEFINITIONS } from './nativeTools.js';
 import {
   listMcpServersForAgent,
+  mcpOverview,
   type AgentToolSource,
   type PluginSource,
 } from './pulsarGatewayMcp.js';
@@ -62,10 +63,6 @@ export interface PromptInspectorDeps {
   skillManager: PluginSource;
 }
 
-function jsonSize(value: unknown): number {
-  return JSON.stringify(value, null, 2).length;
-}
-
 /**
  * The chat request's native tool schemas (sent with every chat turn). Same
  * selection as chat.ts: load_skill is only sent in lazy skill-loading mode.
@@ -104,20 +101,22 @@ export async function listMcpsCost(
     agentId,
     boardId
   );
-  const items = mcps.map(entry =>
+  // Measure what list_mcps actually returns: its compact overview.
+  const listing = mcpOverview(mcps);
+  const items = listing.mcps.map(entry =>
     promptItem(
       entry.server,
-      JSON.stringify(entry, null, 2),
+      JSON.stringify(entry),
       `${entry.tools.length} tool${entry.tools.length > 1 ? 's' : ''}`
     )
   );
-  const chars = jsonSize({ count: mcps.length, mcps });
+  const chars = JSON.stringify(listing).length;
   return {
     id: 'list_mcps',
     label: 'list_mcps result (on demand)',
     chars,
     tokens: estimateTokens(chars),
-    note: 'Not in the instructions: returned each time the agent calls the gateway list_mcps tool.',
+    note: "Not in the instructions: returned each time the agent calls the gateway list_mcps tool (overview; list_mcps({ server }) adds one server's full schemas).",
     items,
   };
 }
@@ -214,7 +213,7 @@ export function createPromptInspectorMcpServer(
           content: [
             {
               type: 'text' as const,
-              text: `${report}\n\nJSON:\n${JSON.stringify({ breakdown, extras }, null, 2)}`,
+              text: `${report}\n\nJSON:\n${JSON.stringify({ breakdown, extras })}`,
             },
           ],
         };
