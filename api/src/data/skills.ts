@@ -219,6 +219,26 @@ Call these tools with native mcp_call (server: "Gmail"). Tool names and argument
 - Use modify_labels to organize: remove UNREAD to mark as read, remove INBOX to archive, add STARRED to star`,
   },
   {
+    id: 'skill-prompt-inspector',
+    name: 'Prompt Inspector',
+    description:
+      'See how many tokens each section of your system prompt costs (per plugin and per MCP server)',
+    category: 'general',
+    icon: '📏',
+    builtin: true,
+    mcpServerIds: ['mcp-prompt-inspector'],
+    instructions:
+      'You can measure your own system prompt with the Prompt Inspector MCP server.\n\n' +
+      'Call tool get_prompt_breakdown on server "Prompt Inspector" (arguments: {} or {"refresh": false, "max_items": 50}). ' +
+      'It returns characters and estimated tokens (chars/4) per prompt section (identity, plugins, MCP tools, tasks, project…), ' +
+      'per plugin and per MCP server, largest first, plus what costs context outside the prompt ' +
+      '(native tool schemas for chat agents, the list_mcps result for CLI runners).\n\n' +
+      'Use it when asked about prompt size or token usage, or before proposing which plugins or MCP servers to detach. ' +
+      'refresh=false reuses the breakdown of the last prompt actually sent instead of rebuilding it.',
+    createdAt: '2026-12-20T00:00:00.000Z',
+    updatedAt: '2026-12-20T00:00:00.000Z',
+  },
+  {
     id: 'skill-agents-direct-access',
     pinned: true,
     name: 'Agents Direct Access',

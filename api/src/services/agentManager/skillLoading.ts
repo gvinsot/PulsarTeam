@@ -3,7 +3,8 @@ import type { Skill, SkillManager } from '../skillManager.js';
 import type { MCPManager } from '../mcpManager.js';
 import { CODE_INDEX_PREFERENCE_DIRECTIVE, hasCodeIndexTool } from '../codeIndexGuidance.js';
 import { simplifyMcpSchema } from './helpers.js';
-import { pluginsSection } from './promptSections.js';
+import { pluginBlock, pluginsSection } from './promptSections.js';
+import { estimateTokens, promptItem, type PromptSectionItem } from './promptBreakdown.js';
 import { resolveExecutingTaskId } from './taskPlan.js';
 
 type McpAuth = NonNullable<Parameters<MCPManager['getToolsForAgent']>[2]>;
@@ -30,7 +31,8 @@ async function skillAccess(agent: SkillAgent) {
   if (Array.isArray(board?.plugins)) for (const id of board.plugins) ids.add(id);
   const auth: McpAuth = { ...board?.mcp_auth, ...agent.mcpAuth };
   const lazy = (agent.skillLoading ?? board?.skillLoading) === 'lazy';
-  return { ids, auth, lazy };
+  const boardIds = new Set<string>(Array.isArray(board?.plugins) ? board.plugins : []);
+  return { ids, auth, lazy, boardIds };
 }
 
 export async function usesLazySkills(agent: SkillAgent) {
@@ -59,14 +61,16 @@ export async function mcpAccess(agent: SkillAgent, catalogue?: Catalogue) {
   return { serverIds, deferred, auth: lazy ? auth : agent.mcpAuth || {} };
 }
 
+function availableSkillLine(skill: Skill, loaded: string[]): string {
+  const text = skill.description?.trim() || skill.name || skill.id;
+  const summary = text.replace(/\s+/gu, ' ');
+  const hint = loaded.includes(skill.id) ? ' (loaded earlier, reload if needed)' : '';
+  return `- ${skill.id} — ${summary.length > 96 ? summary.slice(0, 95) + '…' : summary}${hint}`;
+}
+
 function availableSkills(skills: Skill[], loaded: string[] = []): string {
   if (!skills.length) return '';
-  const lines = skills.map(skill => {
-    const text = skill.description?.trim() || skill.name || skill.id;
-    const summary = text.replace(/\s+/gu, ' ');
-    const hint = loaded.includes(skill.id) ? ' (loaded earlier, reload if needed)' : '';
-    return `- ${skill.id} — ${summary.length > 96 ? summary.slice(0, 95) + '…' : summary}${hint}`;
-  });
+  const lines = skills.map(skill => availableSkillLine(skill, loaded));
   return (
     "\n\n--- Available Skills ---\nCall load_skill(id) before using a skill's tools.\n" +
     lines.join('\n') +
@@ -75,7 +79,11 @@ function availableSkills(skills: Skill[], loaded: string[] = []): string {
 }
 
 export async function skillPrompt(agent: SkillAgent, catalogue?: Catalogue) {
-  const { ids, auth, lazy } = await skillAccess(agent);
+  const { ids, auth, lazy, boardIds } = await skillAccess(agent);
+  const agentIds = new Set(agent.skills || []);
+  // Where an assigned plugin comes from, for the prompt size breakdown.
+  const origin = (id: string) =>
+    [agentIds.has(id) && 'agent', boardIds.has(id) && 'board'].filter(Boolean).join('+');
   const full: Skill[] = [];
   const deferred: Skill[] = [];
   for (const id of ids) {
@@ -103,6 +111,11 @@ export async function skillPrompt(agent: SkillAgent, catalogue?: Catalogue) {
     lazy,
     instructions: pluginsSection(full),
     catalogue: availableSkills(deferred, loaded),
+    /** Size of each part of `instructions` / `catalogue` (promptBreakdown.ts). */
+    pluginItems: full.map(p => promptItem(p.name, pluginBlock(p), origin(p.id))),
+    catalogueItems: deferred.map(p =>
+      promptItem(p.name || p.id, `${availableSkillLine(p, loaded || [])}\n`, origin(p.id))
+    ),
     serverIds: [...serverIds],
     auth,
     directAccess: lazy
@@ -124,42 +137,90 @@ export async function mcpSection(
   return renderMcpSection(await manager.getToolsForAgent(serverIds, agentId, auth), cli);
 }
 
+/** The MCP part of a prompt, split for size accounting (promptBreakdown.ts). */
+export interface McpSectionParts {
+  /** `--- MCP Tools ---` header + one signature line per tool. */
+  tools: string;
+  /** One item per MCP server: the size of its signature lines. */
+  serverItems: PromptSectionItem[];
+  /** Code Index guidance, when that server is among the tools. */
+  codeSearch: string;
+  /** `--- MCP Servers Unavailable ---` block. */
+  unavailable: string;
+}
+
+const NO_MCP: McpSectionParts = { tools: '', serverItems: [], codeSearch: '', unavailable: '' };
+
+/** The MCP block of a prompt, in parts, plus per-server sizes. */
+export async function mcpSectionParts(
+  manager: Discovery | undefined,
+  serverIds: string[],
+  agentId: string,
+  auth: McpAuth,
+  cli = false
+): Promise<McpSectionParts> {
+  if (!serverIds.length || !manager) return NO_MCP;
+  return renderMcpSectionParts(await manager.getToolsForAgent(serverIds, agentId, auth), cli);
+}
+
 function renderMcpSection(
+  inventory: Awaited<ReturnType<Discovery['getToolsForAgent']>>,
+  cli: boolean
+): string {
+  const parts = renderMcpSectionParts(inventory, cli);
+  return parts.tools + parts.codeSearch + parts.unavailable;
+}
+
+function renderMcpSectionParts(
   {
     tools: mcpTools,
     unavailable: mcpUnavailable,
   }: Awaited<ReturnType<Discovery['getToolsForAgent']>>,
   cli: boolean
-) {
-  let out = '';
+): McpSectionParts {
+  let tools = '';
+  let codeSearch = '';
+  const perServer = new Map<string, { chars: number; count: number }>();
   if (mcpTools.length > 0) {
-    out += '\n\n--- MCP Tools ---\n';
-    if (cli) out += 'Use call_mcp_tool({ server, tool, args }) with actual argument values.\n\n';
+    tools += '\n\n--- MCP Tools ---\n';
+    if (cli) tools += 'Use call_mcp_tool({ server, tool, args }) with actual argument values.\n\n';
     else {
-      out += 'These are not shell commands. Invoke them with the native mcp_call tool.\n';
-      out +=
+      tools += 'These are not shell commands. Invoke them with the native mcp_call tool.\n';
+      tools +=
         'IMPORTANT: Replace <type> placeholders with ACTUAL values. Do NOT copy the type descriptions.\n';
-      out += 'Pass server, tool, and arguments as JSON fields to mcp_call.\n\n';
+      tools += 'Pass server, tool, and arguments as JSON fields to mcp_call.\n\n';
     }
     for (const t of mcpTools) {
       const schema = simplifyMcpSchema(t.inputSchema);
-      out += `${t.serverName}.${t.name}(${schema}) - ${t.description || ''}\n`;
+      const line = `${t.serverName}.${t.name}(${schema}) - ${t.description || ''}\n`;
+      tools += line;
+      const entry = perServer.get(t.serverName) || { chars: 0, count: 0 };
+      entry.chars += line.length;
+      entry.count += 1;
+      perServer.set(t.serverName, entry);
     }
     if (hasCodeIndexTool(mcpTools)) {
-      out += `\n--- Code Search ---\n${CODE_INDEX_PREFERENCE_DIRECTIVE}\n`;
+      codeSearch = `\n--- Code Search ---\n${CODE_INDEX_PREFERENCE_DIRECTIVE}\n`;
     }
   }
+  let unavailable = '';
   if (mcpUnavailable.length > 0) {
-    out += '\n\n--- MCP Servers Unavailable ---\n';
-    out += 'The following MCP servers are configured but currently NOT connected.\n';
-    out += 'Do NOT attempt to call tools on these servers — they will fail.\n';
-    out +=
+    unavailable += '\n\n--- MCP Servers Unavailable ---\n';
+    unavailable += 'The following MCP servers are configured but currently NOT connected.\n';
+    unavailable += 'Do NOT attempt to call tools on these servers — they will fail.\n';
+    unavailable +=
       'If the user asks you to use these tools, inform them that the MCP server is disconnected.\n\n';
     for (const u of mcpUnavailable) {
-      out += `- ${u.serverName}: ${u.reason}\n`;
+      unavailable += `- ${u.serverName}: ${u.reason}\n`;
     }
   }
-  return out;
+  const serverItems = [...perServer].map(([name, entry]) => ({
+    name,
+    chars: entry.chars,
+    tokens: estimateTokens(entry.chars),
+    detail: `${entry.count} tool${entry.count > 1 ? 's' : ''}`,
+  }));
+  return { tools, serverItems, codeSearch, unavailable };
 }
 
 export async function loadSkill(

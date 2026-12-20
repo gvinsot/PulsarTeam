@@ -99,6 +99,7 @@ import { azureRoutes } from './routes/azure.js';
 import { localFolderRoutes } from './routes/localFolder.js';
 import { createS3McpHandler } from './services/s3Mcp.js';
 import { createLocalFolderMcpHandler } from './services/localFolderMcp.js';
+import { createPromptInspectorMcpHandler } from './services/promptInspectorMcp.js';
 import budgetRoutes from './routes/budget.js';
 import analyticsRoutes from './routes/analytics.js';
 import { userRoutes } from './routes/users.js';
@@ -359,6 +360,11 @@ const mcpMounts: Array<[string, (req: any, res: any) => any]> = [
   ['/api/auto-learn/mcp', createAutoLearnMcpHandler()],
   ['/api/browser/mcp', createBrowserMcpHandler()],
   ['/api/auth-browser/mcp', createAuthBrowserMcpHandler(agentManager)],
+  // Size of the calling agent's own system prompt, per section/plugin/MCP server.
+  [
+    '/api/prompt-inspector/mcp',
+    createPromptInspectorMcpHandler({ agentManager, mcpManager, skillManager }),
+  ],
   // Internal Swarm API MCP endpoint (JWT auth — used by agents via mcpManager)
   ['/api/swarm-api/mcp', createSwarmApiMcpHandler(agentManager)],
   // Pulsar Gateway MCP — the single always-on MCP injected into CLI runners

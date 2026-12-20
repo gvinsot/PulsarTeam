@@ -38,6 +38,8 @@ export const INTERNAL_MCP_SERVERS = new Map<string, { path: string; agentContext
   ['__internal__auto_learn', { path: '/api/auto-learn/mcp', agentContext: false }],
   ['__internal__browser', { path: '/api/browser/mcp', agentContext: false }],
   ['__internal__auth_browser', { path: '/api/auth-browser/mcp', agentContext: true }],
+  // agentContext:true — the tool reports on the calling agent's own prompt.
+  ['__internal__prompt_inspector', { path: '/api/prompt-inspector/mcp', agentContext: true }],
 ]);
 
 export const BUILTIN_MCP_SERVERS = [
@@ -125,6 +127,17 @@ export const BUILTIN_MCP_SERVERS = [
     description:
       'Gandi LiveDNS — create, update, delete DNS records (A, AAAA, CNAME, MX, TXT…) on your domains',
     icon: '🌐',
+    apiKey: '',
+    builtin: true,
+    enabled: true,
+  },
+  {
+    id: 'mcp-prompt-inspector',
+    name: 'Prompt Inspector',
+    url: '__internal__prompt_inspector',
+    description:
+      'Size of your own system prompt — characters and estimated tokens per section, per plugin and per MCP server, plus what costs context outside it (native tool schemas, list_mcps)',
+    icon: '📏',
     apiKey: '',
     builtin: true,
     enabled: true,

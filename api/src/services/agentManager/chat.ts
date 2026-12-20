@@ -47,7 +47,7 @@ import {
 } from './loopMetrics.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
 import { getGitHubCredentialsForAgent } from '../../routes/github.js';
-import { skillPrompt, mcpSection } from './skillLoading.js';
+import { skillPrompt, mcpSectionParts } from './skillLoading.js';
 import { getAgentBoardScope, agentsVisibleTo } from '../../lib/agentScope.js';
 import { createHashedEmbedding, cosineSimilarity } from '../codeSearch/embedding.js';
 import { effectiveCredentials, isAgentConfined } from '../security/externalRunProfile.js';
@@ -60,7 +60,19 @@ import {
   byRecency,
   RECENT_TASKS_LIMIT,
   taskPlanSection,
+  pluginBlock,
+  ragDocBlock,
+  type PluginLike,
+  type RagDocLike,
 } from './promptSections.js';
+import {
+  PromptBuilder,
+  getLastPromptBreakdown,
+  promptItem,
+  recordPromptBreakdown,
+  summarizeBreakdownForLog,
+  withExtraSection,
+} from './promptBreakdown.js';
 import { currentTaskPlan } from './taskPlan.js';
 import { PROMPT_CACHE_BOUNDARY, splitPromptCacheBoundary } from '../promptCache.js';
 
@@ -281,12 +293,16 @@ export const chatMethods = {
     const applyTaskPlan = () => {
       const systemIdx = messages.findIndex((m: any) => m.role === 'system');
       if (systemIdx < 0 || isCliRunner(agent)) return;
+      const planText = taskPlanSection(currentTaskPlan(agent, activeTaskId), Boolean(activeTaskId));
       messages[systemIdx] = {
         ...messages[systemIdx],
-        content:
-          systemContent +
-          taskPlanSection(currentTaskPlan(agent, activeTaskId), Boolean(activeTaskId)),
+        content: systemContent + planText,
       };
+      // Keep the size breakdown in step with what is actually sent.
+      const breakdown = getLastPromptBreakdown(id);
+      if (breakdown && breakdown.surface === 'chat') {
+        recordPromptBreakdown(withExtraSection(breakdown, 'task_plan', 'Current Plan', planText));
+      }
     };
     applyTaskPlan();
 
@@ -991,7 +1007,14 @@ export const chatMethods = {
     // per-turn section above the boundary: it would invalidate the cache on
     // every request.
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
-    let systemContent = `Your name is "${agent.name}".${agent.role ? ` Your role: ${agent.role}.` : ''}\n\n${agent.instructions || 'You are a helpful AI assistant.'}`;
+    // Every section goes through the builder, which records its size for the
+    // Prompt Inspector (promptBreakdown.ts). prompt.text() is the prompt.
+    const prompt = new PromptBuilder();
+    prompt.add(
+      'identity',
+      'Identity & instructions',
+      `Your name is "${agent.name}".${agent.role ? ` Your role: ${agent.role}.` : ''}\n\n${agent.instructions || 'You are a helpful AI assistant.'}`
+    );
 
     // Everything this prompt may name about the rest of the instance — sibling
     // agents, boards, repos — is bounded by the agent's own tenant. Resolved
@@ -999,40 +1022,64 @@ export const chatMethods = {
     const boardScope = await getAgentBoardScope(agent);
 
     const skills = turnSkills ?? (await skillPrompt(agent, this.skillManager));
-    systemContent += skills.instructions;
+    prompt.add('plugins', 'Active Plugins', skills.instructions, skills.pluginItems);
 
     // Empty inside the external-task profile (security/externalRunProfile.ts).
-    systemContent += credentialsSection(effectiveCredentials(agent));
+    prompt.add('credentials', 'Agent Credentials', credentialsSection(effectiveCredentials(agent)));
 
     if (skills.directAccess) {
       const askableAgents = agentsVisibleTo(agent, Array.from(this.agents.values()), boardScope)
         .filter((a: any) => a.id !== id && a.enabled !== false)
         .map((a: any) => `- ${a.name} (${a.role})${a.project ? ` [project: ${a.project}]` : ''}`);
       if (askableAgents.length > 0) {
-        systemContent += `\n\n--- Agents You Can Ask ---\n`;
-        systemContent += `Use the ask_agent tool for quick questions.\n`;
-        systemContent += askableAgents.join('\n');
+        prompt.add(
+          'ask_agents',
+          'Agents You Can Ask',
+          `\n\n--- Agents You Can Ask ---\nUse the ask_agent tool for quick questions.\n${askableAgents.join('\n')}`
+        );
       }
     }
 
-    systemContent += await mcpSection(this.mcpManager, skills.serverIds, id, skills.auth);
+    const mcp = await mcpSectionParts(this.mcpManager, skills.serverIds, id, skills.auth);
+    prompt.add('mcp_tools', 'MCP Tools', mcp.tools, mcp.serverItems);
+    prompt.add('code_search', 'Code Search', mcp.codeSearch);
+    prompt.add('mcp_unavailable', 'MCP Servers Unavailable', mcp.unavailable);
 
     if (agent.project) {
-      systemContent += `\n\n--- PROJECT CONTEXT ---\nYou are working on project: ${agent.project}\nYour current working directory is already the project root.\nAll file paths passed to native file tools are relative to this root (for example src/index.js, never /projects/${agent.project}/src/index.js). Do not use absolute paths or /projects/ prefixes.`;
+      prompt.add(
+        'project',
+        'Project Context',
+        `\n\n--- PROJECT CONTEXT ---\nYou are working on project: ${agent.project}\nYour current working directory is already the project root.\nAll file paths passed to native file tools are relative to this root (for example src/index.js, never /projects/${agent.project}/src/index.js). Do not use absolute paths or /projects/ prefixes.`
+      );
     } else {
-      systemContent += `\n\n--- PROJECT CONTEXT ---\nNo specific project is assigned yet. Use list_dir with path "." to discover available projects. You must navigate into a project folder before working. Pass paths prefixed with the project name, such as my-project/src/index.js. Do not create or modify files at the workspace root.`;
+      prompt.add(
+        'project',
+        'Project Context',
+        `\n\n--- PROJECT CONTEXT ---\nNo specific project is assigned yet. Use list_dir with path "." to discover available projects. You must navigate into a project folder before working. Pass paths prefixed with the project name, such as my-project/src/index.js. Do not create or modify files at the workspace root.`
+      );
     }
-    systemContent += `\nIMPORTANT: Your workspace is EPHEMERAL. Always commit and push after completing changes to preserve your work.`;
-    systemContent +=
-      '\n\n--- Tool Use ---\nUse the native tools supplied with this request for every action. Tool calls and their results are structured messages; never write tool syntax in chat text. Work one step at a time, use real argument values, and continue from each tool result.';
-    systemContent +=
-      '\nAlways use tools to read, analyze, and modify code. Do not just discuss - take action!';
+    prompt.add(
+      'project',
+      'Project Context',
+      `\nIMPORTANT: Your workspace is EPHEMERAL. Always commit and push after completing changes to preserve your work.`
+    );
+    prompt.add(
+      'tool_use',
+      'Tool Use',
+      '\n\n--- Tool Use ---\nUse the native tools supplied with this request for every action. Tool calls and their results are structured messages; never write tool syntax in chat text. Work one step at a time, use real argument values, and continue from each tool result.' +
+        '\nAlways use tools to read, analyze, and modify code. Do not just discuss - take action!'
+    );
 
     // ── Variable sections: everything below changes between turns. ──
-    systemContent += PROMPT_CACHE_BOUNDARY;
+    prompt.markCacheBoundary(PROMPT_CACHE_BOUNDARY);
     // The reload hints change as skills are used during a task.
-    systemContent += skills.catalogue;
-    systemContent += `\n\nToday's date is ${todayStr}.`;
+    prompt.add(
+      'available_skills',
+      'Available Skills (lazy)',
+      skills.catalogue,
+      skills.catalogueItems
+    );
+    prompt.add('date', "Today's date", `\n\nToday's date is ${todayStr}.`);
 
     if (agent.isLeader && delegationDepth === 0) {
       const availableAgents = agentRosterLines(
@@ -1041,16 +1088,32 @@ export const chatMethods = {
       );
 
       if (availableAgents.length > 0) {
-        systemContent += `\n\n--- Available Swarm Agents ---\nUse the Swarm API MCP tools to manage agents and assign tasks.\n${availableAgents.join('\n')}\n\nUse mcp_call with server "Swarm API", the desired tool name, and JSON arguments. Call list_boards before creating a task so you have a real board ID. When creating a task, pass board_id, task, and project.\n\nAgents may use report_error for blocking problems. Infrastructure errors (LLM crashes, connection failures, timeouts, authentication) appear as [System Error] notifications. When you check an agent with an error, decide whether to retry, reassign, provide guidance, or escalate to the user.`;
+        prompt.add(
+          'swarm',
+          'Available Swarm Agents',
+          `\n\n--- Available Swarm Agents ---\nUse the Swarm API MCP tools to manage agents and assign tasks.\n${availableAgents.join('\n')}\n\nUse mcp_call with server "Swarm API", the desired tool name, and JSON arguments. Call list_boards before creating a task so you have a real board ID. When creating a task, pass board_id, task, and project.\n\nAgents may use report_error for blocking problems. Infrastructure errors (LLM crashes, connection failures, timeouts, authentication) appear as [System Error] notifications. When you check an agent with an error, decide whether to retry, reassign, provide guidance, or escalate to the user.`
+        );
       } else {
-        systemContent += `\n\n--- Available Swarm Agents ---\nNo other agents are currently available in the swarm. You will need to complete tasks yourself or ask the user to create specialist agents.`;
+        prompt.add(
+          'swarm',
+          'Available Swarm Agents',
+          `\n\n--- Available Swarm Agents ---\nNo other agents are currently available in the swarm. You will need to complete tasks yourself or ask the user to create specialist agents.`
+        );
       }
 
       const projectNames = await this._listAvailableProjects(boardScope);
       if (projectNames.length > 0) {
-        systemContent += `\n\nAvailable projects: ${projectNames.join(', ')}`;
+        prompt.add(
+          'swarm',
+          'Available Swarm Agents',
+          `\n\nAvailable projects: ${projectNames.join(', ')}`
+        );
       }
-      systemContent += `\n\n⚠️ IMPORTANT: When adding tasks to agents, always specify the project so the agent works in the correct directory. Agents without a project assignment work at the workspace root and cannot access project files correctly.`;
+      prompt.add(
+        'swarm',
+        'Available Swarm Agents',
+        `\n\n⚠️ IMPORTANT: When adding tasks to agents, always specify the project so the agent works in the correct directory. Agents without a project assignment work at the workspace root and cannot access project files correctly.`
+      );
     }
 
     if (agent.ragDocuments.length > 0) {
@@ -1070,7 +1133,12 @@ export const chatMethods = {
       }
       // requireUrl=false → preserves the chat label rule (url doc without url
       // still renders "name (source: undefined)").
-      systemContent += ragDocsSection(agent.ragDocuments, false);
+      prompt.add(
+        'rag_docs',
+        'Reference Documents',
+        ragDocsSection(agent.ragDocuments, false),
+        agent.ragDocuments.map((doc: RagDocLike) => promptItem(doc.name, ragDocBlock(doc, false)))
+      );
     }
 
     // Inject only the 3 most-relevant active tasks into the system prompt,
@@ -1129,7 +1197,7 @@ export const chatMethods = {
       rankedTasks = [...activeTasks].sort(byRecency).slice(0, RECENT_TASKS_LIMIT);
     }
 
-    systemContent += relevantTasksSection(
+    const tasksText = relevantTasksSection(
       rankedTasks,
       activeTasks.length,
       (s: string) => this._isActiveTaskStatus(s),
@@ -1137,15 +1205,21 @@ export const chatMethods = {
         `(${overflow} other active task${overflow > 1 ? 's' : ''} omitted - ` +
         `use mcp_call on Swarm API with get_agent_tasks and agent_name "${agent.name}" to see all)\n`
     );
+    prompt.add('tasks', 'Relevant Tasks', tasksText);
 
     if (agent.project) {
       const fileTree = this.executionManager?.getFileTree(id);
-      if (fileTree) {
-        systemContent += `\n\n--- PROJECT ROOT ---\n${fileTree}\n--- END ---\nUse list_dir to explore subdirectories.`;
-      } else {
-        systemContent += `\n\nUse list_dir with path "." to explore the project structure.`;
-      }
+      prompt.add(
+        'project_tree',
+        'Project root file tree',
+        fileTree
+          ? `\n\n--- PROJECT ROOT ---\n${fileTree}\n--- END ---\nUse list_dir to explore subdirectories.`
+          : `\n\nUse list_dir with path "." to explore the project structure.`
+      );
     }
+    const systemContent = prompt.text();
+    const breakdown = prompt.breakdown(id, agent.name, 'chat');
+    recordPromptBreakdown(breakdown);
 
     const pluginCount = skills.count;
     const resolvedCount = skills.resolved;
@@ -1163,7 +1237,7 @@ export const chatMethods = {
     const stableChars = systemContent.indexOf(PROMPT_CACHE_BOUNDARY);
     const totalChars = systemContent.length - PROMPT_CACHE_BOUNDARY.length;
     console.log(
-      `📋 [System Prompt] Agent "${agent.name}" (${agent.provider}/${agent.model}): ${totalChars} chars (~${Math.round(totalChars / 4)} tokens, ${stableChars} stable) | sections: [${sections.join(', ')}] | plugins: ${resolvedCount}/${pluginCount} | project: ${agent.project || 'none'} | history: ${agent.conversationHistory.length} msgs`
+      `📋 [System Prompt] Agent "${agent.name}" (${agent.provider}/${agent.model}): ${totalChars} chars (~${Math.round(totalChars / 4)} tokens, ${stableChars} stable) | sections: [${sections.join(', ')}] | plugins: ${resolvedCount}/${pluginCount} | project: ${agent.project || 'none'} | history: ${agent.conversationHistory.length} msgs | tokens by section: ${summarizeBreakdownForLog(breakdown)}`
     );
 
     return systemContent;
@@ -1185,22 +1259,31 @@ export const chatMethods = {
     if (!agent) return '';
 
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
-    let out = `Your name is "${agent.name}".${agent.role ? ` Your role: ${agent.role}.` : ''}\n\nToday's date is ${todayStr}.\n\n${agent.instructions || 'You are a helpful AI assistant.'}`;
+    // Sizes recorded per section for the Prompt Inspector (promptBreakdown.ts).
+    const prompt = new PromptBuilder();
+    prompt.add(
+      'identity',
+      'Identity & instructions',
+      `Your name is "${agent.name}".${agent.role ? ` Your role: ${agent.role}.` : ''}\n\nToday's date is ${todayStr}.\n\n${agent.instructions || 'You are a helpful AI assistant.'}`
+    );
 
     const skills = await skillPrompt(agent, this.skillManager);
     // PulsarTeam tools — every CLI runner gets exactly ONE MCP server, the
     // Pulsar Gateway. Its task tools are always present; everything else
     // (plugins on you or your board, which can be added at any time) is reached
     // dynamically. Tell the agent to discover before acting.
-    out +=
+    prompt.add(
+      'pulsar_tools',
+      'PulsarTeam Tools',
       `\n\n--- PulsarTeam Tools ---\n` +
-      `You have a single MCP server, the Pulsar Gateway, which is always available:\n` +
-      (skills.lazy
-        ? `- Use call_mcp_tool({ server, tool, args }) for MCP tools, including references to mcp_call in skill instructions. Use list_mcps for additional servers.\n`
-        : `- ALWAYS start by calling \`list_mcps\` to discover the MCP servers and tools currently available to you. More can be attached to you or your board at any time, so do not assume — list them.\n` +
-          `- To run any tool a server exposes, call \`call_mcp_tool({ server, tool, args })\` with the names and argument schema reported by list_mcps.\n`) +
-      `- To move YOUR current task between board columns (e.g. to "In Review" or "Done") and/or mark it finished, use the native update_task tool. It auto-detects your active task when task_id is omitted.\n` +
-      `- To finish a task: after committing and pushing, move it to its final column with a summary through native update_task. There is no separate completion tool.`;
+        `You have a single MCP server, the Pulsar Gateway, which is always available:\n` +
+        (skills.lazy
+          ? `- Use call_mcp_tool({ server, tool, args }) for MCP tools, including references to mcp_call in skill instructions. Use list_mcps for additional servers.\n`
+          : `- ALWAYS start by calling \`list_mcps\` to discover the MCP servers and tools currently available to you. More can be attached to you or your board at any time, so do not assume — list them.\n` +
+            `- To run any tool a server exposes, call \`call_mcp_tool({ server, tool, args })\` with the names and argument schema reported by list_mcps.\n`) +
+        `- To move YOUR current task between board columns (e.g. to "In Review" or "Done") and/or mark it finished, use the native update_task tool. It auto-detects your active task when task_id is omitted.\n` +
+        `- To finish a task: after committing and pushing, move it to its final column with a summary through native update_task. There is no separate completion tool.`
+    );
 
     // Swarm-leader collaboration context — describe the real MCP tools, not the
     // direct-chat MCP dispatch. The Swarm API MCP server is assigned to the
@@ -1212,18 +1295,20 @@ export const chatMethods = {
         agentsVisibleTo(agent, Array.from(this.agents.values()), boardScope),
         id
       );
-      out += `\n\n--- Swarm Leadership ---\nYou lead a swarm of agents. The Swarm API server (run \`list_mcps\` to see it) exposes list_boards, add_task, list_agents and get_agent_status — invoke them via \`call_mcp_tool({ server: "Swarm API", tool, args })\` to assign work and monitor progress. When adding a task, always specify the project so the agent works in the correct directory.`;
+      let swarmText = `\n\n--- Swarm Leadership ---\nYou lead a swarm of agents. The Swarm API server (run \`list_mcps\` to see it) exposes list_boards, add_task, list_agents and get_agent_status — invoke them via \`call_mcp_tool({ server: "Swarm API", tool, args })\` to assign work and monitor progress. When adding a task, always specify the project so the agent works in the correct directory.`;
       if (availableAgents.length > 0) {
-        out += `\n\nOther agents currently in the swarm:\n${availableAgents.join('\n')}`;
+        swarmText += `\n\nOther agents currently in the swarm:\n${availableAgents.join('\n')}`;
       } else {
-        out += `\n\nNo other agents are currently available — complete tasks yourself or ask the user to create specialist agents.`;
+        swarmText += `\n\nNo other agents are currently available — complete tasks yourself or ask the user to create specialist agents.`;
       }
       try {
         const projectNames = await this._listAvailableProjects(boardScope);
-        if (projectNames.length > 0) out += `\n\nAvailable projects: ${projectNames.join(', ')}`;
+        if (projectNames.length > 0)
+          swarmText += `\n\nAvailable projects: ${projectNames.join(', ')}`;
       } catch {
         /* best-effort */
       }
+      prompt.add('swarm', 'Swarm Leadership', swarmText);
     }
 
     // Reference documents (RAG). Use the content already on the agent — the
@@ -1231,46 +1316,85 @@ export const chatMethods = {
     // last-fetched content (re-written on the next spawn anyway).
     // requireUrl=true → runner only renders the source suffix when url is set.
     if (Array.isArray(agent.ragDocuments)) {
-      out += ragDocsSection(agent.ragDocuments, true);
+      prompt.add(
+        'rag_docs',
+        'Reference Documents',
+        ragDocsSection(agent.ragDocuments, true),
+        agent.ragDocuments.map((doc: RagDocLike) => promptItem(doc.name, ragDocBlock(doc, true)))
+      );
     }
 
     // A CLI can fetch its instructions from a different replica.
     const confined = await isAgentConfined(agent);
     const agentSkills = agent.skills || [];
     if (skills.lazy && !confined) {
-      out += skills.instructions + skills.catalogue;
-      out += await mcpSection(this.mcpManager, skills.serverIds, id, skills.auth, true);
+      prompt.add('plugins', 'Active Plugins', skills.instructions, skills.pluginItems);
+      prompt.add(
+        'available_skills',
+        'Available Skills (lazy)',
+        skills.catalogue,
+        skills.catalogueItems
+      );
+      const mcp = await mcpSectionParts(this.mcpManager, skills.serverIds, id, skills.auth, true);
+      prompt.add('mcp_tools', 'MCP Tools', mcp.tools, mcp.serverItems);
+      prompt.add('code_search', 'Code Search', mcp.codeSearch);
+      prompt.add('mcp_unavailable', 'MCP Servers Unavailable', mcp.unavailable);
     } else if (!skills.lazy && agentSkills.length > 0 && this.skillManager) {
       const resolvedPlugins = agentSkills
         .map((sid: string) => this.skillManager.getById(sid))
         .filter(Boolean);
-      out += pluginsSection(resolvedPlugins);
+      prompt.add(
+        'plugins',
+        'Active Plugins',
+        pluginsSection(resolvedPlugins),
+        resolvedPlugins.map((plugin: PluginLike) =>
+          promptItem(plugin.name, pluginBlock(plugin), 'agent')
+        )
+      );
     }
 
-    out += credentialsSection(confined ? {} : effectiveCredentials(agent));
+    prompt.add(
+      'credentials',
+      'Agent Credentials',
+      credentialsSection(confined ? {} : effectiveCredentials(agent))
+    );
 
     // Relevant tasks — recency-ranked (kept light: no embedding pass here).
     const activeTasks = (await getTasksByAgent(id)).filter(
       (t: any) => this._isActiveTaskStatus(t.status) || t.status === 'error'
     );
     const rankedTasks = [...activeTasks].sort(byRecency).slice(0, RECENT_TASKS_LIMIT);
-    out += relevantTasksSection(
+    const tasksText = relevantTasksSection(
       rankedTasks,
       activeTasks.length,
       (s: string) => this._isActiveTaskStatus(s),
       (overflow: number) =>
         `(${overflow} other active task${overflow > 1 ? 's' : ''} omitted — use the Swarm API MCP tools to list them all)\n`
     );
+    prompt.add('tasks', 'Relevant Tasks', tasksText);
 
     // Project context — the CLI works in a real cwd.
     if (agent.project) {
-      out += `\n\n--- Project Context ---\nYou are working on project: ${agent.project}\nYour current working directory IS the project root; use ordinary relative paths.`;
+      prompt.add(
+        'project',
+        'Project Context',
+        `\n\n--- Project Context ---\nYou are working on project: ${agent.project}\nYour current working directory IS the project root; use ordinary relative paths.`
+      );
     } else {
-      out += `\n\n--- Project Context ---\nNo specific project is assigned yet.`;
+      prompt.add(
+        'project',
+        'Project Context',
+        `\n\n--- Project Context ---\nNo specific project is assigned yet.`
+      );
     }
-    out += `\nIMPORTANT: Your workspace is EPHEMERAL — always commit and push after completing changes to preserve your work.`;
+    prompt.add(
+      'project',
+      'Project Context',
+      `\nIMPORTANT: Your workspace is EPHEMERAL — always commit and push after completing changes to preserve your work.`
+    );
 
-    return out;
+    recordPromptBreakdown(prompt.breakdown(id, agent.name, 'runner'));
+    return prompt.text();
   },
 
   async _assembleMessages(

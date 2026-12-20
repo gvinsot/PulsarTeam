@@ -128,3 +128,17 @@ Force reconnect and refresh the tool list.
 ### POST `/api/mcp-servers/:id/test`
 Test connectivity. Optional body `{ apiKey }` runs the test with a per-agent override key.
 - **Auth**: any JWT (so users can validate their own keys before saving them in a plugin).
+
+---
+
+## 4. Prompt Inspector — `ALL /api/prompt-inspector/mcp`
+
+Built-in plugin **Prompt Inspector** (`skill-prompt-inspector`) attaches the internal MCP server `mcp-prompt-inspector` (`agentContext: true`, so `X-Agent-Id` is forwarded and authorized at `edit` level by `createMcpHttpHandler`).
+
+Tool `get_prompt_breakdown({ refresh?: boolean = true, max_items?: 1-200 = 20 })` reports on the **calling agent only** (no argument selects another agent):
+
+- **System prompt** split by section, in characters and estimated tokens (`ceil(chars / 4)`), largest first. Chat agents (`_buildSystemPrompt`), in prompt order: cached prefix `identity`, `plugins`, `credentials`, `ask_agents`, `mcp_tools`, `code_search`, `mcp_unavailable`, `project`, `tool_use`; then, after the prompt-cache boundary (`promptCache.ts`), the per-turn `available_skills`, `date`, `swarm`, `rag_docs`, `tasks`, `project_tree`, plus `task_plan` once the per-turn plan is applied. Each chat section carries `cached: true|false` and the breakdown reports `stableChars` (the cacheable prefix; the boundary marker itself is never counted). CLI runners (`buildRunnerInstructions`): `identity`, `pulsar_tools`, `swarm`, `rag_docs`, `plugins`, `credentials`, `tasks`, `project`, plus `available_skills`, `mcp_tools`, `code_search` and `mcp_unavailable` in lazy skill-loading mode. `available_skills` is the one-line catalogue of deferred skills (`skillLoading: 'lazy'`).
+- **Items** inside sections: one per plugin or deferred skill (`detail`: `agent`, `board` or `agent+board`), one per MCP server in `mcp_tools` (`detail`: tool count), and one per reference document.
+- **Outside the prompt**: chat agents get the native tool schemas sent with every request (per tool; `load_skill` only in lazy mode). CLI runners get the size of the gateway `list_mcps` result, per MCP server, because their MCP schemas arrive as that tool result and not in the instructions.
+
+`refresh: false` returns the breakdown recorded when the last prompt was actually built (kept in memory, per agent, bounded). Each chat prompt build also logs `tokens by section: identity=… plugins=… mcp_tools=…` on the `📋 [System Prompt]` line. Source: `api/src/services/agentManager/promptBreakdown.ts`, `api/src/services/promptInspectorMcp.ts`.

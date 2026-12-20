@@ -579,6 +579,10 @@ const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'POST /api/auth-browser/control': ['authenticateToken'],
   'ALL /api/auth-browser/mcp': ['authenticateToken'],
 
+  // ── /api/prompt-inspector ─────────────────────────────────────────
+  // Agent context (X-Agent-Id) is authorized by createMcpHttpHandler.
+  'ALL /api/prompt-inspector/mcp': ['authenticateToken'],
+
   // ── /api/swarm-api ────────────────────────────────────────────────
   'ALL /api/swarm-api/mcp': ['authenticateToken'],
 

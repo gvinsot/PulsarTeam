@@ -44,12 +44,23 @@ export function agentRosterLines(agents: any[], excludeId: string): string[] {
 export function ragDocsSection(docs: any[], requireUrl: boolean): string {
   if (!Array.isArray(docs) || docs.length === 0) return '';
   let out = '\n\n--- Reference Documents ---\n';
-  for (const doc of docs) {
-    const isUrl = requireUrl ? doc.type === 'url' && doc.url : doc.type === 'url';
-    const label = isUrl ? `${doc.name} (source: ${doc.url})` : doc.name;
-    out += `\n[${label}]:\n${doc.content}\n`;
-  }
+  for (const doc of docs) out += ragDocBlock(doc, requireUrl);
   return out;
+}
+
+/** The fields of a reference document the prompt renders. */
+export interface RagDocLike {
+  name: string;
+  type?: string;
+  url?: string;
+  content?: string;
+}
+
+/** The text one document contributes to ragDocsSection (size accounting). */
+export function ragDocBlock(doc: RagDocLike, requireUrl: boolean): string {
+  const isUrl = requireUrl ? doc.type === 'url' && doc.url : doc.type === 'url';
+  const label = isUrl ? `${doc.name} (source: ${doc.url})` : doc.name;
+  return `\n[${label}]:\n${doc.content}\n`;
 }
 
 /** Active Plugins block from already-resolved plugins. MCP-id collection (chat
@@ -58,10 +69,20 @@ export function ragDocsSection(docs: any[], requireUrl: boolean): string {
 export function pluginsSection(resolvedPlugins: any[]): string {
   if (!Array.isArray(resolvedPlugins) || resolvedPlugins.length === 0) return '';
   let out = '\n\n--- Active Plugins ---\n';
-  for (const plugin of resolvedPlugins) {
-    out += `\n[${(plugin as any).name}]:\n${(plugin as any).instructions}\n`;
-  }
+  for (const plugin of resolvedPlugins) out += pluginBlock(plugin);
   return out;
+}
+
+/** The fields of a plugin the prompt renders. */
+export interface PluginLike {
+  id?: string;
+  name: string;
+  instructions?: string;
+}
+
+/** The text one plugin contributes to pluginsSection (size accounting). */
+export function pluginBlock(plugin: PluginLike): string {
+  return `\n[${plugin.name}]:\n${plugin.instructions}\n`;
 }
 
 /** Agent Credentials block. Returns '' when there are none. */

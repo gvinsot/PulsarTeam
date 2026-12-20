@@ -70,6 +70,8 @@ test('internal MCP agent-context set matches the per-agent credential servers', 
     '__internal__local_folder',
     '__internal__onedrive',
     '__internal__outlook',
+    // Reports on the calling agent's own system prompt only.
+    '__internal__prompt_inspector',
     '__internal__pulsar_gateway',
     '__internal__slack',
     '__internal__wordpress',

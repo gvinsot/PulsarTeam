@@ -16,6 +16,7 @@ import { confinedTaskId, isAgentConfined } from './security/externalRunProfile.j
 import { readAnswerFile, removeAnswerFile, submitLlmAnswer } from './llmAnswers.js';
 import { errorMessage } from '../lib/errors.js';
 import { CODE_INDEX_PREFERENCE_DIRECTIVE, hasCodeIndexTool } from './codeIndexGuidance.js';
+import type { AgentMcpTool, UnavailableMcpServer } from './mcpManager.js';
 
 /**
  * Pulsar Gateway MCP — the SINGLE MCP server injected into every CLI runner
@@ -71,6 +72,71 @@ async function resolveAvailableServerIds(skillManager: any, agent: any, boardId:
   const ids = new Set([SWARM_API_SERVER_ID, ...access.serverIds]);
   ids.delete(GATEWAY_SERVER_ID);
   return { ...access, allowedIds: ids };
+}
+
+/** One server entry of the list_mcps result. */
+export interface ListedMcpServer {
+  server: string;
+  server_id: string;
+  tools: Array<{ name: string; description: string; input_schema: unknown }>;
+}
+
+/** The part of McpManager listMcpServersForAgent needs. */
+export interface AgentToolSource {
+  getToolsForAgent(
+    mcpServerIds: string[],
+    agentId: string | null,
+    agentMcpAuth: Record<string, { apiKey?: string } | undefined>
+  ): Promise<{ tools: AgentMcpTool[]; unavailable: UnavailableMcpServer[] }>;
+}
+
+/** The part of SkillManager resolveAvailableServerIds needs. */
+export interface PluginSource {
+  getById(id: string): unknown;
+}
+
+/** The agent fields that decide which MCP servers it may use. */
+export interface McpScopedAgent {
+  skills?: string[];
+  boardId?: string | null;
+  mcpServers?: string[];
+  mcpAuth?: Record<string, { apiKey?: string } | undefined>;
+  skillLoading?: 'lazy' | 'eager' | null;
+}
+
+/**
+ * The servers and tools list_mcps reports to an agent, grouped by server, plus
+ * the raw tool list and unavailable servers. Shared with the Prompt Inspector,
+ * which measures what this costs per server.
+ */
+export async function listMcpServersForAgent(
+  mcpManager: AgentToolSource,
+  skillManager: PluginSource,
+  agent: McpScopedAgent,
+  agentId: string,
+  boardId: string | null
+): Promise<{
+  mcps: ListedMcpServer[];
+  tools: AgentMcpTool[];
+  unavailable: UnavailableMcpServer[];
+}> {
+  const { allowedIds, auth } = await resolveAvailableServerIds(skillManager, agent, boardId);
+  const { tools, unavailable } = await mcpManager.getToolsForAgent([...allowedIds], agentId, auth);
+
+  const byServer = new Map<string, ListedMcpServer>();
+  for (const t of tools) {
+    let entry = byServer.get(t.serverId);
+    if (!entry) {
+      entry = { server: t.serverName, server_id: t.serverId, tools: [] };
+      byServer.set(t.serverId, entry);
+    }
+    entry.tools.push({
+      name: t.name,
+      description: t.description || '',
+      input_schema: t.inputSchema || {},
+    });
+  }
+  return { mcps: [...byServer.values()], tools, unavailable };
 }
 
 /**
@@ -226,39 +292,19 @@ export function createPulsarGatewayMcpServer(
         return jsonOk({ count: 0, mcps: [], unavailable: [], hint: CONFINED_MCP_MESSAGE });
       }
 
-      const { allowedIds, auth } = await resolveAvailableServerIds(
+      const { mcps, tools, unavailable } = await listMcpServersForAgent(
+        mcpManager,
         skillManager,
         agent,
+        callerAgentId,
         callerBoardId
       );
-      const { tools, unavailable } = await mcpManager.getToolsForAgent(
-        [...allowedIds],
-        callerAgentId,
-        auth
-      );
-
-      // Group the flat tool list by server.
-      const byServer = new Map<string, { server: string; server_id: string; tools: any[] }>();
-      for (const t of tools) {
-        let entry = byServer.get(t.serverId);
-        if (!entry) {
-          entry = { server: t.serverName, server_id: t.serverId, tools: [] };
-          byServer.set(t.serverId, entry);
-        }
-        entry.tools.push({
-          name: t.name,
-          description: t.description || '',
-          input_schema: t.inputSchema || {},
-        });
-      }
-
-      const mcps = [...byServer.values()];
       return jsonOk({
         count: mcps.length,
         mcps,
         // Agents otherwise default to grep/find; spell out the preference.
         ...(hasCodeIndexTool(tools) ? { code_search: CODE_INDEX_PREFERENCE_DIRECTIVE } : {}),
-        unavailable: (unavailable || []).map((u: any) => ({
+        unavailable: unavailable.map(u => ({
           server: u.serverName,
           server_id: u.serverId,
           status: u.status,

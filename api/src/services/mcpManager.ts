@@ -10,7 +10,7 @@ import type { SkillManager } from './skillManager.js';
 import { beginWebToolCall, rememberWebMeta, trackWebToolCall } from './webCapture.js';
 
 /** One MCP tool advertised to an agent, flattened across every server it can reach. */
-interface AgentMcpTool {
+export interface AgentMcpTool {
   serverName: string;
   serverId: string;
   name: string;
@@ -19,7 +19,7 @@ interface AgentMcpTool {
 }
 
 /** A configured MCP server the agent cannot currently use, with the reason why. */
-interface UnavailableMcpServer {
+export interface UnavailableMcpServer {
   serverId: string;
   serverName: string;
   status: string;
