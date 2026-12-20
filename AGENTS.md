@@ -105,6 +105,18 @@ on purpose and must be changed on both sides together:
   UIDs). Do not add `USER`. The frontend listens on 8080. Read `CONTRIBUTING.md`
   § "Touching Dockerfiles" before you edit any image.
 
+## Software Architect on PulsarTeam
+
+Use `skill-code-index` for code and `skill-swarm-reader` for production.
+Check every route or handler taking a board/project/task/agent ID for tenant
+access via `authz.ts` or `lib/*Access.ts`. Add new routes to `ROUTE_POLICY` in
+`routeInventory.test.ts`. Append only to `database/migrations.ts` (checksums).
+Keep `ws/events.ts` and `socketEvents.ts` aligned, as well as `schemas/*.ts`
+and `frontend/src/types`. Docker Swarm uses `devops/`. Runners need root.
+
+Record decisions in `docs/adr/NNNN-titre.md`. Commit only ADRs, specs and docs
+unless a dedicated task calls for application code. Pushing `main` triggers CI/CD.
+
 ## Token-saving tips
 
 - Large files: read only the line ranges you need. `api/src/services/agentManager/`,

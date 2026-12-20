@@ -67,6 +67,8 @@ export interface TaskFileRef {
   sha256: string;
 }
 
+/** Maximum root listing exposed to chat via getFileTree. */
+export const ROOT_TREE_LIMIT = 100;
 /** Default and ceiling for search_files `max_results` (matches, or files with `files_only`). */
 export const SEARCH_DEFAULT_RESULTS = 100;
 export const SEARCH_MAX_RESULTS = 500;

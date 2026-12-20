@@ -21,6 +21,7 @@ import {
   type GlobOptions,
   type GlobResult,
   clampInt,
+  ROOT_TREE_LIMIT,
   SEARCH_DEFAULT_RESULTS,
   SEARCH_MAX_RESULTS,
   SEARCH_MAX_CONTEXT,
@@ -607,11 +608,14 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     if (!entry || !entry.project) return;
 
     try {
-      const native = await this._fs<FsListResponse>(agentId, 'list', { path: '.', limit: 100 });
+      const native = await this._fs<FsListResponse>(agentId, 'list', {
+        path: '.',
+        limit: ROOT_TREE_LIMIT,
+      });
       const stdout =
         native !== FS_FALLBACK
           ? native.text
-          : (await this._execShell(agentId, 'ls -1F . | head -100', 10)).stdout;
+          : (await this._execShell(agentId, `ls -1F . | head -${ROOT_TREE_LIMIT}`, 10)).stdout;
       const lines = stdout
         .trim()
         .split('\n')

@@ -7,6 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { makeTaskDbFake } from './helpers/taskDbFake.js';
 import { BUILTIN_SKILLS } from '../../data/skills.js';
+import { ROOT_TREE_LIMIT } from '../execution/executionProvider.js';
 
 const realDb = await import('../database.js');
 const { exports: taskDb } = makeTaskDbFake();
@@ -231,6 +232,97 @@ test('the chat prompt breakdown splits plugins and MCP servers and matches the p
   assert.equal(byId.get('mcp_tools')?.cached, true);
   assert.equal(byId.get('rag_docs')?.cached, false, 'RAG docs change per turn');
   assert.equal(byId.get('date')?.cached, false);
+});
+
+test('chat caches just the root guide pointer and reports it under Project Context', async () => {
+  const { agent, manager, deps } = makeManager('sandbox');
+  agent.project = 'gvinsot/PulsarTeam';
+  let tree: string | null = null;
+  manager.executionManager = { getFileTree: () => tree };
+  const build = async () =>
+    splitPromptCacheBoundary(await manager._buildSystemPrompt(agent, agent.id, 0));
+  assert.doesNotMatch((await build()).content, /This repository has/);
+
+  // Compare identical-sized trees, one with the two guide names masked.
+  tree = 'README.md\nGUIDES.md\napi/';
+  const baseline = splitPromptCacheBoundary(
+    await manager._buildSystemPrompt({ ...agent }, agent.id, 0)
+  );
+  assert.ok(baseline.cachePrefixLength);
+  tree = 'CLAUDE.md\nAGENTS.md\napi/';
+  const pointer =
+    '\nThis repository has AGENTS.md at its root: read it before your first edit (workflow, gates, invariants).';
+  const first = await build();
+  assert.ok(first.cachePrefixLength);
+  const prefix = first.content.slice(0, first.cachePrefixLength);
+  assert.ok(prefix.includes(pointer));
+  assert.equal(first.content.length - baseline.content.length, pointer.length);
+  assert.ok(
+    first.cachePrefixLength / first.content.length >=
+      baseline.cachePrefixLength / baseline.content.length
+  );
+  assert.doesNotMatch(prefix, /This repository has CLAUDE\.md/);
+  assert.ok(prefix.includes(tree));
+  assert.doesNotMatch(first.content.slice(first.cachePrefixLength), /This repository has/);
+  const project = getLastPromptBreakdown(agent.id)?.sections.find(s => s.id === 'project');
+  assert.equal(project?.cached, true);
+  assert.deepEqual(project.items, [
+    { name: 'AGENTS.md', chars: pointer.length, tokens: estimateTokens(pointer.length) },
+  ]);
+  const report = await callTool(deps, agent.id);
+  assert.match(report, /Project Context \[project\].*\(cached\)/);
+  assert.match(report, /Project Context — per item.*\n- AGENTS\.md:/);
+
+  tree = 'CLAUDE.md\nsrc/';
+  const next = await build();
+  assert.equal(
+    next.content.slice(0, next.cachePrefixLength),
+    prefix.replace('CLAUDE.md\nAGENTS.md\napi/', tree)
+  );
+  agent.project = 'owner/other';
+  manager.executionManager.getProject = () => 'gvinsot/PulsarTeam';
+  assert.doesNotMatch((await build()).content, /This repository has|CLAUDE\.md/);
+  manager.executionManager.getProject = () => agent.project;
+  const switched = await build();
+  assert.match(
+    switched.content.slice(0, switched.cachePrefixLength),
+    /This repository has CLAUDE\.md at its root/
+  );
+  assert.doesNotMatch(switched.content, /AGENTS\.md/);
+});
+
+test('a checkout without a root guide keeps its cached prefix even as files appear', async () => {
+  const { agent, manager } = makeManager('sandbox');
+  let tree = 'AGENTS.md/\ndocs/AGENTS.md\nCLAUDE.md.bak\nREADME.md';
+  manager.executionManager = { getFileTree: () => tree };
+  const build = () => manager._buildSystemPrompt(agent, agent.id, 0);
+  assert.doesNotMatch(await build(), /This repository has/);
+  tree = 'AGENTS.md';
+  assert.doesNotMatch(await build(), /This repository has/);
+  agent.project = null;
+  assert.doesNotMatch(await build(), /This repository has|AGENTS\.md/);
+  agent.project = 'demo';
+  agent.projectChangedAt = '2026-12-20T12:00:00Z';
+  assert.match(await build(), /This repository has AGENTS\.md at its root/);
+});
+
+test('a full root listing probes only guide names and shares the result across turns', async () => {
+  const { agent, manager } = makeManager('sandbox');
+  const probes: string[] = [];
+  manager.executionManager = {
+    getFileTree: () => Array.from({ length: ROOT_TREE_LIMIT }, (_, i) => String(i)).join('\n'),
+    async listDir(id: string, name: string) {
+      assert.equal(id, agent.id);
+      probes.push(name);
+      if (name === 'AGENTS.md') throw new Error('not found');
+      return 'CLAUDE.md@\n';
+    },
+  };
+  const build = () => manager._buildSystemPrompt(agent, agent.id, 0);
+  for (const prompt of await Promise.all([build(), build()])) {
+    assert.match(prompt, /This repository has CLAUDE\.md at its root/);
+  }
+  assert.deepEqual(probes, ['AGENTS.md', 'CLAUDE.md']);
 });
 
 test('Basic Tools directs chat and CLI agents to load Code Index before exploring code', async () => {

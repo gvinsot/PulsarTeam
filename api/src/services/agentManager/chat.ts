@@ -75,6 +75,7 @@ import {
   withExtraSection,
 } from './promptBreakdown.js';
 import { currentTaskPlan } from './taskPlan.js';
+import { rootGuide } from './rootGuide.js';
 import { PROMPT_CACHE_BOUNDARY, splitPromptCacheBoundary } from '../promptCache.js';
 
 /** _safeMaxTokens never goes below this, even when the window is full. */
@@ -1049,12 +1050,23 @@ export const chatMethods = {
     prompt.add('code_search', 'Code Search', mcp.codeSearch);
     prompt.add('mcp_unavailable', 'MCP Servers Unavailable', mcp.unavailable);
 
+    // A failed project switch may leave the runner on the previous checkout.
+    const runnerProject = agent.project && this.executionManager?.getProject?.(id);
+    const fileTree =
+      agent.project && (!runnerProject || runnerProject === agent.project)
+        ? this.executionManager?.getFileTree(id)
+        : null;
     if (agent.project) {
       prompt.add(
         'project',
         'Project Context',
         `\n\n--- PROJECT CONTEXT ---\nYou are working on project: ${agent.project}\nYour current working directory is already the project root.\nAll file paths passed to native file tools are relative to this root (for example src/index.js, never /projects/${agent.project}/src/index.js). Do not use absolute paths or /projects/ prefixes.`
       );
+      const guide = await rootGuide(agent, fileTree, this.executionManager);
+      if (guide) {
+        const pointer = `\nThis repository has ${guide} at its root: read it before your first edit (workflow, gates, invariants).`;
+        prompt.add('project', 'Project Context', pointer, [promptItem(guide, pointer)]);
+      }
     } else {
       prompt.add(
         'project',
@@ -1073,7 +1085,6 @@ export const chatMethods = {
     }
 
     if (agent.project) {
-      const fileTree = this.executionManager?.getFileTree(id);
       prompt.add(
         'project_tree',
         'Project root file tree',
