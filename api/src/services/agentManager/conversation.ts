@@ -88,6 +88,7 @@ export const conversationMethods = {
     const agent = this.agents.get(agentId);
     if (!agent) return false;
     agent.conversationHistory = [];
+    delete agent.loadedSkills;
     agent.currentThinking = '';
     delete agent._compactionArmed;
     // Invalidate every runner session: the DB history is now empty so any
@@ -235,6 +236,7 @@ export const conversationMethods = {
     if (!agent) return null;
     const idx = parseInt(afterIndex, 10);
     if (isNaN(idx) || idx < 0) return null;
+    delete agent.loadedSkills;
     agent.conversationHistory = agent.conversationHistory.slice(0, idx + 1);
     agent.conversationHistory = agent.conversationHistory.filter(
       (m: any) => m.type !== 'compaction-summary'
@@ -257,6 +259,7 @@ export const conversationMethods = {
     newProject: string | null
   ): void {
     if (oldProject === newProject) return;
+    delete agent.loadedSkills;
     agent.currentThinking = '';
     if (!agent.projectContexts) agent.projectContexts = {};
 

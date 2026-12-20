@@ -392,6 +392,8 @@ export interface Agent {
   ragDocuments?: AgentRagDocument[];
   /** Plugin ids. */
   skills: string[];
+  skillLoading?: 'eager' | 'lazy';
+  pinnedSkills?: string[];
   /** Recomputed as explicit ∪ plugin-provided on every skill assign/remove. */
   mcpServers: string[];
   /** The key is only created the first time a plugin is assigned or removed —

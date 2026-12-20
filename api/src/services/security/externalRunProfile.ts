@@ -74,6 +74,7 @@ export function effectiveCredentials(
  */
 const BLOCKED_NATIVE_TOOLS = new Set([
   'mcp_call',
+  'load_skill',
   'ask_agent',
   'create_skill',
   'update_skill',
@@ -177,6 +178,7 @@ export async function enterRunProfileForTask(
   // execution flags are left alone on purpose (clearHistory would also reset
   // them, racing the run that is about to start).
   agent.conversationHistory = [];
+  delete agent.loadedSkills;
   agent.currentThinking = '';
   agent.runnerSessions = {};
   delete agent._compactionArmed;

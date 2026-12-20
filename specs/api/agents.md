@@ -27,6 +27,23 @@ Update an agent. Any field is optional.
 - **Auth**: JWT + board edit, not `basic`.
 - **Side effects**: emits `agent:updated`.
 
+### Plugin loading
+
+Both create and update accept `skillLoading` and `pinnedSkills`. Agent settings
+expose the loading mode. Existing agents default to `eager`, which includes full
+plugin instructions in the prompt.
+
+With `"skillLoading": "lazy"`, chat and CLI agents see a short **Available Skills**
+list for plugins attached to the agent or its board. Set `pinnedSkills` to an
+array of assigned plugin IDs to include their instructions and MCP signatures
+on every turn. Independent MCP servers remain available.
+
+`load_skill({ id })` checks the current assignments and returns the plugin
+instructions and the signatures for its servers. Agent credentials override
+board credentials for the same server. Use `mcp_call` in chat or `call_mcp_tool`
+on the CLI. The agent tracks loaded IDs for the current conversation or task.
+A pin or past load grants no permissions. External tasks cannot call `load_skill`.
+
 ### DELETE `/api/agents/:id`
 Delete an agent.
 - **Auth**: JWT + board edit, not `basic`.

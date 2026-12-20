@@ -43,6 +43,7 @@ import {
   taskPlanProgress,
 } from '../taskPlan.js';
 import { renderTaskPlan } from '../promptSections.js';
+import { loadSkill, mcpAccess } from '../skillLoading.js';
 import { checkTerminalUpdate } from '../completionGuard.js';
 
 export interface HandlerCtx {
@@ -801,6 +802,31 @@ const handleCheckStatus: ToolHandler = async ({ mgr, agent, agentId, dedup }) =>
   return { tool: 'check_status', args: [], success: true, result: lines.join('\n') };
 };
 
+const handleLoadSkill: ToolHandler = async ({ mgr, agent, agentId, call }) => {
+  const id = call.args[0]?.trim();
+  const response = { tool: 'load_skill', args: call.args };
+  if (!id || agent.skillLoading !== 'lazy') {
+    return {
+      ...response,
+      success: false,
+      error: 'An available skill ID is required in lazy mode.',
+    };
+  }
+  try {
+    const result = await loadSkill(
+      agent,
+      agentId,
+      id,
+      mgr.skillManager,
+      mgr.mcpManager,
+      await resolveExecutingTaskId(agentId)
+    );
+    return { ...response, success: true, result };
+  } catch (err) {
+    return { ...response, success: false, error: errorMessage(err) };
+  }
+};
+
 // ── search_skill ──
 const handleSearchSkill: ToolHandler = async ({ agent, call }) => {
   const query = (call.args[0] || '').trim();
@@ -1096,24 +1122,7 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
   // ── Plugin gate: server must be enabled via agent plugins, board plugins,
   //    or direct agent.mcpServers. The LLM may "remember" a tool from a
   //    previous run when more plugins were enabled — refuse to dispatch it.
-  const _allowedMcpIds = new Set<string>();
-  const _agentSkillIds: string[] = Array.isArray(agent.skills) ? agent.skills : [];
-  let _boardPluginIds: string[] = [];
-  if (agent.boardId) {
-    try {
-      const _board = await getBoardById(agent.boardId);
-      if (_board && Array.isArray(_board.plugins)) _boardPluginIds = _board.plugins;
-    } catch {
-      /* board may not exist */
-    }
-  }
-  for (const sid of new Set([..._agentSkillIds, ..._boardPluginIds])) {
-    const plugin = mgr.skillManager ? mgr.skillManager.getById(sid) : null;
-    if (plugin && Array.isArray((plugin as any).mcpServerIds)) {
-      for (const mid of (plugin as any).mcpServerIds) _allowedMcpIds.add(mid);
-    }
-  }
-  for (const mid of agent.mcpServers || []) _allowedMcpIds.add(mid);
+  const { serverIds: _allowedMcpIds, auth } = await mcpAccess(agent, mgr.skillManager);
 
   // Resolve the requested server name to a known id without triggering
   // builtin auto-registration (we don't want to "wake up" a server the
@@ -1183,7 +1192,7 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
       toolName,
       parsedArgs,
       agentId,
-      agent.mcpAuth || {},
+      auth,
       agent.boardId || null
     );
 
@@ -1263,6 +1272,7 @@ export const HANDLERS: Record<string, ToolHandler> = {
   list_projects: handleListProjects,
   list_my_tasks: handleListMyTasks,
   check_status: handleCheckStatus,
+  load_skill: handleLoadSkill,
   search_skill: handleSearchSkill,
   create_skill: handleCreateSkill,
   update_skill: handleUpdateSkill,

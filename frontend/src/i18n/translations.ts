@@ -1,6 +1,10 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'skillLoading.lazy': {
+    en: 'Load unpinned plugins and their MCP tools on demand',
+    fr: 'Charger à la demande les plugins non épinglés et leurs outils MCP',
+  },
   'maxToolRounds.label': { en: 'Max tool rounds per turn', fr: 'Tours d’outils max par tour' },
   'maxToolRounds.hint': {
     en: 'Native tool loop budget (5–200, empty = 40). A repeated call or error is also stopped by loop detection.',

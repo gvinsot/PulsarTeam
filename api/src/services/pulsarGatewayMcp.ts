@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createMcpHttpHandler } from './mcpHttpHandler.js';
 import { applyTaskUpdate } from './swarmApiMcp.js';
 import { BUILTIN_MCP_SERVERS } from '../data/mcpServers.js';
-import { getBoardById } from './database.js';
+import { loadSkill, mcpAccess } from './agentManager/skillLoading.js';
 import { resolveAgentCurrentTask } from './agentManager/currentTask.js';
 import { jsonOk, jsonError, taskMutationSharedShape } from './mcpResponses.js';
 import { confinedTaskId, isAgentConfined } from './security/externalRunProfile.js';
@@ -53,35 +53,14 @@ const SWARM_API_SERVER_ID = 'mcp-swarm-api';
  * plugins ∪ direct agent.mcpServers, plus the always-on Swarm API server. The
  * gateway itself is excluded.
  */
-async function resolveAvailableServerIds(
-  skillManager: any,
-  agent: any,
-  boardId: string | null
-): Promise<Set<string>> {
-  const ids = new Set<string>([SWARM_API_SERVER_ID]);
-
-  const agentSkillIds: string[] = Array.isArray(agent.skills) ? agent.skills : [];
-  let boardPluginIds: string[] = [];
-  const effectiveBoardId = agent.boardId || boardId;
-  if (effectiveBoardId) {
-    try {
-      const board = await getBoardById(effectiveBoardId);
-      if (board && Array.isArray(board.plugins)) boardPluginIds = board.plugins;
-    } catch {
-      /* board may not exist */
-    }
-  }
-
-  for (const sid of new Set([...agentSkillIds, ...boardPluginIds])) {
-    const plugin = skillManager ? skillManager.getById(sid) : null;
-    if (plugin && Array.isArray((plugin as any).mcpServerIds)) {
-      for (const mid of (plugin as any).mcpServerIds) ids.add(mid);
-    }
-  }
-  for (const mid of agent.mcpServers || []) ids.add(mid);
-
+async function resolveAvailableServerIds(skillManager: any, agent: any, boardId: string | null) {
+  const { serverIds, auth } = await mcpAccess(
+    agent.boardId || !boardId || agent.skillLoading === 'lazy' ? agent : { ...agent, boardId },
+    skillManager
+  );
+  const ids = new Set([SWARM_API_SERVER_ID, ...serverIds]);
   ids.delete(GATEWAY_SERVER_ID);
-  return ids;
+  return { allowedIds: ids, auth };
 }
 
 /**
@@ -191,10 +170,41 @@ export function createPulsarGatewayMcpServer(
     }
   );
 
+  const lazy = callerAgentId && agentManager.agents.get(callerAgentId)?.skillLoading === 'lazy';
+  if (lazy) {
+    server.tool(
+      'load_skill',
+      'Load an assigned skill and its MCP tools from Available Skills.',
+      { id: z.string().trim().min(1) },
+      async ({ id }) => {
+        const agent = agentManager.agents.get(callerAgentId);
+        if (agent?.skillLoading !== 'lazy') return jsonError('Skill loading is unavailable.');
+        if (await isAgentConfined(agent)) return jsonError(CONFINED_MCP_MESSAGE);
+        try {
+          const taskId = await resolveCurrentTaskId(agentManager, callerAgentId);
+          const text = await loadSkill(
+            agent,
+            callerAgentId,
+            id,
+            skillManager,
+            mcpManager,
+            taskId,
+            true
+          );
+          return { content: [{ type: 'text', text }] };
+        } catch (err) {
+          return jsonError(errorMessage(err));
+        }
+      }
+    );
+  }
+
   // ── list_mcps ─────────────────────────────────────────────────────────────
   server.tool(
     'list_mcps',
-    'List the MCP servers currently available to you and the tools each one exposes (with input schemas). Plugins can be attached to you or to your board at any time, so ALWAYS call this first to discover what you can do — then invoke a tool with call_mcp_tool. Servers reported under "unavailable" need a credential that is not configured yet.',
+    lazy
+      ? 'Discover additional MCP servers and tools. Use load_skill for assigned skills.'
+      : 'List the MCP servers currently available to you and the tools each one exposes (with input schemas). Plugins can be attached to you or to your board at any time, so ALWAYS call this first to discover what you can do — then invoke a tool with call_mcp_tool. Servers reported under "unavailable" need a credential that is not configured yet.',
     {},
     async () => {
       if (!callerAgentId) {
@@ -206,11 +216,15 @@ export function createPulsarGatewayMcpServer(
         return jsonOk({ count: 0, mcps: [], unavailable: [], hint: CONFINED_MCP_MESSAGE });
       }
 
-      const allowedIds = await resolveAvailableServerIds(skillManager, agent, callerBoardId);
+      const { allowedIds, auth } = await resolveAvailableServerIds(
+        skillManager,
+        agent,
+        callerBoardId
+      );
       const { tools, unavailable } = await mcpManager.getToolsForAgent(
         [...allowedIds],
         callerAgentId,
-        agent.mcpAuth || {}
+        auth
       );
 
       // Group the flat tool list by server.
@@ -300,7 +314,9 @@ export function createPulsarGatewayMcpServer(
   // ── call_mcp_tool ─────────────────────────────────────────────────────────
   server.tool(
     'call_mcp_tool',
-    'Invoke a tool on one of the MCP servers reported by list_mcps. Routing and authentication (per-agent keys, board OAuth) are handled for you. Call list_mcps first to learn the exact server name, tool name, and argument schema.',
+    lazy
+      ? 'Invoke a tool described by load_skill, pinned instructions or list_mcps.'
+      : 'Invoke a tool on one of the MCP servers reported by list_mcps. Routing and authentication (per-agent keys, board OAuth) are handled for you. Call list_mcps first to learn the exact server name, tool name, and argument schema.',
     {
       server: z.string().describe('MCP server name (or id) exactly as returned by list_mcps.'),
       tool: z.string().describe('Tool name on that server, as returned by list_mcps.'),
@@ -318,7 +334,11 @@ export function createPulsarGatewayMcpServer(
       if (await isAgentConfined(agent)) return jsonError(CONFINED_MCP_MESSAGE);
 
       const resolvedId = resolveServerId(mcpManager, serverName);
-      const allowedIds = await resolveAvailableServerIds(skillManager, agent, callerBoardId);
+      const { allowedIds, auth } = await resolveAvailableServerIds(
+        skillManager,
+        agent,
+        callerBoardId
+      );
       if (!resolvedId || !allowedIds.has(resolvedId)) {
         return jsonError(
           `MCP server "${serverName}" is not available to you. Call list_mcps to see what you can use.`
@@ -331,7 +351,7 @@ export function createPulsarGatewayMcpServer(
           toolName,
           args || {},
           callerAgentId,
-          agent.mcpAuth || {},
+          auth,
           agent.boardId || callerBoardId || null
         );
         const content: any[] = [{ type: 'text', text: result.result ?? '' }];

@@ -381,6 +381,28 @@ test('call_mcp_tool blocks a server not in the agent available set', async () =>
   assert.equal(mm._calls.callToolByNameForAgent.length, 0);
 });
 
+test('lazy CLI agents load an assigned skill through the gateway', async () => {
+  const am = makeFakeAgentManager();
+  const agent = am.agents.get('agent-1');
+  assert.ok(agent);
+  Object.assign(agent, { skillLoading: 'lazy', skills: ['swarm'] });
+  const catalogue = {
+    getById: () => ({
+      id: 'swarm',
+      name: 'Swarm',
+      instructions: 'Inspect the boards.',
+      mcpServerIds: ['mcp-swarm-api'],
+    }),
+  };
+  const server = createPulsarGatewayMcpServer(am, makeFakeMcpManager(), catalogue, agent.id);
+  const load = getToolHandler(server, 'load_skill');
+  assert.equal((await load({ id: 'foreign' })).isError, true);
+  const result = await load({ id: 'swarm' });
+  assert.match(result.content[0].text, /Inspect the boards/);
+  assert.match(result.content[0].text, /Swarm API.list_boards/);
+  assert.match(result.content[0].text, /call_mcp_tool/);
+});
+
 // ── Restricted profile of an external task ──────────────────────────────────
 //
 // A CLI agent working a task written outside the tenant reaches no MCP server
@@ -391,6 +413,9 @@ test('call_mcp_tool blocks a server not in the agent available set', async () =>
 function confinedGateway(mode: 'profile' | 'db') {
   const am = makeFakeAgentManager();
   const mcp = makeFakeMcpManager();
+  const agent = am.agents.get('agent-1');
+  assert.ok(agent);
+  Object.assign(agent, { skillLoading: 'lazy' });
   if (mode === 'profile') {
     (am.agents.get('agent-1') as any).securityProfile = {
       mode: 'external',
@@ -419,6 +444,9 @@ for (const mode of ['profile', 'db'] as const) {
   test(`a confined agent (${mode}) lists no MCP server and cannot call one`, async () => {
     const { mcp, server } = confinedGateway(mode);
 
+    const loaded = await getToolHandler(server, 'load_skill')({ id: 'swarm' });
+    assert.equal(loaded.isError, true);
+    assert.match(parseResult(loaded).error, /restricted security profile/);
     const listed = parseResult(await getToolHandler(server, 'list_mcps')({}));
     assert.equal(listed.count, 0);
     assert.deepEqual(listed.mcps, []);

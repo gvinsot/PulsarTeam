@@ -268,6 +268,11 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
     )
   ),
   tool(
+    'load_skill',
+    "Load an assigned skill's instructions and MCP tool signatures before using its tools.",
+    object({ id: string('Skill ID from Available Skills.') }, ['id'])
+  ),
+  tool(
     'search_skill',
     'Search reusable agent skills.',
     object({ query: string('Search query.') }, ['query'])
@@ -447,6 +452,7 @@ export function toExecutionToolCall(call: NativeToolCall): ExecutionToolCall {
         }),
       ];
       break;
+    case 'load_skill':
     case 'delete_skill':
       args = [asString(pick('id'))];
       break;

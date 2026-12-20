@@ -1,0 +1,182 @@
+import test, { mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { updateAgentSchema } from '../../schemas/agents.js';
+import { NATIVE_TOOL_DEFINITIONS, toExecutionToolCall } from '../nativeTools.js';
+
+const realDb = await import('../database.js');
+const board = {
+  plugins: ['mail', 'files'],
+  mcp_auth: { mail: { apiKey: 'board-key' }, files: { apiKey: 'fallback' } },
+};
+let taskId: string | null = null;
+mock.module('../database.js', {
+  namedExports: {
+    ...realDb,
+    getBoardById: async (id: string) => (id === 'board' ? board : null),
+    getTasksByAgent: async () => [],
+    getActiveTaskForExecutor: async () => taskId && { id: taskId },
+    getTaskByActionRunningAgent: async () => null,
+  },
+});
+const { chatMethods } = await import('../agentManager/chat.js');
+const { HANDLERS } = await import('../agentManager/tools/handlers.js');
+
+function setup(mode: 'lazy' | 'eager' | undefined) {
+  const agent = {
+    id: 'a',
+    name: 'Agent',
+    boardId: 'board',
+    skills: ['files', 'notes'],
+    skillLoading: mode,
+    pinnedSkills: [] as string[],
+    mcpServers: ['files'],
+    pluginMcpServers: ['files'],
+    mcpAuth: { files: { apiKey: 'override' } },
+    ragDocuments: [],
+    conversationHistory: [],
+    loadedSkills: undefined as { taskId: string | null; ids: string[] } | undefined,
+  };
+  const discover = mock.fn(async (ids: string[], _agent: string, _auth: unknown) => ({
+    tools: ids.map(id => ({
+      serverId: id,
+      serverName: id,
+      name: 'read',
+      description: 'Read an item',
+      inputSchema: { properties: { key: { type: 'string' } }, required: ['key'] },
+    })),
+    unavailable: [],
+  }));
+  const dispatch = mock.fn(async (..._args: unknown[]) => ({ success: true, result: 'ok' }));
+  const mgr = {
+    agents: new Map([[agent.id, agent]]),
+    _emit() {},
+    skillManager: {
+      getById: (id: string) =>
+        id === 'missing'
+          ? null
+          : {
+              id,
+              name: id,
+              instructions: 'Full instructions for ' + id,
+              description: id === 'notes' ? '' : 'Manage\n' + id + ' ' + 'x'.repeat(150),
+              mcpServerIds: id === 'notes' ? [] : [id],
+            },
+    },
+    mcpManager: {
+      servers: new Map([['mail', { id: 'mail', name: 'mail' }]]),
+      getToolsForAgent: discover,
+      callToolByNameForAgent: dispatch,
+    },
+  };
+  const invoke = (name: string, args: Record<string, unknown>) =>
+    HANDLERS[name]({
+      agent,
+      agentId: agent.id,
+      mgr,
+      call: toExecutionToolCall({ name, id: 'call', arguments: args }),
+      dedup: {},
+      depth: 0,
+      streamCallback: null,
+    });
+  return {
+    agent,
+    discover,
+    dispatch,
+    invoke,
+    prompt: () => chatMethods._buildSystemPrompt.call(mgr, agent, agent.id, 0),
+    runner: () => chatMethods.buildRunnerInstructions.call(mgr, agent.id),
+  };
+}
+
+test('agent settings and native schema accept the loading mode, pins and skill id', () => {
+  const settings = { skillLoading: 'lazy', pinnedSkills: ['files'] };
+  assert.deepEqual(updateAgentSchema.parse(settings), settings);
+  assert.equal(updateAgentSchema.safeParse({ skillLoading: 'invalid' }).success, false);
+  const tool = NATIVE_TOOL_DEFINITIONS.find(t => t.function.name === 'load_skill');
+  assert.deepEqual(tool?.function.parameters.required, ['id']);
+});
+
+test('default and eager prompts still inject all plugins and MCP signatures', async () => {
+  const implicit = await setup(undefined).prompt();
+  assert.equal(implicit, await setup('eager').prompt());
+  assert.match(implicit, /--- Active Plugins ---/);
+  assert.match(implicit, /Full instructions for mail/);
+  assert.match(implicit, /files\.read\(/);
+  assert.doesNotMatch(implicit, /Available Skills|load_skill/);
+});
+
+test('lazy chat and CLI avoid discovery and list each assigned skill once on a short line', async () => {
+  const { prompt, runner, discover } = setup('lazy');
+  for (const text of [await prompt(), await runner()]) {
+    assert.match(
+      text,
+      /--- Available Skills ---\nCall load_skill\(id\) before using a skill's tools/
+    );
+    assert.equal(text.match(/^- files — /gm)?.length, 1);
+    assert.match(text, /^- mail — Manage mail .{1,90}…$/m);
+    assert.match(text, /^- notes — notes$/m);
+    assert.doesNotMatch(text, /Active Plugins|MCP Tools|Full instructions|\.read\(/);
+  }
+  assert.equal(discover.mock.callCount(), 0);
+});
+
+test('pins retain their instructions and tools, independent MCP servers remain visible', async () => {
+  const { agent, prompt, discover } = setup('lazy');
+  agent.pinnedSkills = ['mail', 'unassigned'];
+  agent.mcpServers.push('direct');
+  const text = await prompt();
+  assert.match(text, /Full instructions for mail/);
+  assert.match(text, /mail\.read\(/);
+  assert.match(text, /direct\.read\(/);
+  assert.doesNotMatch(text, /unassigned|files\.read|Full instructions for files/);
+  assert.deepEqual(discover.mock.calls[0].arguments[0], ['mail', 'direct']);
+});
+
+test('load_skill discovers only the requested board plugin, then mcp_call uses the same auth', async () => {
+  const { agent, invoke, discover, dispatch, prompt } = setup('lazy');
+  const auth = { ...board.mcp_auth, ...agent.mcpAuth };
+  const loaded = await invoke('load_skill', { id: 'mail' });
+  assert.equal(loaded.success, true);
+  assert.match(loaded.result, /Full instructions for mail/);
+  assert.ok(loaded.result.includes('mail.read({"key":"<string, required>"}) - Read an item'));
+  assert.doesNotMatch(loaded.result, /board-key|override|files\.read/);
+  assert.deepEqual(discover.mock.calls[0].arguments, [['mail'], 'a', auth]);
+  const args = { server: 'mail', tool: 'read', arguments: { key: '123' } };
+  assert.equal((await invoke('mcp_call', args)).result, 'ok');
+  assert.deepEqual(dispatch.mock.calls[0].arguments, [
+    'mail',
+    'read',
+    args.arguments,
+    'a',
+    auth,
+    'board',
+  ]);
+  await invoke('load_skill', { id: 'mail' });
+  assert.deepEqual(agent.loadedSkills, { taskId: null, ids: ['mail'] });
+  assert.doesNotMatch(await prompt(), /Full instructions|mail\.read/);
+  taskId = 'new-task';
+  try {
+    assert.match(
+      (await invoke('load_skill', { id: 'notes' })).result,
+      /Full instructions for notes/
+    );
+    assert.deepEqual(agent.loadedSkills, { taskId: 'new-task', ids: ['notes'] });
+    assert.equal(discover.mock.callCount(), 2);
+  } finally {
+    taskId = null;
+  }
+});
+
+test('pins, old loads, missing definitions and another board cannot grant access', async () => {
+  const { agent, invoke, discover } = setup('lazy');
+  agent.skills.push('missing');
+  agent.pinnedSkills = ['private'];
+  agent.loadedSkills = { taskId: null, ids: ['mail'] };
+  agent.boardId = 'different-board';
+  for (const id of ['private', 'mail', 'missing', '']) {
+    const response = await invoke('load_skill', { id });
+    assert.equal(response.success, false);
+    assert.equal(response.result, undefined);
+  }
+  assert.equal(discover.mock.callCount(), 0);
+});

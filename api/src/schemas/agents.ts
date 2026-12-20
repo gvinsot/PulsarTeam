@@ -19,6 +19,8 @@ export const createAgentSchema = z.object({
   contextLength: z.number().int().min(0).optional(),
   todoList: z.array(z.any()).optional(),
   ragDocuments: z.array(z.any()).optional(),
+  skillLoading: z.enum(['eager', 'lazy']).optional(),
+  pinnedSkills: z.array(z.string().min(1)).optional(),
   skills: z.array(z.string()).optional(),
   mcpServers: z.array(z.string()).optional(),
   mcpAuth: z

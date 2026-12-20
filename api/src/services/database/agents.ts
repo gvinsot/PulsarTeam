@@ -46,6 +46,9 @@ export interface Agent {
   maxTokens?: number;
   isReasoning?: boolean;
   reasoningEffort?: import('../../schemas/reasoningEffort.js').ReasoningEffort | null;
+  skillLoading?: 'eager' | 'lazy';
+  pinnedSkills?: string[];
+  loadedSkills?: { taskId: string | null; ids: string[] };
   /** Native tool loop round budget; null/absent = 40 (agentManager/loopGuard.ts). */
   maxToolRounds?: number | null;
   temperature?: number | null;

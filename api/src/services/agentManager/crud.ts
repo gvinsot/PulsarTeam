@@ -13,6 +13,8 @@ const AGENT_UPDATE_FIELDS = [
   'contextLength',
   'ragDocuments',
   'skills',
+  'skillLoading',
+  'pinnedSkills',
   'mcpServers',
   'mcpAuth',
   'handoffTargets',
@@ -149,6 +151,8 @@ export const crudMethods = {
       contextLength: config.contextLength ?? 0,
       ragDocuments: config.ragDocuments || [],
       skills: config.skills || [],
+      skillLoading: config.skillLoading ?? 'eager',
+      pinnedSkills: config.pinnedSkills || [],
       mcpServers: config.mcpServers || [],
       mcpAuth: config.mcpAuth || {},
       conversationHistory: [],
@@ -299,6 +303,13 @@ export const crudMethods = {
         f => effectiveUpdates[f] !== undefined && effectiveUpdates[f] !== target[f]
       );
 
+      if (
+        llmChanged ||
+        (effectiveUpdates.skillLoading && effectiveUpdates.skillLoading !== target.skillLoading) ||
+        (effectiveUpdates.boardId !== undefined && effectiveUpdates.boardId !== target.boardId)
+      ) {
+        delete target.loadedSkills;
+      }
       if (llmChanged) {
         target.conversationHistory = [];
         target.runnerSessions = {};

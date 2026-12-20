@@ -27,7 +27,6 @@ import type { LlmRequestError } from './compaction.js';
 import { isCliRunner } from '../runners.js';
 import {
   saveAgent,
-  getBoardById,
   getTasksByAgent,
   getTasksByAssignee,
   getActiveTaskForExecutor,
@@ -48,8 +47,7 @@ import {
 } from './loopMetrics.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
 import { getGitHubCredentialsForAgent } from '../../routes/github.js';
-import { simplifyMcpSchema } from './helpers.js';
-import { CODE_INDEX_PREFERENCE_DIRECTIVE, hasCodeIndexTool } from '../codeIndexGuidance.js';
+import { skillPrompt, mcpSection } from './skillLoading.js';
 import { getAgentBoardScope, agentsVisibleTo } from '../../lib/agentScope.js';
 import { createHashedEmbedding, cosineSimilarity } from '../codeSearch/embedding.js';
 import { effectiveCredentials, isAgentConfined } from '../security/externalRunProfile.js';
@@ -67,6 +65,7 @@ import { currentTaskPlan } from './taskPlan.js';
 
 /** _safeMaxTokens never goes below this, even when the window is full. */
 const OUTPUT_FLOOR_TOKENS = 1024;
+const eagerTools = NATIVE_TOOL_DEFINITIONS.filter(t => t.function.name !== 'load_skill');
 /** Output budget truncation keeps free so an over-full turn can still answer. */
 const MIN_USEFUL_OUTPUT_TOKENS = 8192;
 
@@ -269,6 +268,7 @@ export const chatMethods = {
       streamCallback,
       images
     );
+    if (agent.loadedSkills && agent.loadedSkills.taskId !== activeTaskId) delete agent.loadedSkills;
     // The task plan (todo_write) is part of the system prompt, not of the
     // history, so pruning and compaction never drop it. It is added here, once
     // the executing task is known, and refreshed after a todo_write round below.
@@ -1016,41 +1016,13 @@ export const chatMethods = {
       systemContent += ragDocsSection(agent.ragDocuments, false);
     }
 
-    // Merge agent skills with board-level plugins
-    const agentSkills = agent.skills || [];
-    let boardPluginIds: string[] = [];
-    let boardMcpAuth: Record<string, any> = {};
-    if (agent.boardId) {
-      try {
-        const board = await getBoardById(agent.boardId);
-        if (board) {
-          boardPluginIds = Array.isArray(board.plugins) ? board.plugins : [];
-          boardMcpAuth = board.mcp_auth || {};
-        }
-      } catch {
-        /* board may not exist */
-      }
-    }
-    const allSkillIds = [...new Set([...agentSkills, ...boardPluginIds])];
-
-    const pluginMcpIds = new Set<string>();
-    if (allSkillIds.length > 0 && this.skillManager) {
-      const resolvedPlugins = allSkillIds
-        .map((sid: string) => this.skillManager.getById(sid))
-        .filter(Boolean);
-      systemContent += pluginsSection(resolvedPlugins);
-      // Collect plugin MCP server ids (consumed below) as a separate pass.
-      for (const plugin of resolvedPlugins) {
-        if (Array.isArray((plugin as any).mcpServerIds)) {
-          (plugin as any).mcpServerIds.forEach((mid: string) => pluginMcpIds.add(mid));
-        }
-      }
-    }
+    const skills = await skillPrompt(agent, this.skillManager);
+    systemContent += skills.instructions;
 
     // Empty inside the external-task profile (security/externalRunProfile.ts).
     systemContent += credentialsSection(effectiveCredentials(agent));
 
-    if (allSkillIds.includes('skill-agents-direct-access')) {
+    if (skills.directAccess) {
       const askableAgents = agentsVisibleTo(agent, Array.from(this.agents.values()), boardScope)
         .filter((a: any) => a.id !== id && a.enabled !== false)
         .map((a: any) => `- ${a.name} (${a.role})${a.project ? ` [project: ${a.project}]` : ''}`);
@@ -1061,39 +1033,7 @@ export const chatMethods = {
       }
     }
 
-    // Merge agent + board MCP auth and server IDs
-    const mergedMcpAuth = { ...boardMcpAuth, ...(agent.mcpAuth || {}) };
-    const directMcpIds = agent.mcpServers || [];
-    const allMcpIds = [...new Set([...pluginMcpIds, ...directMcpIds])];
-    if (allMcpIds.length > 0 && this.mcpManager) {
-      const { tools: mcpTools, unavailable: mcpUnavailable } =
-        await this.mcpManager.getToolsForAgent(allMcpIds, id, mergedMcpAuth);
-      if (mcpTools.length > 0) {
-        systemContent += '\n\n--- MCP Tools ---\n';
-        systemContent +=
-          'These are not shell commands. Invoke them with the native mcp_call tool.\n';
-        systemContent +=
-          'IMPORTANT: Replace <type> placeholders with ACTUAL values. Do NOT copy the type descriptions.\n';
-        systemContent += 'Pass server, tool, and arguments as JSON fields to mcp_call.\n\n';
-        for (const t of mcpTools) {
-          const schema = simplifyMcpSchema(t.inputSchema);
-          systemContent += `${t.serverName}.${t.name}(${schema}) - ${t.description || ''}\n`;
-        }
-        if (hasCodeIndexTool(mcpTools)) {
-          systemContent += `\n--- Code Search ---\n${CODE_INDEX_PREFERENCE_DIRECTIVE}\n`;
-        }
-      }
-      if (mcpUnavailable.length > 0) {
-        systemContent += '\n\n--- MCP Servers Unavailable ---\n';
-        systemContent += 'The following MCP servers are configured but currently NOT connected.\n';
-        systemContent += 'Do NOT attempt to call tools on these servers — they will fail.\n';
-        systemContent +=
-          'If the user asks you to use these tools, inform them that the MCP server is disconnected.\n\n';
-        for (const u of mcpUnavailable) {
-          systemContent += `- ${u.serverName}: ${u.reason}\n`;
-        }
-      }
-    }
+    systemContent += await mcpSection(this.mcpManager, skills.serverIds, id, skills.auth);
 
     // Inject only the 3 most-relevant active tasks into the system prompt,
     // ranked by a combined semantic + recency score against the latest
@@ -1178,14 +1118,11 @@ export const chatMethods = {
     systemContent +=
       '\nAlways use tools to read, analyze, and modify code. Do not just discuss - take action!';
 
-    const pluginCount = (agent.skills || []).length;
-    const resolvedCount =
-      pluginCount > 0 && this.skillManager
-        ? (agent.skills || []).map((sid: string) => this.skillManager.getById(sid)).filter(Boolean)
-            .length
-        : 0;
+    const pluginCount = skills.count;
+    const resolvedCount = skills.resolved;
     const sections: string[] = [];
-    if (systemContent.includes('Active Plugins')) sections.push('plugins');
+    if (systemContent.includes('Active Plugins') || systemContent.includes('Available Skills'))
+      sections.push('plugins');
     if (systemContent.includes('AVAILABLE TOOLS')) sections.push('tools');
     if (systemContent.includes('MCP Tools')) sections.push('mcp');
     // Header as relevantTasksSection actually renders it (promptSections.ts) —
@@ -1226,8 +1163,10 @@ export const chatMethods = {
     out +=
       `\n\n--- PulsarTeam Tools ---\n` +
       `You have a single MCP server, the Pulsar Gateway, which is always available:\n` +
-      `- ALWAYS start by calling \`list_mcps\` to discover the MCP servers and tools currently available to you. More can be attached to you or your board at any time, so do not assume — list them.\n` +
-      `- To run any tool a server exposes, call \`call_mcp_tool({ server, tool, args })\` with the names and argument schema reported by list_mcps.\n` +
+      (agent.skillLoading === 'lazy'
+        ? `- Use call_mcp_tool({ server, tool, args }) for MCP tools, including references to mcp_call in skill instructions. Use list_mcps for additional servers.\n`
+        : `- ALWAYS start by calling \`list_mcps\` to discover the MCP servers and tools currently available to you. More can be attached to you or your board at any time, so do not assume — list them.\n` +
+          `- To run any tool a server exposes, call \`call_mcp_tool({ server, tool, args })\` with the names and argument schema reported by list_mcps.\n`) +
       `- To move YOUR current task between board columns (e.g. to "In Review" or "Done") and/or mark it finished, use the native update_task tool. It auto-detects your active task when task_id is omitted.\n` +
       `- To finish a task: after committing and pushing, move it to its final column with a summary through native update_task. There is no separate completion tool.`;
 
@@ -1263,19 +1202,21 @@ export const chatMethods = {
       out += ragDocsSection(agent.ragDocuments, true);
     }
 
-    // Active plugin instructions (the human-readable guidance, not the MCP
-    // tool list which the CLI gets natively).
+    // A CLI can fetch its instructions from a different replica.
+    const confined = await isAgentConfined(agent);
     const agentSkills = agent.skills || [];
-    if (agentSkills.length > 0 && this.skillManager) {
+    if (agent.skillLoading === 'lazy' && !confined) {
+      const skills = await skillPrompt(agent, this.skillManager);
+      out += skills.instructions;
+      out += await mcpSection(this.mcpManager, skills.serverIds, id, skills.auth, true);
+    } else if (agent.skillLoading !== 'lazy' && agentSkills.length > 0 && this.skillManager) {
       const resolvedPlugins = agentSkills
         .map((sid: string) => this.skillManager.getById(sid))
         .filter(Boolean);
       out += pluginsSection(resolvedPlugins);
     }
 
-    // The runner fetches this file at spawn from whichever replica answers, so
-    // confinement is judged from the DB too, not only from this replica's copy.
-    out += credentialsSection((await isAgentConfined(agent)) ? {} : effectiveCredentials(agent));
+    out += credentialsSection(confined ? {} : effectiveCredentials(agent));
 
     // Relevant tasks — recency-ranked (kept light: no embedding pass here).
     const activeTasks = (await getTasksByAgent(id)).filter(
@@ -1811,6 +1752,12 @@ export const chatMethods = {
       agent.runnerSessions = {};
     const initialRunnerSessionId: string | undefined = agent.runnerSessions[sessionKey];
 
+    const tools =
+      useCliRunner || options.toolsEnabled === false
+        ? []
+        : agent.skillLoading === 'lazy'
+          ? NATIVE_TOOL_DEFINITIONS
+          : eagerTools;
     const first = await consume({
       agent,
       id,
@@ -1824,7 +1771,7 @@ export const chatMethods = {
       maxTokens: safeMaxTokens,
       llmConfig,
       isContinuation: false,
-      tools: useCliRunner || options.toolsEnabled === false ? [] : NATIVE_TOOL_DEFINITIONS,
+      tools,
     });
     fullResponse += first.text;
     thinkingBuffer += first.thinking;
@@ -1888,7 +1835,7 @@ export const chatMethods = {
         maxTokens: contMaxTokens,
         llmConfig,
         isContinuation: true,
-        tools: useCliRunner || options.toolsEnabled === false ? [] : NATIVE_TOOL_DEFINITIONS,
+        tools,
       });
       fullResponse += cont.text;
       thinkingBuffer += cont.thinking;

@@ -109,6 +109,7 @@ test('tools that reach beyond the task are refused inside the profile only', () 
   });
   for (const tool of [
     'mcp_call',
+    'load_skill',
     'ask_agent',
     'create_skill',
     'move_task_to_board',
