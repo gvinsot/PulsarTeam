@@ -46,8 +46,9 @@ board credentials for the same server. Use `mcp_call` in chat or `call_mcp_tool`
 on the CLI. The agent tracks loaded IDs for the current conversation or task.
 A direct call to an authorized server automatically loads the associated
 deferred skills and executes the tool once. The first result includes guidance
-and the server's available signatures so the agent can correct an invalid call.
-A discovery failure does not suppress the underlying tool result.
+and signatures for each server bound to those skills, starting with the
+requested server. If discovery fails, the tool still runs once and the next
+call can retry discovery.
 
 The catalogue marks previously loaded entries with “loaded earlier, reload if
 needed” even if compaction removed their tool traces. A pin or past load grants

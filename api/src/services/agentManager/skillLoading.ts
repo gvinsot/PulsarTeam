@@ -121,11 +121,16 @@ export async function mcpSection(
   cli = false
 ) {
   if (!serverIds.length || !manager) return '';
-  const { tools: mcpTools, unavailable: mcpUnavailable } = await manager.getToolsForAgent(
-    serverIds,
-    agentId,
-    auth
-  );
+  return renderMcpSection(await manager.getToolsForAgent(serverIds, agentId, auth), cli);
+}
+
+function renderMcpSection(
+  {
+    tools: mcpTools,
+    unavailable: mcpUnavailable,
+  }: Awaited<ReturnType<Discovery['getToolsForAgent']>>,
+  cli: boolean
+) {
   let out = '';
   if (mcpTools.length > 0) {
     out += '\n\n--- MCP Tools ---\n';
@@ -199,9 +204,22 @@ export async function autoLoadForServer(
   const loaded = agent.loadedSkills?.taskId === taskId ? agent.loadedSkills.ids : [];
   const missing = matching.filter(plugin => !loaded.includes(plugin.id));
   if (!missing.length) return '';
-  const signatures = await mcpSection(manager, [serverId], agentId, access.auth, cli).catch(
-    () => ''
-  );
-  for (const plugin of missing) rememberSkill(agent, taskId, plugin.id);
-  return signatures + pluginsSection(missing);
+  // Loaded state is per skill. Include its other bindings too, or the next
+  // server of the same skill would silently skip discovery. Put the requested
+  // server first and deduplicate bindings shared by several assigned skills.
+  const ids = [...new Set([serverId, ...missing.flatMap(servers)])];
+  const instructions = pluginsSection(missing);
+  try {
+    const inventory = await manager.getToolsForAgent(ids, agentId, access.auth);
+    const signatures = renderMcpSection(inventory, cli);
+    // A disconnected server produces an unavailable notice, not an exception.
+    // Retry incomplete inventories without reloading unrelated complete skills.
+    const discovered = new Set(inventory.tools.map(tool => tool.serverId));
+    for (const plugin of missing) {
+      if (servers(plugin).every(id => discovered.has(id))) rememberSkill(agent, taskId, plugin.id);
+    }
+    return signatures + instructions;
+  } catch {
+    return instructions;
+  }
 }

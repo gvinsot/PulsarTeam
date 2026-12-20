@@ -180,3 +180,26 @@ test('pins, old loads, missing definitions and another board cannot grant access
   }
   assert.equal(discover.mock.callCount(), 0);
 });
+
+test('a direct MCP protocol error keeps the server explanation and supports one corrected call', async () => {
+  const { agent, invoke, dispatch, discover, prompt } = setup('lazy');
+  const args = { server: 'mail', tool: 'read', arguments: { key: '123' } };
+  taskId = 'active';
+  try {
+    dispatch.mock.mockImplementationOnce(async () => ({ success: false, result: 'Unknown key' }));
+    const first = await invoke('mcp_call', args);
+    assert.equal(first.success, false);
+    assert.match(first.error, /Unknown key[\s\S]*mail\.read\(/);
+    assert.doesNotMatch(first.error, /board-key|files\.read/);
+    assert.equal(dispatch.mock.callCount(), 1);
+    assert.deepEqual(agent.loadedSkills, { taskId: 'active', ids: ['mail'] });
+    assert.match(await prompt(), /^- mail .*loaded earlier, reload if needed/m);
+    assert.equal((await invoke('mcp_call', { ...args, arguments: { key: '456' } })).success, true);
+    assert.equal(dispatch.mock.callCount(), 2);
+    assert.equal(discover.mock.callCount(), 1);
+    taskId = 'next';
+    assert.doesNotMatch(await prompt(), /loaded earlier/);
+  } finally {
+    taskId = null;
+  }
+});

@@ -1221,7 +1221,9 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
     const response = { tool: 'mcp_call', args: call.args, ...mcpResult };
     if (guidance) {
       if (response.success) response.skillContext = guidance;
-      else response.error = (response.error || 'MCP call failed') + guidance;
+      // MCPManager._shape puts protocol errors in result. Preserve their
+      // explanation alongside the signatures in the corrective error.
+      else response.error = (response.error || response.result || 'MCP call failed') + guidance;
     }
     return response;
   } catch (mcpErr: any) {

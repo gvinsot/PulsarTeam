@@ -95,7 +95,7 @@ async function setup(skillLoading: 'eager' | 'lazy' | null = null) {
     (await manager._processToolCalls(id, [{ id: 'call', name, arguments: args }], null))[0];
   const call = (args: Record<string, string>, server = 'CATALOG') =>
     run('mcp_call', { server, tool: 'lookup', arguments: args });
-  return { manager, agent, prompt, run, call, calls, discoveries };
+  return { manager, agent, prompt, run, call, calls, discoveries, plugins };
 }
 
 test('board lazy mode defers only unpinned plugins, and an explicit agent override wins', async () => {
@@ -184,12 +184,18 @@ test('a summary drops the trace but leaves the catalogue reloadable for the same
 });
 
 test('discovery errors cannot prevent the actual call', async () => {
-  const { manager, call, calls } = await setup();
+  const { manager, call, calls, prompt } = await setup();
+  const discover = manager.mcpManager.getToolsForAgent;
   manager.mcpManager.getToolsForAgent = async () => {
     throw new Error('Unavailable inventory');
   };
   assert.equal((await call({ key: 'x' })).result, 'record found');
   assert.equal(calls.length, 1);
+  manager.mcpManager.getToolsForAgent = discover;
+  assert.doesNotMatch(await prompt(), /loaded earlier/);
+  const retry = await call({});
+  assert.match(retry.error, /CATALOG\.lookup/);
+  assert.equal(calls.length, 2);
 });
 
 test('a thrown MCP error also carries signatures and never triggers an automated replay', async () => {
@@ -202,4 +208,36 @@ test('a thrown MCP error also carries signatures and never triggers an automated
   assert.equal(result.success, false);
   assert.match(result.error, /Invalid arguments[\s\S]*CATALOG\.lookup/);
   assert.equal(dispatch.mock.callCount(), 1);
+});
+
+test('auto-loading a multi-server skill includes all its bindings exactly once', async () => {
+  const { plugins, call, discoveries, calls } = await setup();
+  const plugin = plugins.get('reference');
+  assert.ok(plugin);
+  plugin.mcpServerIds = ['archive', 'catalog', 'archive'];
+  const first = await call({ key: 'a' });
+  assert.match(first.skillContext, /CATALOG\.lookup[\s\S]*ARCHIVE\.lookup/);
+  assert.doesNotMatch(first.skillContext, /PRIVATE\.lookup|RULES\.lookup/);
+  await call({ key: 'b' });
+  assert.deepEqual(discoveries, [['catalog', 'archive']]);
+  assert.equal(calls.length, 2);
+});
+
+test('an unavailable notice does not suppress recovery once the server reconnects', async () => {
+  const { manager, call, calls, prompt } = await setup();
+  const discover = manager.mcpManager.getToolsForAgent;
+  manager.mcpManager.getToolsForAgent = async () => ({
+    tools: [],
+    unavailable: [
+      { serverId: 'catalog', serverName: 'CATALOG', status: 'disconnected', reason: 'offline' },
+    ],
+  });
+  const first = await call({});
+  assert.match(first.error, /offline/);
+  manager.mcpManager.getToolsForAgent = discover;
+  assert.doesNotMatch(await prompt(), /loaded earlier/);
+  const next = await call({ key: 'x' });
+  assert.match(next.skillContext, /CATALOG\.lookup/);
+  assert.match(await prompt(), /loaded earlier/);
+  assert.equal(calls.length, 2);
 });
