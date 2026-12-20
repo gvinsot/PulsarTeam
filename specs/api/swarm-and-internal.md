@@ -26,6 +26,20 @@ Revoke the stored token.
 
 ---
 
+### Deploy pause — `/api/internal/deploy-pause`
+
+Called by the PulsarCD deploy hooks (`devops/docker-compose.pre.sh` → `devops/deploy-pause.sh pause`, `devops/docker-compose.post.sh` → `deploy-pause.sh resume`) over the stack's `backend` overlay. Protected by its **own** Bearer token, not `CODER_API_KEY` (which runners hold): `DEPLOY_CONTROL_TOKEN` when set, otherwise `HMAC-SHA256(JWT_SECRET, "pulsarteam-deploy-control")` in hex. `401` without a token, `403` on a wrong one, `503` when neither secret is configured. Source: `routes/internalDeployPause.ts`, `services/deployPause.ts`.
+
+The pause is per environment (setting `deploy_pause:<env>`, shared by every replica on the database). `environment` (body or query) is optional; a replica whose environment is locked answers `409` to any other value.
+
+- **GET** — `{ environment, paused, expired, state, running }`. `running` lists the paused tasks whose run has not wound down yet in this process.
+- **POST `/pause`** — body `{ environment?, ttlSeconds? (clamped 60 s–6 h, default 30 min), reason? }`. Writes the pause first, then gives every running task of the environment a regular Stop recorded in history as `by: "deploy-pause"`. Calling it again extends the deadline and keeps the tasks already stopped. Returns the GET payload plus `stopped`.
+- **POST `/resume`** — body `{ environment? }`. Clears the pause, then resumes (as `PATCH /tasks/:id/clear-stopped` does) only the tasks the pause stopped whose latest Stop is still the pause's; deleted tasks and tasks stopped by someone since are left alone. Returns `{ environment, wasPaused, resumed, skipped }`.
+
+While a pause is active the task loop does no workflow recheck and no resume, recurring rules don't spawn, and `run_agent` actions skip with reason `deploy-paused` (the chain stays armed). An expired pause, whose post hook never ran, is resumed by the task loop on its own. The hook never fails a deploy: it warns and continues. Set `DEPLOY_PAUSE_TASKS=false` in the deployment environment to turn it off.
+
+---
+
 ## 3. Internal MCP endpoints (JWT-protected)
 
 Mounted directly in `api/src/index.ts`. Each `ALL /api/<name>/mcp` exposes a JSON-RPC handler for an MCP server that the API runs in-process.

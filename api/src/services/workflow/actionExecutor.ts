@@ -81,6 +81,8 @@ import { noteCliActivity, noteCliPromptInjected } from '../agentManager/cliActiv
 import { getTaskSignal, setTaskSignal } from '../agentManager/tasks.js';
 import type { AgentManager } from '../agentManager/index.js';
 import type { Task } from '../database/tasks.js';
+import { getCurrentEnvironment } from '../../lib/environment.js';
+import { isDeployPaused } from '../deployPause.js';
 
 // ── Handler context shapes ──────────────────────────────────────────────────
 // Both are plain bags built by the caller and destructured by every handler
@@ -825,6 +827,14 @@ async function executeRunAgent(
   const columns = workflow?.columns || [];
 
   const lockKey = `${task.agentId}:${task.id}:${mode}`;
+  // A deploy pause holds every new run (services/deployPause.ts). Skipped keeps
+  // the chain armed: the recheck retries it once the pause lifts.
+  if (await isDeployPaused(task.environment || getCurrentEnvironment())) {
+    console.log(
+      `[ActionExecutor] run_agent: deploy pause active — task="${task.id}" stays pending`
+    );
+    return { executed: false, skipped: true, reason: 'deploy-paused' };
+  }
   // Find agent for this role (scoped to the task's board, preferring agents
   // already on the task's repo so we don't have to project-switch every run).
   // Precompute owned-task counts from the DB for the (sync) load-balancer, and

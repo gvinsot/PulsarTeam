@@ -104,6 +104,7 @@ mock.module('../database.js', {
     // settings
     getSetting: () => null,
     getSettingAsync: async () => null,
+    getRunningTasksForEnvironment: async () => [],
     setSetting: noop,
     loadSettingsCache: noop,
     // tokenUsage

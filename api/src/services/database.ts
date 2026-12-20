@@ -161,6 +161,7 @@ export {
   heartbeatTaskRun,
   releaseTaskRun,
   getRunningAgentIds,
+  getRunningTasksForEnvironment,
   getStaleRunClaims,
   healStaleRunClaim,
   getActiveAssigneeIds,

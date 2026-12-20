@@ -68,6 +68,7 @@ const GUARD_PREFIXES = [
   'authenticateToken', // session JWT / HttpOnly cookie — middleware/auth.ts
   'requireApiKeyScope(', // per-user, per-scope key (/api/mcp/*) — middleware/apiKeyAuth.ts
   'authenticateCoderApiKey', // shared runner key (/api/internal/*) — middleware/coderApiKeyAuth.ts
+  'authenticateDeployControl', // deploy hooks' own token — middleware/deployControlAuth.ts
   'requireRole(',
   'authorizeBoardAccess(',
   'authorizeProjectAccess(',
@@ -528,6 +529,10 @@ const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/internal/runner-github/agents/:agentId': ['authenticateCoderApiKey'],
   'GET /api/internal/runner-azure/agents/:agentId': ['authenticateCoderApiKey'],
   'POST /api/internal/token-usage/agents/:agentId': ['authenticateCoderApiKey'],
+  // Deploy hooks only (devops/deploy-pause.sh) — never the runners' shared key.
+  'GET /api/internal/deploy-pause': ['authenticateDeployControl'],
+  'POST /api/internal/deploy-pause/pause': ['authenticateDeployControl'],
+  'POST /api/internal/deploy-pause/resume': ['authenticateDeployControl'],
 
   // ── /api/codex-auth ───────────────────────────────────────────────
   'GET /api/codex-auth/:ownerId/status': ['authenticateToken'],

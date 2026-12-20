@@ -608,6 +608,9 @@ export class AgentManager {
   _taskLoopInterval: ReturnType<typeof setInterval> | null | undefined;
   _recurrenceInterval: ReturnType<typeof setInterval> | null | undefined;
   _recurrenceTickRunning?: boolean;
+  // Deploy pause gate of the task loop (services/deployPause.ts)
+  _deployPauseCheckRunning?: boolean;
+  _deployPauseLogged?: boolean;
   _workflowRefreshInterval: ReturnType<typeof setInterval> | null | undefined;
   _loopProcessing: Set<string> | undefined;
   _taskResumeFailures: Map<string, { count: number; lastFailedAt: number }> | undefined;

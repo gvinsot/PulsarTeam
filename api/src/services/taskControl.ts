@@ -1,8 +1,8 @@
 import type { AgentManager } from './agentManager/index.js';
 import type { Task } from './database/tasks.js';
-import { updateTaskFields, markTaskCommitRunEnded } from './database.js';
+import { updateTaskFields, markTaskCommitRunEnded, updateTaskExecutionStatus } from './database.js';
 import { getCurrentEnvironment } from '../lib/environment.js';
-import { setTaskSignal } from './agentManager/tasks.js';
+import { setTaskSignal, clearTaskSignal } from './agentManager/tasks.js';
 import { isCliRunner } from './runners.js';
 import { errorMessage } from '../lib/errors.js';
 import { emitTaskUpdated } from './taskMutations.js';
@@ -82,4 +82,41 @@ export async function stopTaskExecution(mgr: AgentManager, task: Task, by: strin
   setTaskSignal(task.id, 'stopped', true);
   emitTaskUpdated(mgr, updated);
   return updated;
+}
+
+/**
+ * Lift a durable Stop so the task loop / workflow engine runs the task again
+ * (the stopped action stays armed for retry, see actionExecutor). An errored
+ * task goes back to the column it failed in. Caller must authorize the task.
+ */
+export async function resumeStoppedTask(mgr: AgentManager, task: Task, by: string = 'user') {
+  clearTaskSignal(task.id, 'stopped');
+  // A 'watching' marker left by an earlier wait would keep the task loop away.
+  clearTaskSignal(task.id, 'watching');
+  await updateTaskExecutionStatus(task.id, null);
+
+  // Reset circuit breaker so the task loop doesn't skip this task
+  mgr._taskResumeFailures?.delete(task.id);
+
+  task.executionStatus = null;
+  const startedAt = new Date().toISOString();
+
+  // If task is in 'error' status, restore it to the previous active status
+  // so the task loop picks it up for re-execution.
+  if (task.status === 'error') {
+    const restoreStatus = task.errorFromStatus || 'pending';
+    await mgr.setTaskStatus(task.agentId, task.id, restoreStatus, { by });
+    // setTaskStatus clears startedAt — re-stamp it (persisted) so the DB-driven
+    // task loop resumes the task.
+    await updateTaskFields(task.id, { startedAt });
+    task.status = restoreStatus;
+  } else {
+    // For non-error tasks, persist startedAt (+ cleared executionStatus) so the
+    // DB-driven task loop resumes.
+    await updateTaskFields(task.id, { startedAt, executionStatus: null });
+  }
+  task.startedAt = startedAt;
+
+  mgr._emit('task:updated', { agentId: task.agentId, task: { ...task, agentId: task.agentId } });
+  return task;
 }

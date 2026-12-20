@@ -21,7 +21,7 @@ import { executionWindows, buildTaskCostSummary } from '../services/taskCosts.js
 import { summarizeLoopMetrics } from '../services/agentManager/loopMetrics.js';
 import { buildRecurrenceConfig, nextRunAt } from '../services/taskRecurrence.js';
 import { setTaskSignal, clearTaskSignal } from '../services/agentManager/tasks.js';
-import { updateTaskExecutionStatus, saveTaskToDb, updateTaskFields } from '../services/database.js';
+import { saveTaskToDb, updateTaskFields } from '../services/database.js';
 import {
   enrichAssignee,
   emitTaskUpdated,
@@ -45,7 +45,7 @@ import { guessMimeType } from '../services/mcpAttachments.js';
 import { projectObject, projectionIncludesField, type FieldProjection } from '../lib/projection.js';
 import { parseTaskProjection } from '../services/taskProjection.js';
 import { getUserBoardIdSet } from '../lib/boardAccess.js';
-import { stopTaskExecution } from '../services/taskControl.js';
+import { stopTaskExecution, resumeStoppedTask } from '../services/taskControl.js';
 import { isTaskRunning } from '../services/workflow/agentSelector.js';
 import {
   reorderTasksSchema,
@@ -994,35 +994,7 @@ router.patch(
       return res.status(403).json({ error: 'Access denied' });
     }
 
-    clearTaskSignal(req.params.id, 'stopped');
-    // A 'watching' marker left by an earlier wait would keep the task loop away.
-    clearTaskSignal(req.params.id, 'watching');
-    await updateTaskExecutionStatus(req.params.id, null);
-
-    // Reset circuit breaker so the task loop doesn't skip this task
-    mgr._taskResumeFailures?.delete(req.params.id);
-
-    task.executionStatus = null;
-    const startedAt = new Date().toISOString();
-
-    // If task is in 'error' status, restore it to the previous active status
-    // so the task loop picks it up for re-execution.
-    if (task.status === 'error') {
-      const restoreStatus = task.errorFromStatus || 'pending';
-      await mgr.setTaskStatus(task.agentId, task.id, restoreStatus, { by: 'user' });
-      // setTaskStatus clears startedAt — re-stamp it (persisted) so the DB-driven
-      // task loop resumes the task.
-      await updateTaskFields(req.params.id, { startedAt });
-      task.status = restoreStatus;
-    } else {
-      // For non-error tasks, persist startedAt (+ cleared executionStatus) so the
-      // DB-driven task loop resumes.
-      task.startedAt = startedAt;
-      await updateTaskFields(req.params.id, { startedAt, executionStatus: null });
-    }
-    task.startedAt = startedAt;
-
-    mgr._emit('task:updated', { agentId: task.agentId, task: { ...task, agentId: task.agentId } });
+    await resumeStoppedTask(mgr, task, 'user');
     res.json({ ok: true });
   })
 );

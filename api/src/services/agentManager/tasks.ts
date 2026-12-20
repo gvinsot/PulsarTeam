@@ -97,6 +97,7 @@ import {
 import { checkBoardAccess } from '../../middleware/authz.js';
 import { checkAgentAccess, type AgentAccessSubject } from '../../lib/agentAccess.js';
 import type { SessionClaims } from '../../middleware/session.js';
+import { expireDeployPauseIfDue, isDeployPaused } from '../deployPause.js';
 
 /** Task access is independent of the caller-selected execution agent. Resolve
  * current edit permission before logging task content or changing any state. */
@@ -1363,6 +1364,9 @@ export const tasksMethods = {
     // the 'prod' default: a QA replica would spawn prod's runs (see
     // _processNextPendingTasks).
     if (!isEnvironmentLocked()) return;
+    // A rule due during a deploy pause fires on the first tick after it: its
+    // cycle is only claimed when it spawns.
+    if (await isDeployPaused(getCurrentEnvironment())) return;
     // One tick at a time: a slow DB used to let the next tick start while the
     // previous one was still spawning, and both fired the same cycle.
     if (this._recurrenceTickRunning) return;
@@ -1545,86 +1549,115 @@ export const tasksMethods = {
         });
     }
 
-    this._recheckConditionalTransitions();
+    // The work of one tick, once the deploy-pause gate below lets it through.
+    const runTick = (): void => {
+      this._recheckConditionalTransitions();
 
-    // Periodically purge stale task signals to prevent unbounded Map growth.
-    // The task set now lives in the DB, so fetch live ids — but only roughly
-    // once a minute (every ~12th 5s tick) to avoid a full-table scan each tick.
-    this._signalPurgeTick = ((this._signalPurgeTick || 0) + 1) % 12;
-    if (this._signalPurgeTick === 1) {
-      getAllTaskIds()
-        .then((ids: string[]) => purgeStaleTaskSignals(new Set(ids)))
-        .catch(() => {});
-    }
+      // Periodically purge stale task signals to prevent unbounded Map growth.
+      // The task set now lives in the DB, so fetch live ids — but only roughly
+      // once a minute (every ~12th 5s tick) to avoid a full-table scan each tick.
+      this._signalPurgeTick = ((this._signalPurgeTick || 0) + 1) % 12;
+      if (this._signalPurgeTick === 1) {
+        getAllTaskIds()
+          .then((ids: string[]) => purgeStaleTaskSignals(new Set(ids)))
+          .catch(() => {});
+      }
 
-    // Use DB query to find tasks that need resume — filtered to our environment
-    // so a sibling replica sharing the DB doesn't steal each other's tasks.
-    getTasksForResume(getCurrentEnvironment())
-      .then(async (dbTasks: any[]) => {
-        if (dbTasks.length > 0) await refreshClaimedAgents();
-        for (const dbTask of dbTasks) {
-          const executorId = dbTask.assignee || dbTask.agentId;
-          const executor = this.agents.get(executorId);
-          if (!executor) continue;
-          if (executor.status !== 'idle') continue;
-          if (
-            this._loopProcessing.has(executorId) ||
-            isAgentBusy(executorId) ||
-            isTaskRunning(dbTask.id)
-          )
-            continue;
-          if (!this._isActiveTaskStatus(dbTask.status)) continue;
+      // Use DB query to find tasks that need resume — filtered to our environment
+      // so a sibling replica sharing the DB doesn't steal each other's tasks.
+      getTasksForResume(getCurrentEnvironment())
+        .then(async (dbTasks: any[]) => {
+          if (dbTasks.length > 0) await refreshClaimedAgents();
+          for (const dbTask of dbTasks) {
+            const executorId = dbTask.assignee || dbTask.agentId;
+            const executor = this.agents.get(executorId);
+            if (!executor) continue;
+            if (executor.status !== 'idle') continue;
+            if (
+              this._loopProcessing.has(executorId) ||
+              isAgentBusy(executorId) ||
+              isTaskRunning(dbTask.id)
+            )
+              continue;
+            if (!this._isActiveTaskStatus(dbTask.status)) continue;
 
-          if (this._isWorkflowManagedStatus(dbTask.boardId || null, dbTask.status)) continue;
+            if (this._isWorkflowManagedStatus(dbTask.boardId || null, dbTask.status)) continue;
 
-          if (dbTask.executionStatus === 'stopped' || getTaskSignal(dbTask.id, 'stopped')) {
-            continue;
-          }
-          if (dbTask.executionStatus === 'watching' || getTaskSignal(dbTask.id, 'watching'))
-            continue;
-
-          // Circuit breaker: stop retrying tasks that fail repeatedly
-          const MAX_RESUME_FAILURES = 3;
-          const FAILURE_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
-          const failureInfo = this._taskResumeFailures?.get(dbTask.id);
-          if (failureInfo && failureInfo.count >= MAX_RESUME_FAILURES) {
-            if (Date.now() - failureInfo.lastFailedAt < FAILURE_COOLDOWN_MS) {
-              continue; // Still in cooldown, skip silently
+            if (dbTask.executionStatus === 'stopped' || getTaskSignal(dbTask.id, 'stopped')) {
+              continue;
             }
-            // Cooldown expired — reset and allow one more attempt
-            this._taskResumeFailures.delete(dbTask.id);
-          }
+            if (dbTask.executionStatus === 'watching' || getTaskSignal(dbTask.id, 'watching'))
+              continue;
 
-          this._loopProcessing.add(executorId);
-          console.log(
-            `🔄 [TaskLoop] Agent "${executor.name}" is idle but has started task "${dbTask.text.slice(0, 60)}" (${dbTask.status}) — resuming`
-          );
-          this._resumeActiveTask(dbTask.agentId, this.agents.get(dbTask.agentId), dbTask)
-            .then(() => {
-              // Successful resume — reset failure counter
-              this._taskResumeFailures?.delete(dbTask.id);
-            })
-            .catch(() => {
-              // Track consecutive failures for this task
-              const prev = this._taskResumeFailures?.get(dbTask.id) || { count: 0 };
-              const newCount = prev.count + 1;
-              this._taskResumeFailures?.set(dbTask.id, {
-                count: newCount,
-                lastFailedAt: Date.now(),
-              });
-              if (newCount >= MAX_RESUME_FAILURES) {
-                console.log(
-                  `🔴 [TaskLoop] Circuit breaker: task "${dbTask.text.slice(0, 60)}" failed ${newCount} consecutive resumes — pausing for ${FAILURE_COOLDOWN_MS / 60000}min`
-                );
+            // Circuit breaker: stop retrying tasks that fail repeatedly
+            const MAX_RESUME_FAILURES = 3;
+            const FAILURE_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutes
+            const failureInfo = this._taskResumeFailures?.get(dbTask.id);
+            if (failureInfo && failureInfo.count >= MAX_RESUME_FAILURES) {
+              if (Date.now() - failureInfo.lastFailedAt < FAILURE_COOLDOWN_MS) {
+                continue; // Still in cooldown, skip silently
               }
-            })
-            .finally(() => {
-              this._loopProcessing.delete(executorId);
-            });
+              // Cooldown expired — reset and allow one more attempt
+              this._taskResumeFailures.delete(dbTask.id);
+            }
+
+            this._loopProcessing.add(executorId);
+            console.log(
+              `🔄 [TaskLoop] Agent "${executor.name}" is idle but has started task "${dbTask.text.slice(0, 60)}" (${dbTask.status}) — resuming`
+            );
+            this._resumeActiveTask(dbTask.agentId, this.agents.get(dbTask.agentId), dbTask)
+              .then(() => {
+                // Successful resume — reset failure counter
+                this._taskResumeFailures?.delete(dbTask.id);
+              })
+              .catch(() => {
+                // Track consecutive failures for this task
+                const prev = this._taskResumeFailures?.get(dbTask.id) || { count: 0 };
+                const newCount = prev.count + 1;
+                this._taskResumeFailures?.set(dbTask.id, {
+                  count: newCount,
+                  lastFailedAt: Date.now(),
+                });
+                if (newCount >= MAX_RESUME_FAILURES) {
+                  console.log(
+                    `🔴 [TaskLoop] Circuit breaker: task "${dbTask.text.slice(0, 60)}" failed ${newCount} consecutive resumes — pausing for ${FAILURE_COOLDOWN_MS / 60000}min`
+                  );
+                }
+              })
+              .finally(() => {
+                this._loopProcessing.delete(executorId);
+              });
+          }
+        })
+        .catch((err: any) => {
+          console.error('[TaskLoop] Failed to query tasks for resume:', err.message);
+        });
+    };
+
+    // Deploy pause (services/deployPause.ts): while PulsarTeam is redeployed,
+    // nothing new starts — no workflow recheck, no resume. An expired pause (the
+    // deploy never ran its post hook) is resumed here. One check at a time.
+    if (this._deployPauseCheckRunning) return;
+    this._deployPauseCheckRunning = true;
+    const env = getCurrentEnvironment();
+    expireDeployPauseIfDue(this, env)
+      .catch((err: unknown) =>
+        console.error('[TaskLoop] deploy pause expiry failed:', errorMessage(err))
+      )
+      .then(() => isDeployPaused(env))
+      .then(paused => {
+        if (paused) {
+          if (!this._deployPauseLogged) {
+            this._deployPauseLogged = true;
+            console.log(`⏸️  [TaskLoop] Deploy pause active for env="${env}" — no new work starts`);
+          }
+          return;
         }
+        this._deployPauseLogged = false;
+        runTick();
       })
-      .catch((err: any) => {
-        console.error('[TaskLoop] Failed to query tasks for resume:', err.message);
+      .finally(() => {
+        this._deployPauseCheckRunning = false;
       });
   },
 

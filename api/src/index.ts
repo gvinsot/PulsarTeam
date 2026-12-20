@@ -78,6 +78,7 @@ import { createAdminMcpHandler } from './services/mcp/adminMcp.js';
 import { createManagementMcpHandler } from './services/mcp/managementMcp.js';
 import { createInsertMcpHandler } from './services/mcp/insertMcp.js';
 import { authenticateCoderApiKey } from './middleware/coderApiKeyAuth.js';
+import { authenticateDeployControl } from './middleware/deployControlAuth.js';
 import { internalClaudeTokenRoutes } from './routes/internalClaudeTokens.js';
 import { internalCodexTokenRoutes } from './routes/internalCodexTokens.js';
 import { internalRunnerConfigsRoutes } from './routes/internalRunnerConfigs.js';
@@ -87,6 +88,7 @@ import { internalRunnerInstructionsRoutes } from './routes/internalRunnerInstruc
 import { internalRunnerGithubRoutes } from './routes/internalRunnerGithub.js';
 import { internalRunnerAzureRoutes } from './routes/internalRunnerAzure.js';
 import { internalTokenUsageRoutes } from './routes/internalTokenUsage.js';
+import { internalDeployPauseRoutes } from './routes/internalDeployPause.js';
 import { codexAuthRoutes } from './routes/codexAuth.js';
 import { jiraRoutes } from './routes/jira.js';
 import { createJiraMcpHandler } from './services/jiraMcp.js';
@@ -333,6 +335,13 @@ app.use(
   internalTokenUsageRoutes(agentManager)
 );
 app.use('/api/internal/runner-github', authenticateCoderApiKey, internalRunnerGithubRoutes());
+// Internal: PulsarCD deploy hooks pause/resume task execution around a deploy
+// (devops/deploy-pause.sh). Own token, NOT the runners' CODER_API_KEY.
+app.use(
+  '/api/internal/deploy-pause',
+  authenticateDeployControl,
+  internalDeployPauseRoutes(agentManager)
+);
 app.use('/api/codex-auth', authenticateToken, codexAuthRoutes());
 
 // Internal MCP endpoints (used by the MCP client for tool discovery and calls)

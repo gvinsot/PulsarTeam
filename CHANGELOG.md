@@ -100,6 +100,16 @@ added under `[Unreleased]` as work lands.
 
 ### Added
 
+- Deploys no longer cut running tasks. The PulsarCD pre-deploy hook pauses the
+  deployed environment: every running task gets a regular Stop (history
+  `by: deploy-pause`) and nothing new starts. The post-deploy hook restarts
+  exactly those tasks, except ones a user stopped or deleted in the meantime.
+  A pause expires on its own (30 min by default) if the post hook never runs.
+  The hooks call `/api/internal/deploy-pause` through the `backend` overlay with
+  their own token, derived from `JWT_SECRET` (or set via `DEPLOY_CONTROL_TOKEN`),
+  never the runners' `CODER_API_KEY`. Turn it off with `DEPLOY_PAUSE_TASKS=false`.
+  See `specs/api/swarm-and-internal.md`.
+
 - A **Modifications** tab in the task modal: browse the diffs of the task's
   commits (same view as the All Commits modal) or the Google Drive / OneDrive
   files its runs created, modified or deleted. Drive writes are recorded per task

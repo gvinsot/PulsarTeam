@@ -12,6 +12,13 @@ echo "========================================"
 echo "  PulsarTeam — Pre-deployment"
 echo "========================================"
 
+# Last step, once nothing else can abort the deploy: park the running tasks so
+# replacing the API and runner containers does not cut them mid-run. The post
+# hook restarts them (the pause also expires by itself, see deploy-pause.sh).
+echo ""
+echo "⏸️  Pausing running tasks..."
+bash "$SCRIPT_DIR/deploy-pause.sh" pause
+
 echo ""
 echo "✅ Pre-deployment complete"
 echo "========================================"

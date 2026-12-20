@@ -1786,6 +1786,20 @@ export async function releaseTaskRun(
   return getTaskById(taskId);
 }
 
+/**
+ * Tasks of one environment holding a run claim (action_running) — the runs a
+ * deploy pause stops (see services/deployPause.ts).
+ */
+export async function getRunningTasksForEnvironment(environment: string): Promise<Task[]> {
+  return queryTasks(
+    `WHERE t.action_running IS TRUE AND t.deleted_at IS NULL AND ${NOT_TEMPLATE}
+        AND t.environment = $1
+      ORDER BY t.created_at`,
+    [environment],
+    'Failed to get running tasks:'
+  );
+}
+
 /** Agents holding a live (or not yet healed) run claim, in any environment. */
 export async function getRunningAgentIds(): Promise<Set<string>> {
   const pool = getPool();
