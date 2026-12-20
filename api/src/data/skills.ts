@@ -1,8 +1,9 @@
 export const BUILTIN_SKILLS = [
   {
     id: 'skill-swarm-reader',
-    name: 'Swarm Reader',
-    description: 'Monitor Docker Swarm stacks, containers, hosts and search logs via PulsarCD Read',
+    name: 'PulsarCD Reader',
+    description:
+      'PulsarCD Reader monitors Docker Swarm stacks, containers and hosts, and searches logs',
     category: 'devops',
     icon: '📊',
     builtin: true,

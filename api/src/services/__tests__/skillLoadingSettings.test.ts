@@ -3,6 +3,7 @@ import test from 'node:test';
 import { createAgentSchema, updateAgentSchema } from '../../schemas/agents.js';
 import { createBoardSchema, updateBoardSchema } from '../../schemas/boards.js';
 import { BUILTIN_SKILLS } from '../../data/skills.js';
+import { BUILTIN_MCP_SERVERS } from '../../data/mcpServers.js';
 import { SkillManager } from '../skillManager.js';
 import { AgentManager } from '../agentManager.js';
 
@@ -29,6 +30,22 @@ test('agent CRUD can override a lazy board and return to inheritance', async () 
   assert.equal(agent.skillLoading, 'lazy');
   assert.equal((await manager.update(agent.id, { skillLoading: 'eager' })).skillLoading, 'eager');
   assert.equal((await manager.update(agent.id, { skillLoading: null })).skillLoading, null);
+});
+
+test('PulsarCD Reader keeps existing assignments and pins when the catalogue refreshes', async () => {
+  const manager = new SkillManager();
+  manager.setMcpResolver(id => BUILTIN_MCP_SERVERS.find(server => server.id === id));
+  const id = 'skill-swarm-reader';
+  const reader = manager.getById(id);
+  assert.ok(reader);
+  await manager.seedDefaults([{ ...reader, name: 'Old name', pinned: true }]);
+  await manager.seedDefaults(BUILTIN_SKILLS);
+  const updated = manager.getById(id);
+  assert.ok(updated);
+  assert.equal(updated.name, 'PulsarCD Reader');
+  assert.match(updated.description, /PulsarCD Reader/);
+  assert.deepEqual(updated.mcpServerIds, ['mcp-pulsarcd-read']);
+  assert.equal(updated.pinned, true);
 });
 
 test('only core rules are pinned by default, pin edits survive reseeding', async () => {
