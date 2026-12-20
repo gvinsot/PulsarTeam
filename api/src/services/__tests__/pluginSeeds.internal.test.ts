@@ -121,3 +121,28 @@ test('Management replaces Delegation without breaking existing plugin assignment
   assert.equal(management.mcps[0].authMode, 'bearer');
   assert.ok(!manager.getAll().some(p => p.name === 'Delegation & Management'));
 });
+
+test('built-in plugin instructions do not duplicate the generated MCP Tools section', () => {
+  for (const skill of skillsModule.BUILTIN_SKILLS) {
+    const text = skill.instructions;
+    // The per-tool "AVAILABLE TOOLS" reference lists were removed: chat.ts
+    // already renders every MCP tool with its schema under "--- MCP Tools ---".
+    const calls = text.match(/mcp_call \(server: [^"]/g) || [];
+    assert.ok(calls.length <= 2, `${skill.id} repeats ${calls.length} mcp_call examples`);
+    assert.doesNotMatch(text, /Tools Reference|## AVAILABLE TOOLS/, skill.id);
+    // Escaped "\\n" in a single-quoted string used to reach the prompt verbatim.
+    assert.ok(!text.includes('\\n'), `${skill.id} contains a literal \\n`);
+  }
+});
+
+test('seedDefaults refreshes stale built-in instructions stored in the database', async () => {
+  const { SkillManager } = await import('../skillManager.js');
+  const manager = new SkillManager();
+  const github = skillsModule.BUILTIN_SKILLS.find(s => s.id === 'skill-github');
+  assert.ok(github);
+  manager.skills.set(github.id, { ...github, instructions: 'old tool list' } as any);
+  await manager.seedDefaults(skillsModule.BUILTIN_SKILLS);
+  const refreshed = manager.getById(github.id);
+  assert.equal(refreshed?.instructions, github.instructions);
+  assert.match(refreshed?.instructions ?? '', /confirm with the user before creating issues/);
+});
