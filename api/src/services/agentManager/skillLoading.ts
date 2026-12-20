@@ -66,21 +66,30 @@ export async function mcpAccess(agent: SkillAgent, catalogue?: Catalogue) {
   return { serverIds, deferred, auth: lazy ? auth : agent.mcpAuth || {} };
 }
 
-function availableSkillLine(skill: Skill, loaded: string[]): string {
+/** One catalogue line. It depends only on the skill definition, never on what
+ * was loaded during the task, so the catalogue stays in the cached prefix. */
+function availableSkillLine(skill: Skill): string {
   const text = skill.description?.trim() || skill.name || skill.id;
   const summary = text.replace(/\s+/gu, ' ');
-  const hint = loaded.includes(skill.id) ? ' (loaded earlier, reload if needed)' : '';
-  return `- ${skill.id} — ${summary.length > 96 ? summary.slice(0, 95) + '…' : summary}${hint}`;
+  return `- ${skill.id} — ${summary.length > 96 ? summary.slice(0, 95) + '…' : summary}`;
 }
 
-function availableSkills(skills: Skill[], loaded: string[] = []): string {
+function availableSkills(skills: Skill[]): string {
   if (!skills.length) return '';
-  const lines = skills.map(skill => availableSkillLine(skill, loaded));
+  const lines = skills.map(availableSkillLine);
   return (
     "\n\n--- Available Skills ---\nCall load_skill(id) before using a skill's tools.\n" +
     lines.join('\n') +
     '\n'
   );
+}
+
+/** Per-turn line naming the deferred skills already loaded in this task, kept
+ * out of the catalogue so a load does not invalidate the prompt cache. */
+function loadedSkillsHint(skills: Skill[], loaded: string[]): string {
+  const ids = skills.filter(skill => loaded.includes(skill.id)).map(skill => skill.id);
+  if (!ids.length) return '';
+  return `\n\nSkills already loaded in this task: ${ids.join(', ')} (reload with load_skill if needed).`;
 }
 
 export async function skillPrompt(agent: SkillAgent, catalogue?: Catalogue) {
@@ -115,11 +124,14 @@ export async function skillPrompt(agent: SkillAgent, catalogue?: Catalogue) {
   return {
     lazy,
     instructions: pluginsSection(full),
-    catalogue: availableSkills(deferred, loaded),
+    /** Stable across turns: belongs before the prompt-cache boundary. */
+    catalogue: availableSkills(deferred),
+    /** Changes as skills are loaded during a task: belongs after the boundary. */
+    loadedHint: loadedSkillsHint(deferred, loaded || []),
     /** Size of each part of `instructions` / `catalogue` (promptBreakdown.ts). */
     pluginItems: full.map(p => promptItem(p.name, pluginBlock(p), origin(p.id))),
     catalogueItems: deferred.map(p =>
-      promptItem(p.name || p.id, `${availableSkillLine(p, loaded || [])}\n`, origin(p.id))
+      promptItem(p.name || p.id, `${availableSkillLine(p)}\n`, origin(p.id))
     ),
     serverIds: [...serverIds],
     auth,

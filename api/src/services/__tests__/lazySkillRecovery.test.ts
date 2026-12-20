@@ -128,7 +128,10 @@ test('a direct call to an unloaded skill delivers its rules instead of running',
     after.content.slice(0, after.cachePrefixLength),
     before.content.slice(0, before.cachePrefixLength)
   );
-  assert.match(after.content.slice(after.cachePrefixLength), /loaded earlier, reload if needed/);
+  assert.match(
+    after.content.slice(after.cachePrefixLength),
+    /Skills already loaded in this task: reference \(reload with load_skill/
+  );
   const repeated = await call({ key: 'x' });
   assert.equal(repeated.success, true);
   assert.equal(repeated.result, 'record found');
@@ -163,7 +166,7 @@ test('loaded skill remains visible when compaction discards its native tool trac
   ];
   await manager._compactHistory(agent, 1);
   assert.deepEqual(agent.conversationHistory, [{ role: 'user', content: 'Continue' }]);
-  assert.match(await prompt(), /reference .*loaded earlier, reload if needed/);
+  assert.match(await prompt(), /Skills already loaded in this task: reference /);
 });
 
 test('a summary drops the trace but leaves the catalogue reloadable for the same task only', async () => {
@@ -177,10 +180,10 @@ test('a summary drops the trace but leaves the catalogue reloadable for the same
   await manager._compactHistory(agent, 1);
   assert.match(JSON.stringify(agent.conversationHistory), /compaction-summary/);
   assert.doesNotMatch(JSON.stringify(agent.conversationHistory), /Reference instructions/);
-  assert.match(await prompt(), /reference .*loaded earlier, reload if needed/);
+  assert.match(await prompt(), /Skills already loaded in this task: reference /);
   assert.match((await run('load_skill', { id: 'reference' })).result, /CATALOG\.lookup/);
   agent.loadedSkills = { taskId: 'old-task', ids: ['reference'] };
-  assert.doesNotMatch(await prompt(), /loaded earlier/);
+  assert.doesNotMatch(await prompt(), /already loaded/);
 });
 
 test('a failed discovery still delivers the rules and never blocks the server for good', async () => {

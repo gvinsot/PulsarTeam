@@ -369,10 +369,31 @@ test('lazy skill loading shows deferred skills as their own section, per skill',
     byId.get('available_skills')?.items?.map(i => [i.name, i.detail]),
     [['Board Plugin', 'board']]
   );
-  assert.equal(byId.get('available_skills')?.cached, false, 'reload hints change per turn');
+  assert.equal(byId.get('available_skills')?.cached, true, 'the catalogue is stable');
+  assert.equal(byId.get('project_tree')?.cached, true, 'the root tree is stable');
+  assert.equal(byId.has('loaded_skills'), false, 'no hint before any load');
+  assert.equal(byId.get('date')?.cached, false);
   assert.deepEqual(
     byId.get('mcp_tools')?.items?.map(i => i.name),
     ['One'],
     'only the pinned skill brings its MCP tools'
+  );
+
+  // A load adds only a per-turn hint; the cached prefix does not move.
+  agent.loadedSkills = { taskId: null, ids: ['plugin-board'] };
+  const after = splitPromptCacheBoundary(await manager._buildSystemPrompt(agent, agent.id, 0));
+  const before = splitPromptCacheBoundary(
+    await manager._buildSystemPrompt({ ...agent, loadedSkills: undefined }, agent.id, 0)
+  );
+  assert.equal(
+    after.content.slice(0, after.cachePrefixLength),
+    before.content.slice(0, before.cachePrefixLength)
+  );
+  const reloaded = new Map(getLastPromptBreakdown(agent.id)?.sections.map(s => [s.id, s]));
+  assert.equal(reloaded.get('available_skills')?.cached, true);
+  assert.equal(reloaded.has('loaded_skills'), false, 'last build had no loads');
+  assert.match(
+    after.content.slice(after.cachePrefixLength),
+    /Skills already loaded in this task: plugin-board \(reload with load_skill if needed\)\./
   );
 });

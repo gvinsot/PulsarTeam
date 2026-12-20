@@ -20,6 +20,7 @@ mock.module('../database.js', {
 });
 const { chatMethods } = await import('../agentManager/chat.js');
 const { HANDLERS } = await import('../agentManager/tools/handlers.js');
+const { PROMPT_CACHE_BOUNDARY } = await import('../promptCache.js');
 
 function setup(mode: 'lazy' | 'eager' | undefined) {
   const agent = {
@@ -105,6 +106,36 @@ test('lazy is the default, eager still injects all plugins and MCP signatures', 
   assert.match(eager, /Full instructions for mail/);
   assert.match(eager, /files\.read\(/);
   assert.doesNotMatch(eager, /Available Skills|load_skill/);
+});
+
+test('the catalogue is stable and loaded skills go to a separate per-turn hint', async () => {
+  const { agent, prompt, runner } = setup('lazy');
+  const { skillPrompt } = await import('../agentManager/skillLoading.js');
+  const catalogue = {
+    getById: (id: string) => ({
+      id,
+      name: id,
+      description: `About ${id}`,
+      userConfig: {},
+      mcps: [],
+      mcpServerIds: [],
+    }),
+  };
+  const fresh = await skillPrompt(agent, catalogue);
+  assert.equal(fresh.loadedHint, '');
+  agent.loadedSkills = { taskId: null, ids: ['mail', 'notes', 'unassigned'] };
+  const loaded = await skillPrompt(agent, catalogue);
+  assert.equal(loaded.catalogue, fresh.catalogue, 'loads never change the catalogue');
+  assert.deepEqual(loaded.catalogueItems, fresh.catalogueItems);
+  assert.equal(
+    loaded.loadedHint,
+    '\n\nSkills already loaded in this task: notes, mail (reload with load_skill if needed).'
+  );
+  const text = await prompt();
+  const boundary = text.indexOf(PROMPT_CACHE_BOUNDARY);
+  assert.ok(text.indexOf('--- Available Skills ---') < boundary, 'catalogue is cached');
+  assert.ok(text.indexOf('Skills already loaded') > boundary, 'hint is per turn');
+  assert.match(await runner(), /--- Available Skills ---[\s\S]*Skills already loaded/);
 });
 
 test('lazy chat and CLI avoid discovery and list each assigned skill once on a short line', async () => {
@@ -194,7 +225,8 @@ test('a direct call to an unloaded skill returns its rules first, then runs norm
     assert.doesNotMatch(first.error, /board-key|files\.read/);
     assert.equal(dispatch.mock.callCount(), 0);
     assert.deepEqual(agent.loadedSkills, { taskId: 'active', ids: ['mail'] });
-    assert.match(await prompt(), /^- mail .*loaded earlier, reload if needed/m);
+    assert.match(await prompt(), /^Skills already loaded in this task: mail \(reload/m);
+    assert.match(await prompt(), /^- mail — [^\n(]*$/m, 'the catalogue line itself is unchanged');
     dispatch.mock.mockImplementationOnce(async () => ({ success: false, result: 'Unknown key' }));
     const failed = await invoke('mcp_call', args);
     assert.equal(failed.success, false);
@@ -203,7 +235,7 @@ test('a direct call to an unloaded skill returns its rules first, then runs norm
     assert.equal(dispatch.mock.callCount(), 2);
     assert.equal(discover.mock.callCount(), 1);
     taskId = 'next';
-    assert.doesNotMatch(await prompt(), /loaded earlier/);
+    assert.doesNotMatch(await prompt(), /already loaded/);
   } finally {
     taskId = null;
   }

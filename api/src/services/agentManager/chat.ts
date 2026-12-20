@@ -996,8 +996,10 @@ export const chatMethods = {
   ): Promise<string> {
     // Order matters for prompt caching (promptCache.ts): every section that is
     // stable across turns comes first, then PROMPT_CACHE_BOUNDARY, then the
-    // sections that change between turns (date, roster statuses, RAG docs,
-    // relevant tasks, file tree). Anthropic caches the part before the
+    // sections that change between turns (date, loaded-skills hint, roster
+    // statuses, RAG docs, relevant tasks). The skill catalogue and the project
+    // root tree are stable (the tree is cached by the executionManager; a root
+    // change only invalidates the cache once). Anthropic caches the part before the
     // boundary; OpenAI caches any stable prefix on its own. Do not move a
     // per-turn section above the boundary: it would invalidate the cache on
     // every request.
@@ -1018,6 +1020,13 @@ export const chatMethods = {
 
     const skills = turnSkills ?? (await skillPrompt(agent, this.skillManager));
     prompt.add('plugins', 'Active Plugins', skills.instructions, skills.pluginItems);
+    // Ids and descriptions only; which ones were loaded goes after the boundary.
+    prompt.add(
+      'available_skills',
+      'Available Skills (lazy)',
+      skills.catalogue,
+      skills.catalogueItems
+    );
 
     // Empty inside the external-task profile (security/externalRunProfile.ts).
     prompt.add('credentials', 'Agent Credentials', credentialsSection(effectiveCredentials(agent)));
@@ -1063,15 +1072,21 @@ export const chatMethods = {
       prompt.add('project', 'Project Context', `\n${NATIVE_TOOL_RULES}`);
     }
 
+    if (agent.project) {
+      const fileTree = this.executionManager?.getFileTree(id);
+      prompt.add(
+        'project_tree',
+        'Project root file tree',
+        fileTree
+          ? `\n\n--- PROJECT ROOT ---\n${fileTree}\n--- END ---\nUse list_dir to explore subdirectories.`
+          : `\n\nUse list_dir with path "." to explore the project structure.`
+      );
+    }
+
     // ── Variable sections: everything below changes between turns. ──
     prompt.markCacheBoundary(PROMPT_CACHE_BOUNDARY);
-    // The reload hints change as skills are used during a task.
-    prompt.add(
-      'available_skills',
-      'Available Skills (lazy)',
-      skills.catalogue,
-      skills.catalogueItems
-    );
+    // Grows as skills are loaded during a task.
+    prompt.add('loaded_skills', 'Skills already loaded', skills.loadedHint);
     prompt.add('date', "Today's date", `\n\nToday's date is ${todayStr}.`);
 
     if (agent.isLeader && delegationDepth === 0) {
@@ -1199,17 +1214,6 @@ export const chatMethods = {
         `use mcp_call on Swarm API with get_agent_tasks and agent_name "${agent.name}" to see all)\n`
     );
     prompt.add('tasks', 'Relevant Tasks', tasksText);
-
-    if (agent.project) {
-      const fileTree = this.executionManager?.getFileTree(id);
-      prompt.add(
-        'project_tree',
-        'Project root file tree',
-        fileTree
-          ? `\n\n--- PROJECT ROOT ---\n${fileTree}\n--- END ---\nUse list_dir to explore subdirectories.`
-          : `\n\nUse list_dir with path "." to explore the project structure.`
-      );
-    }
     const systemContent = prompt.text();
     const breakdown = prompt.breakdown(id, agent.name, 'chat');
     recordPromptBreakdown(breakdown);
@@ -1326,6 +1330,7 @@ export const chatMethods = {
         skills.catalogue,
         skills.catalogueItems
       );
+      prompt.add('loaded_skills', 'Skills already loaded', skills.loadedHint);
       const mcp = await mcpSectionParts(this.mcpManager, skills.serverIds, id, skills.auth, true);
       prompt.add('mcp_tools', 'MCP Tools', mcp.tools, mcp.serverItems);
       prompt.add('code_search', 'Code Search', mcp.codeSearch);

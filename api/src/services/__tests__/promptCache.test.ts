@@ -241,10 +241,11 @@ test('the agent system prompt puts stable sections before the cache boundary', a
     'PROJECT CONTEXT',
     'Use native tools',
     'Use read_file',
+    'PROJECT ROOT',
   ]) {
     assert.ok(stable.includes(part), `stable part has ${part}`);
   }
-  for (const part of ["Today's date is", 'RAG BODY', 'Fix the login bug', 'PROJECT ROOT']) {
+  for (const part of ["Today's date is", 'RAG BODY', 'Fix the login bug']) {
     assert.ok(variable.includes(part), `variable part has ${part}`);
     assert.ok(!stable.includes(part), `stable part has no ${part}`);
   }
