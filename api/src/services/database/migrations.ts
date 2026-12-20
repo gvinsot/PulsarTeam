@@ -492,6 +492,9 @@ const MIGRATIONS: Migration[] = [
     'ALTER TABLE token_usage_log ADD COLUMN IF NOT EXISTS cache_read_tokens INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE token_usage_log ADD COLUMN IF NOT EXISTS cache_creation_tokens INTEGER NOT NULL DEFAULT 0',
   ]),
+  sqlMigration('202612200002_board_skill_loading', 'Default plugin loading mode per board', [
+    "ALTER TABLE boards ADD COLUMN IF NOT EXISTS skill_loading TEXT NOT NULL DEFAULT 'eager' CHECK (skill_loading IN ('eager', 'lazy'))",
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

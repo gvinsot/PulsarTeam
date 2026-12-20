@@ -208,7 +208,13 @@ export function boardRoutes(agentManager: AgentManager) {
         workflow && Array.isArray(workflow.columns) && workflow.columns.length > 0
           ? { columns: workflow.columns, transitions: workflow.transitions || [], version: 1 }
           : JSON.parse(JSON.stringify(DEFAULT_BOARD_WORKFLOW));
-      const board = await createBoard(req.user.userId, boardName, boardWorkflow, filters || {});
+      const board = await createBoard(
+        req.user.userId,
+        boardName,
+        boardWorkflow,
+        filters || {},
+        req.body.skillLoading
+      );
       await logBoardAudit(board.id, 'create', req.user.userId, req.user.username, null, null, {
         name: boardName,
       });
@@ -276,6 +282,7 @@ export function boardRoutes(agentManager: AgentManager) {
       const { board } = req.boardAccess;
       res.json({
         plugins: board.plugins || [],
+        skillLoading: board.skillLoading,
         mcpAuth: board.mcp_auth || {},
       });
     })

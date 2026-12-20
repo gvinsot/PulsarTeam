@@ -100,6 +100,12 @@ A chronological, read-only feed of actions the agent has taken (task started, ta
 
 ### 4.6 Settings
 
+**Plugin loading** offers the board setting, all plugins at startup, or loading
+on demand. Saving the board setting clears the agent override. The board's
+Plugins dialog saves its default immediately. In the plugin editor, **Always
+load this plugin** pins its full instructions and tool signatures for every
+agent that has access to it.
+
 The agent's metadata and identity.
 
 | Field | Notes |

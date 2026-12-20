@@ -73,6 +73,7 @@ const workflowSchema = z
 export const createBoardSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   workflow: workflowSchema.optional(),
+  skillLoading: z.enum(['eager', 'lazy']).optional(),
   filters: z.record(z.string(), z.any()).optional(),
 });
 
@@ -82,6 +83,7 @@ export const updateBoardSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
     workflow: workflowSchema.optional(),
+    skillLoading: z.enum(['eager', 'lazy']).optional(),
     filters: z.record(z.string(), z.any()).optional(),
     plugins: z.array(z.string().max(200)).max(200).optional(),
     mcp_auth: z.record(z.string(), z.any()).optional(),

@@ -1,6 +1,6 @@
 import ReasoningEffortSelect from '../ReasoningEffortSelect';
 import MaxToolRoundsInput from '../MaxToolRoundsInput';
-import { useLanguage } from '../../contexts/LanguageContext';
+import SkillLoadingSelect from '../plugins/SkillLoadingSelect';
 import { parseMaxToolRounds } from '../../types/maxToolRounds';
 import type { ReasoningEffort } from '../../types/reasoningEffort';
 import { isRealtimeLlm, isChatModel, voiceOptions, selectedVoice } from '../../utils/llmConfig';
@@ -64,8 +64,8 @@ interface SettingsForm {
   llmConfigId: string;
   reasoningEffort: ReasoningEffort | null;
   /** Text of the number input; '' = default (40). */
-  skillLoading: 'eager' | 'lazy';
   maxToolRounds: string;
+  skillLoading: 'eager' | 'lazy' | null;
   icon?: string;
   color?: string;
   project: string;
@@ -98,14 +98,13 @@ export default function SettingsTab({
   userRole?: UserRole;
   currentUser?: AppUser | null;
 }) {
-  const { t } = useLanguage();
   const [form, setForm] = useState<SettingsForm>({
     name: agent.name,
     role: agent.role,
     description: agent.description,
     llmConfigId: agent.llmConfigId || '',
     reasoningEffort: agent.reasoningEffort ?? null,
-    skillLoading: agent.skillLoading ?? 'eager',
+    skillLoading: agent.skillLoading ?? null,
     maxToolRounds: agent.maxToolRounds != null ? String(agent.maxToolRounds) : '',
     icon: agent.icon,
     color: agent.color,
@@ -167,7 +166,7 @@ export default function SettingsTab({
       description: agent.description,
       llmConfigId: agent.llmConfigId || '',
       reasoningEffort: agent.reasoningEffort ?? null,
-      skillLoading: agent.skillLoading ?? 'eager',
+      skillLoading: agent.skillLoading ?? null,
       maxToolRounds: agent.maxToolRounds != null ? String(agent.maxToolRounds) : '',
       icon: agent.icon,
       color: agent.color,
@@ -400,14 +399,11 @@ export default function SettingsTab({
         value={form.reasoningEffort}
         onChange={value => updateField('reasoningEffort', value)}
       />
-      <label className="flex items-center gap-2 text-xs text-dark-400">
-        <input
-          type="checkbox"
-          checked={form.skillLoading === 'lazy'}
-          onChange={e => updateField('skillLoading', e.target.checked ? 'lazy' : 'eager')}
-        />
-        {t('skillLoading.lazy')}
-      </label>
+      <SkillLoadingSelect
+        scope="agent"
+        value={form.skillLoading}
+        onSave={value => updateField('skillLoading', value)}
+      />
       <MaxToolRoundsInput
         value={form.maxToolRounds}
         onChange={value => updateField('maxToolRounds', value)}

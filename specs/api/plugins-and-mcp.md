@@ -56,7 +56,14 @@ Single plugin.
 
 ### POST `/api/plugins`
 - **Auth**: `admin`.
-- **Body**: `{ name, description?, category?, icon?, instructions, userConfigFields?: [...], mcpServerIds?: string[] }`.
+- **Body**: `{ name, description?, category?, icon?, instructions, pinned?, userConfigFields?: [...], mcpServerIds?: string[] }`.
+
+The optional boolean `pinned` keeps an assigned plugin's instructions and MCP
+signatures in the prompt in lazy mode. Basic Tools, Management, Agents Direct
+Access, built-ins with security or consent rules and plugins in the `security`
+category default to pinned. Authors should pin custom rules in other categories.
+The owner or an administrator can edit this flag. Explicit choices survive
+built-in refreshes.
 
 ### PUT `/api/plugins/:id`
 - **Auth**: `admin`, except: a non-admin caller may update **only their per-agent user-config** for plugins they have attached.

@@ -29,6 +29,7 @@ const pluginSchema = z
     userConfig: z.record(z.string(), z.any()).optional(),
     mcps: z.array(mcpConfigSchema).optional(),
     shared: z.boolean().optional(),
+    pinned: z.boolean().optional(),
   })
   .catchall(z.any());
 

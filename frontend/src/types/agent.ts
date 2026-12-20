@@ -392,7 +392,7 @@ export interface Agent {
   ragDocuments?: AgentRagDocument[];
   /** Plugin ids. */
   skills: string[];
-  skillLoading?: 'eager' | 'lazy';
+  skillLoading?: 'eager' | 'lazy' | null;
   pinnedSkills?: string[];
   /** Recomputed as explicit ∪ plugin-provided on every skill assign/remove. */
   mcpServers: string[];

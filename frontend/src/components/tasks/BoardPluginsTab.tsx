@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { X, Wrench, Loader, Puzzle } from 'lucide-react';
 import { api } from '../../api';
+import SkillLoadingSelect from '../plugins/SkillLoadingSelect';
 import McpRegistryCatalog from '../plugins/McpRegistryCatalog';
 import {
   AssignedPluginCard,
@@ -10,7 +11,6 @@ import {
 import type { Board, Plugin } from '../../types';
 
 interface BoardPluginsTabProps {
-  /** Only `id` (every api call below) and `name` (the header) are read. */
   board: Board;
   onClose: () => void;
 }
@@ -19,6 +19,7 @@ export default function BoardPluginsTab({ board, onClose }: BoardPluginsTabProps
   const [plugins, setPlugins] = useState<Plugin[]>([]);
   // BoardPluginsResponse.plugins is a list of plugin ids, not Plugin objects.
   const [boardPlugins, setBoardPlugins] = useState<string[]>([]);
+  const [mode, setMode] = useState(board.skillLoading);
   const [loading, setLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState('all');
 
@@ -30,6 +31,7 @@ export default function BoardPluginsTab({ board, onClose }: BoardPluginsTabProps
       ]);
       setPlugins(allPlugins);
       setBoardPlugins(boardData.plugins || []);
+      setMode(boardData.skillLoading);
     } catch (err) {
       console.error('Failed to load board plugins:', err);
     } finally {
@@ -96,6 +98,15 @@ export default function BoardPluginsTab({ board, onClose }: BoardPluginsTabProps
 
         {/* Content */}
         <div className="flex-1 overflow-auto p-4 space-y-5">
+          <SkillLoadingSelect
+            scope="board"
+            value={mode}
+            onSave={async skillLoading => {
+              const updated = await api.updateBoard(board.id, { skillLoading });
+              if (!updated) throw new Error();
+              setMode(updated.skillLoading);
+            }}
+          />
           <McpRegistryCatalog boardId={board.id} onInstalled={() => void loadData()} />
           {/* Assigned plugins */}
           <div>

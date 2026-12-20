@@ -40,6 +40,7 @@ mock.module('../database.js', {
     getTaskByActionRunningAgent: taskDbFake.getTaskByActionRunningAgent,
     getTasksByAssignee: taskDbFake.getTasksByAssignee,
     getActiveTasksByAgent: taskDbFake.getActiveTasksByAgent,
+    getActiveTaskForExecutor: taskDbFake.getActiveTaskForExecutor,
     // taskMutations.ts imports these from ../database.js
     saveTaskToDb: taskDbFake.saveTaskToDb,
     updateTaskFields: taskDbFake.updateTaskFields,
@@ -379,6 +380,38 @@ test('call_mcp_tool blocks a server not in the agent available set', async () =>
   assert.equal(result.isError, true);
   assert.match(parseResult(result).error, /not available to you/);
   assert.equal(mm._calls.callToolByNameForAgent.length, 0);
+});
+
+test('CLI agents inherit lazy loading and recover on a direct gateway call', async () => {
+  const am = makeFakeAgentManager();
+  const agent = am.agents.get('agent-1');
+  assert.ok(agent);
+  const mm = makeFakeMcpManager();
+  const catalogue = {
+    getById: () => ({
+      id: 'swarm',
+      name: 'Swarm',
+      instructions: 'Inspect the boards.',
+      mcpServerIds: ['mcp-swarm-api'],
+    }),
+  };
+  const { usesLazySkills } = await import('../agentManager/skillLoading.js');
+  const original = BOARDS['board-1'];
+  BOARDS['board-1'] = { ...original, skillLoading: 'lazy', plugins: ['swarm'] };
+  try {
+    const lazy = await usesLazySkills(agent);
+    assert.equal(lazy, true);
+    const server = createPulsarGatewayMcpServer(am, mm, catalogue, agent.id, agent.boardId, lazy);
+    const call = getToolHandler(server, 'call_mcp_tool');
+    const result = await call({ server: 'Swarm API', tool: 'list_boards' });
+    assert.equal(result.content[0].text, 'ok:Swarm API:list_boards');
+    assert.match(result.content[1].text, /Inspect the boards/);
+    assert.equal(mm._calls.callToolByNameForAgent.length, 1);
+    const load = getToolHandler(server, 'load_skill');
+    assert.match((await load({ id: 'swarm' })).content[0].text, /Inspect the boards/);
+  } finally {
+    BOARDS['board-1'] = original;
+  }
 });
 
 test('lazy CLI agents load an assigned skill through the gateway', async () => {

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { errorMessage } from '../utils/errors';
+import { useLanguage } from '../contexts/LanguageContext';
 import type { McpTestResult, PluginDraft, PluginMcpDraft } from '../types';
 
 function createEmptyMcp(): PluginMcpDraft {
@@ -94,6 +95,7 @@ export default function PluginEditor<TDraft extends PluginDraft<PluginMcpDraft>>
   /** Defaults to 'configure'. */
   mode?: 'configure' | 'activate';
 }) {
+  const { t } = useLanguage();
   const resolvedMode = mode || 'configure';
   const isActivate = resolvedMode === 'activate';
   const effectiveSubmitLabel = submitLabel || (isActivate ? 'Activer le plugin' : 'Save Plugin');
@@ -393,6 +395,19 @@ export default function PluginEditor<TDraft extends PluginDraft<PluginMcpDraft>>
           rows={5}
         />
       </div>
+
+      <label className="flex items-start gap-2 text-sm text-dark-200">
+        <input
+          type="checkbox"
+          className="mt-1 accent-indigo-500"
+          checked={value.pinned ?? value.category === 'security'}
+          onChange={e => update({ pinned: e.target.checked })}
+        />
+        <span>
+          {t('skillLoading.pinned')}
+          <span className="block text-xs text-dark-400">{t('skillLoading.pinHint')}</span>
+        </span>
+      </label>
 
       {/* Sharing toggle */}
       <div className="flex items-center gap-3 px-3 py-2 rounded-lg bg-dark-800/40 border border-dark-700/50">

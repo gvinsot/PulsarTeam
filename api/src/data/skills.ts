@@ -50,6 +50,7 @@ DEPLOY: deploy_stack with repo_name, ssh_url and version, track with get_action_
   },
   {
     id: 'skill-basic-tools',
+    pinned: true,
     name: 'Basic Tools',
     description: 'Essential tools for reading, writing, searching files and running commands',
     category: 'general',
@@ -94,6 +95,7 @@ When the Code Index MCP server is available, explore code with it INSTEAD of sea
   },
   {
     id: 'skill-pulsar-team-admin',
+    pinned: true,
     name: 'PulsarTeam Admin',
     description: 'Configure agents, boards, projects, workflows and shares via PulsarTeam Admin',
     category: 'general',
@@ -111,6 +113,7 @@ Preserve omitted secrets and configuration fields. set_board_workflow takes the 
   {
     // Preserve the former plugin ID so existing agent/board assignments survive.
     id: 'skill-delegation',
+    pinned: true,
     name: 'PulsarTeam Management',
     description:
       'Create, delegate, run and manage tasks and recurring rules via PulsarTeam Management',
@@ -132,6 +135,7 @@ Board and agent configuration belongs to the Admin plugin. Never use the legacy 
   },
   {
     id: 'skill-pulsar-team-insert',
+    pinned: true,
     name: 'PulsarTeam Insert',
     description: 'Create tasks on the board bound to an insert API key via PulsarTeam Insert',
     category: 'general',
@@ -148,6 +152,7 @@ Only get_board and create_task are available. Tasks cannot be read, assigned, up
   },
   {
     id: 'skill-onedrive',
+    pinned: true,
     name: 'OneDrive',
     description:
       'Browse, search, read, upload, and manage files in Microsoft OneDrive via the Graph API',
@@ -170,6 +175,7 @@ Call these tools with native mcp_call (server: "OneDrive"). Tool names and argum
   },
   {
     id: 'skill-gdrive',
+    pinned: true,
     name: 'Google Drive',
     description:
       'Browse, search, read, upload, share, and manage files in Google Drive (per-agent OAuth)',
@@ -191,6 +197,7 @@ Call these tools with native mcp_call (server: "GoogleDrive"). Tool names and ar
   },
   {
     id: 'skill-gmail',
+    pinned: true,
     name: 'Gmail',
     description:
       'Read, search, send, reply, and manage emails in Gmail via the Gmail API (per-agent OAuth)',
@@ -213,6 +220,7 @@ Call these tools with native mcp_call (server: "Gmail"). Tool names and argument
   },
   {
     id: 'skill-agents-direct-access',
+    pinned: true,
     name: 'Agents Direct Access',
     description: 'Ask quick questions to other agents without creating tasks',
     category: 'general',
@@ -281,6 +289,7 @@ PATH GUIDANCE:
   },
   {
     id: 'skill-slack',
+    pinned: true,
     name: 'Slack',
     description:
       'Read channels, send messages, reply in threads, list users, and react to messages in Slack (per-agent OAuth)',
@@ -303,6 +312,7 @@ Call these tools with native mcp_call (server: "Slack"). Tool names and argument
   },
   {
     id: 'skill-jira',
+    pinned: true,
     name: 'Jira',
     description:
       'Search, create, update, and manage Jira issues, boards, sprints, and comments (per-agent API key)',
@@ -322,6 +332,7 @@ Call these tools with native mcp_call (server: "Jira"). Tool names and argument 
   },
   {
     id: 'skill-github',
+    pinned: true,
     name: 'GitHub',
     description:
       'Browse repos, manage issues and PRs, search code, view commits and CI workflows (per-agent OAuth)',
@@ -340,6 +351,7 @@ Call these tools with native mcp_call (server: "GitHub"). Tool names and argumen
   },
   {
     id: 'skill-auth-browser',
+    pinned: true,
     name: 'Authenticated Browser',
     description:
       'Browse signed-in websites on the cluster after logging in locally and explicitly sharing each session. Several websites can be shared; access can be limited to one agent or shared with a board.',
@@ -363,6 +375,7 @@ Cloudflare challenges are solved automatically by browser_navigate. If a page st
   },
   {
     id: 'skill-web-browser',
+    pinned: true,
     name: 'Web Browser',
     description: 'Search, crawl and extract content from the web.',
     category: 'general',
@@ -386,6 +399,7 @@ Call these tools with native mcp_call (server: "Web Browser"). Tool names and ar
   },
   {
     id: 'skill-aws-s3',
+    pinned: true,
     name: 'AWS S3',
     description:
       'Browse buckets, read/write/delete objects, generate presigned URLs, and manage files on Amazon S3',
@@ -408,6 +422,7 @@ Call these tools with native mcp_call (server: "AWS S3"). Tool names and argumen
   },
   {
     id: 'skill-azure-cli',
+    pinned: true,
     name: 'Azure CLI',
     description:
       'Manage Azure resources with the az CLI, authenticated with a service principal (CLI runners)',

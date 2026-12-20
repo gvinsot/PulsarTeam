@@ -79,7 +79,7 @@ export async function getAllBoards() {
   if (!pool) return [];
   try {
     const result = await pool.query(
-      `SELECT b.id, b.user_id, b.name, b.workflow, b.filters, b.position, b.is_default, b.plugins, b.mcp_auth, b.project_id, b.created_at, b.updated_at,
+      `SELECT b.id, b.user_id, b.name, b.workflow, b.filters, b.position, b.is_default, b.plugins, b.mcp_auth, b.skill_loading AS "skillLoading", b.project_id, b.created_at, b.updated_at,
               u.username, u.display_name
        FROM boards b LEFT JOIN users u ON b.user_id = u.id
        ORDER BY u.username NULLS LAST, b.position, b.created_at`
@@ -98,12 +98,12 @@ export async function getBoardsByUser(userId: string) {
     // Get user's own boards + shared boards. There is intentionally no global
     // default board: every user starts with their own "My board".
     const result = await pool.query(
-      `SELECT b.id, b.user_id, b.name, b.workflow, b.filters, b.position, b.is_default, b.plugins, b.mcp_auth, b.project_id, b.created_at, b.updated_at,
+      `SELECT b.id, b.user_id, b.name, b.workflow, b.filters, b.position, b.is_default, b.plugins, b.mcp_auth, b.skill_loading AS "skillLoading", b.project_id, b.created_at, b.updated_at,
               NULL AS share_permission, NULL AS owner_username
        FROM boards b
        WHERE b.user_id = $1
        UNION ALL
-       SELECT b.id, b.user_id, b.name, b.workflow, b.filters, b.position, b.is_default, b.plugins, b.mcp_auth, b.project_id, b.created_at, b.updated_at,
+       SELECT b.id, b.user_id, b.name, b.workflow, b.filters, b.position, b.is_default, b.plugins, b.mcp_auth, b.skill_loading AS "skillLoading", b.project_id, b.created_at, b.updated_at,
               bs.permission AS share_permission, u.username AS owner_username
        FROM board_shares bs
        JOIN boards b ON bs.board_id = b.id
@@ -124,7 +124,7 @@ export async function getBoardById(id: string) {
   if (!pool) return null;
   try {
     const result = await pool.query(
-      'SELECT id, user_id, name, workflow, filters, position, is_default, plugins, mcp_auth, project_id, created_at, updated_at FROM boards WHERE id = $1',
+      'SELECT id, user_id, name, workflow, filters, position, is_default, plugins, mcp_auth, skill_loading AS "skillLoading", project_id, created_at, updated_at FROM boards WHERE id = $1',
       [id]
     );
     return result.rows[0] || null;
@@ -137,7 +137,13 @@ export async function getBoardById(id: string) {
 // `name` is deliberately `unknown`: it goes straight into normalizeBoardName,
 // which is itself declared `(value: unknown, fallback)` because it is fed
 // unvalidated request bodies and falls back when the value is not a string.
-export async function createBoard(userId: string, name: unknown, workflow = {}, filters = {}) {
+export async function createBoard(
+  userId: string,
+  name: unknown,
+  workflow = {},
+  filters = {},
+  skillLoading: 'eager' | 'lazy' = 'eager'
+) {
   const pool = getPool();
   if (!pool) throw new Error('Database not connected');
   try {
@@ -149,10 +155,10 @@ export async function createBoard(userId: string, name: unknown, workflow = {}, 
 
     const boardName = normalizeBoardName(name);
     const result = await pool.query(
-      `INSERT INTO boards (user_id, name, workflow, filters, position)
-       VALUES ($1, $2, $3::jsonb, $4::jsonb, $5)
-       RETURNING id, user_id, name, workflow, filters, position, is_default, plugins, mcp_auth, project_id, created_at, updated_at`,
-      [userId, boardName, JSON.stringify(workflow), JSON.stringify(filters), position]
+      `INSERT INTO boards (user_id, name, workflow, filters, position, skill_loading)
+       VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6)
+       RETURNING id, user_id, name, workflow, filters, position, is_default, plugins, mcp_auth, skill_loading AS "skillLoading", project_id, created_at, updated_at`,
+      [userId, boardName, JSON.stringify(workflow), JSON.stringify(filters), position, skillLoading]
     );
     return result.rows[0];
   } catch (err) {
@@ -168,7 +174,15 @@ export async function createBoard(userId: string, name: unknown, workflow = {}, 
 export async function updateBoard(id: string, fields: Record<string, unknown>) {
   const pool = getPool();
   if (!pool) throw new Error('Database not connected');
-  const allowed = ['name', 'workflow', 'filters', 'position', 'plugins', 'mcp_auth'];
+  const allowed = [
+    'name',
+    'workflow',
+    'filters',
+    'position',
+    'plugins',
+    'mcp_auth',
+    'skillLoading',
+  ];
   const jsonbFields = ['workflow', 'filters', 'plugins', 'mcp_auth'];
   const setClauses: string[] = [];
   const values: unknown[] = [];
@@ -180,7 +194,8 @@ export async function updateBoard(id: string, fields: Record<string, unknown>) {
       setClauses.push(`${key} = $${idx}::jsonb`);
       values.push(JSON.stringify(value));
     } else {
-      setClauses.push(`${key} = $${idx}`);
+      const column = key === 'skillLoading' ? 'skill_loading' : key;
+      setClauses.push(`${column} = $${idx}`);
       values.push(key === 'name' ? normalizeBoardName(value) : value);
     }
     idx++;
@@ -193,7 +208,7 @@ export async function updateBoard(id: string, fields: Record<string, unknown>) {
   try {
     const result = await pool.query(
       `UPDATE boards SET ${setClauses.join(', ')} WHERE id = $${idx}
-       RETURNING id, user_id, name, workflow, filters, position, is_default, plugins, mcp_auth, project_id, created_at, updated_at`,
+       RETURNING id, user_id, name, workflow, filters, position, is_default, plugins, mcp_auth, skill_loading AS "skillLoading", project_id, created_at, updated_at`,
       values
     );
     return result.rows[0] || null;

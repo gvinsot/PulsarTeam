@@ -354,6 +354,7 @@ export type UserUpdateInput = Partial<UserCreateInput>;
  * signature.
  */
 export interface BoardUpdateInput {
+  skillLoading?: Board['skillLoading'];
   name?: string;
   workflow?: BoardWorkflow;
   filters?: Record<string, unknown>;
@@ -1256,8 +1257,12 @@ export const api = {
 
   getAllBoardsAdmin: () => get<AdminBoardListItem[]>('/boards/all'),
 
-  createBoard: (name?: string, workflow?: BoardWorkflow, filters?: Record<string, unknown>) =>
-    post<Board>('/boards', { name, workflow, filters }),
+  createBoard: (
+    name?: string,
+    workflow?: BoardWorkflow,
+    filters?: Record<string, unknown>,
+    skillLoading?: Board['skillLoading']
+  ) => post<Board>('/boards', { name, workflow, filters, skillLoading }),
 
   // NULLABLE: updateBoard() ends in `return result.rows[0] || null`
   // (api/src/services/database/boards.ts:185) and short-circuits to getBoardById

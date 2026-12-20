@@ -86,7 +86,7 @@ export function internalMcpContextMatches(
  */
 export function createMcpHttpHandler(
   label: string,
-  buildServer: (ctx: McpHandlerContext) => McpServer
+  buildServer: (ctx: McpHandlerContext) => McpServer | Promise<McpServer>
 ) {
   return async (req: Request, res: Response): Promise<void> => {
     if (req.method !== 'POST') {
@@ -135,7 +135,7 @@ export function createMcpHttpHandler(
       }
 
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      const server = buildServer({
+      const server = await buildServer({
         agentId,
         boardId,
         user: req.user ?? null,

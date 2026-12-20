@@ -38,11 +38,13 @@ Tasks assigned to a given agent across all the agent's boards.
 
 ### POST `/api/boards`
 Create a board.
-- **Body**: `{ name, workflow?, filters?, projectId? }`. If `workflow` is omitted, a default workflow is generated.
+- **Body**: `{ name, workflow?, filters?, projectId?, skillLoading? }`. If `workflow` is omitted, a default workflow is generated.
 - **Side effects**: caller becomes owner with `admin` permission; audit-logged.
 
 ### PUT `/api/boards/:id`
-Update top-level board fields (name, filters, project link).
+Update top-level board fields, including `skillLoading`. Both creation and
+update accept `eager` (the default) or `lazy`. This setting applies to agents
+that have no explicit override.
 - **Auth**: board edit. The default board is read-only.
 
 ### PUT `/api/boards/:id/workflow`
@@ -58,7 +60,7 @@ Delete a board. Owner or admin only. Default board cannot be deleted.
 ## 3. Plugin & MCP auth
 
 ### GET `/api/boards/:id/plugins`
-Get the plugins linked to the board, plus the MCP authentication configuration.
+Get the plugins linked to the board, `skillLoading` and the MCP authentication configuration.
 
 ### PUT `/api/boards/:id/plugins`
 Replace the plugin list.

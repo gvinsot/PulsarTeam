@@ -255,10 +255,11 @@ export const chatMethods = {
     }
 
     const messages: any[] = [];
+    const skills = await skillPrompt(agent, this.skillManager);
     // The builder marks where the stable (cacheable) prefix ends; the marker is
     // stripped here and only its offset travels on, see promptCache.ts.
     const { content: systemContent, cachePrefixLength } = splitPromptCacheBoundary(
-      await this._buildSystemPrompt(agent, id, delegationDepth)
+      await this._buildSystemPrompt(agent, id, delegationDepth, skills)
     );
     messages.push({ role: 'system', content: systemContent, cachePrefixLength });
 
@@ -374,7 +375,8 @@ export const chatMethods = {
         llmConfig,
         streamCallback,
         abortController,
-        activeTaskId
+        activeTaskId,
+        { lazySkills: skills.lazy }
       );
       loopMetrics?.recordModelCall(streamResult, messages);
       fullResponse = streamResult.fullResponse;
@@ -433,11 +435,16 @@ export const chatMethods = {
         const capStored = isLot2Enabled();
         nativeToolTrace.push(
           ...streamResult.toolCalls.map((call: NativeToolCall) => {
+            // The first direct call supplies guidance for this round. Keep
+            // the actual MCP payload intact and avoid persisting a second
+            // inventory alongside it. The catalogue can reload it later.
+            const result = resultsByCallId.get(call.id);
+            const stored = result?.skillContext ? { ...result, skillContext: undefined } : result;
             const entry = {
               id: call.id,
               name: call.name,
               arguments: call.arguments,
-              result: withoutImages(resultsByCallId.get(call.id)),
+              result: withoutImages(stored),
             };
             return capStored ? capStoredTraceEntry(entry) : entry;
           })
@@ -600,7 +607,8 @@ export const chatMethods = {
           llmConfig,
           streamCallback,
           abortController,
-          activeTaskId
+          activeTaskId,
+          { lazySkills: skills.lazy }
         );
         loopMetrics?.recordModelCall(streamResult, messages);
         fullResponse += streamResult.fullResponse;
@@ -972,7 +980,8 @@ export const chatMethods = {
     this: any,
     agent: any,
     id: string,
-    delegationDepth: number
+    delegationDepth: number,
+    turnSkills?: Awaited<ReturnType<typeof skillPrompt>>
   ): Promise<string> {
     // Order matters for prompt caching (promptCache.ts): every section that is
     // stable across turns comes first, then PROMPT_CACHE_BOUNDARY, then the
@@ -989,7 +998,7 @@ export const chatMethods = {
     // once here and threaded through every section below (lib/agentScope.ts).
     const boardScope = await getAgentBoardScope(agent);
 
-    const skills = await skillPrompt(agent, this.skillManager);
+    const skills = turnSkills ?? (await skillPrompt(agent, this.skillManager));
     systemContent += skills.instructions;
 
     // Empty inside the external-task profile (security/externalRunProfile.ts).
@@ -1021,6 +1030,8 @@ export const chatMethods = {
 
     // ── Variable sections: everything below changes between turns. ──
     systemContent += PROMPT_CACHE_BOUNDARY;
+    // The reload hints change as skills are used during a task.
+    systemContent += skills.catalogue;
     systemContent += `\n\nToday's date is ${todayStr}.`;
 
     if (agent.isLeader && delegationDepth === 0) {
@@ -1176,6 +1187,7 @@ export const chatMethods = {
     const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Paris' });
     let out = `Your name is "${agent.name}".${agent.role ? ` Your role: ${agent.role}.` : ''}\n\nToday's date is ${todayStr}.\n\n${agent.instructions || 'You are a helpful AI assistant.'}`;
 
+    const skills = await skillPrompt(agent, this.skillManager);
     // PulsarTeam tools — every CLI runner gets exactly ONE MCP server, the
     // Pulsar Gateway. Its task tools are always present; everything else
     // (plugins on you or your board, which can be added at any time) is reached
@@ -1183,7 +1195,7 @@ export const chatMethods = {
     out +=
       `\n\n--- PulsarTeam Tools ---\n` +
       `You have a single MCP server, the Pulsar Gateway, which is always available:\n` +
-      (agent.skillLoading === 'lazy'
+      (skills.lazy
         ? `- Use call_mcp_tool({ server, tool, args }) for MCP tools, including references to mcp_call in skill instructions. Use list_mcps for additional servers.\n`
         : `- ALWAYS start by calling \`list_mcps\` to discover the MCP servers and tools currently available to you. More can be attached to you or your board at any time, so do not assume — list them.\n` +
           `- To run any tool a server exposes, call \`call_mcp_tool({ server, tool, args })\` with the names and argument schema reported by list_mcps.\n`) +
@@ -1225,11 +1237,10 @@ export const chatMethods = {
     // A CLI can fetch its instructions from a different replica.
     const confined = await isAgentConfined(agent);
     const agentSkills = agent.skills || [];
-    if (agent.skillLoading === 'lazy' && !confined) {
-      const skills = await skillPrompt(agent, this.skillManager);
-      out += skills.instructions;
+    if (skills.lazy && !confined) {
+      out += skills.instructions + skills.catalogue;
       out += await mcpSection(this.mcpManager, skills.serverIds, id, skills.auth, true);
-    } else if (agent.skillLoading !== 'lazy' && agentSkills.length > 0 && this.skillManager) {
+    } else if (!skills.lazy && agentSkills.length > 0 && this.skillManager) {
       const resolvedPlugins = agentSkills
         .map((sid: string) => this.skillManager.getById(sid))
         .filter(Boolean);
@@ -1668,7 +1679,7 @@ export const chatMethods = {
     streamCallback: any,
     abortController: AbortController,
     activeTaskId: string | null = null,
-    options: { toolsEnabled?: boolean; maxTokens?: number } = {}
+    options: { toolsEnabled?: boolean; maxTokens?: number; lazySkills?: boolean } = {}
   ): Promise<{
     fullResponse: string;
     thinkingBuffer: string;
@@ -1782,7 +1793,7 @@ export const chatMethods = {
     const tools =
       useCliRunner || options.toolsEnabled === false
         ? []
-        : agent.skillLoading === 'lazy'
+        : (options.lazySkills ?? agent.skillLoading === 'lazy')
           ? NATIVE_TOOL_DEFINITIONS
           : eagerTools;
     const first = await consume({

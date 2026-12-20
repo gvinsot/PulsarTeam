@@ -243,7 +243,12 @@ export interface AgentManager {
     images?: unknown[] | null
   ): Promise<any>;
   _cleanMarkdown(response: string): string;
-  _buildSystemPrompt(agent: any, id: string, delegationDepth: number): Promise<string>;
+  _buildSystemPrompt(
+    agent: any,
+    id: string,
+    delegationDepth: number,
+    turnSkills?: Awaited<ReturnType<typeof import('./skillLoading.js').skillPrompt>>
+  ): Promise<string>;
   buildRunnerInstructions(id: string): Promise<string>;
   _assembleMessages(
     agent: any,
@@ -288,7 +293,7 @@ export interface AgentManager {
     streamCallback: any,
     abortController: AbortController,
     activeTaskId?: string | null,
-    options?: { toolsEnabled?: boolean; maxTokens?: number }
+    options?: { toolsEnabled?: boolean; maxTokens?: number; lazySkills?: boolean }
   ): Promise<{
     fullResponse: string;
     thinkingBuffer: string;

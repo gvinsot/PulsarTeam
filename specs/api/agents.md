@@ -29,20 +29,29 @@ Update an agent. Any field is optional.
 
 ### Plugin loading
 
-Both create and update accept `skillLoading` and `pinnedSkills`. Agent settings
-expose the loading mode. Existing agents default to `eager`, which includes full
-plugin instructions in the prompt.
+Both create and update accept `skillLoading` and `pinnedSkills`. An explicit
+`eager` or `lazy` on the agent overrides the board. Send `null` to restore
+inheritance. A new agent with no mode inherits from its board, with `eager`
+as the fallback.
 
 With `"skillLoading": "lazy"`, chat and CLI agents see a short **Available Skills**
 list for plugins attached to the agent or its board. Set `pinnedSkills` to an
 array of assigned plugin IDs to include their instructions and MCP signatures
-on every turn. Independent MCP servers remain available.
+on every turn. A plugin with `pinned: true` also loads in full, regardless of
+the agent's pin list. Independent MCP servers remain available.
 
 `load_skill({ id })` checks the current assignments and returns the plugin
 instructions and the signatures for its servers. Agent credentials override
 board credentials for the same server. Use `mcp_call` in chat or `call_mcp_tool`
 on the CLI. The agent tracks loaded IDs for the current conversation or task.
-A pin or past load grants no permissions. External tasks cannot call `load_skill`.
+A direct call to an authorized server automatically loads the associated
+deferred skills and executes the tool once. The first result includes guidance
+and the server's available signatures so the agent can correct an invalid call.
+A discovery failure does not suppress the underlying tool result.
+
+The catalogue marks previously loaded entries with “loaded earlier, reload if
+needed” even if compaction removed their tool traces. A pin or past load grants
+no permissions. External tasks cannot call `load_skill`.
 
 ### DELETE `/api/agents/:id`
 Delete an agent.

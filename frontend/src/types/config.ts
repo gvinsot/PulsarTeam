@@ -230,6 +230,7 @@ export interface PluginMcpEntry {
  * Produced by api/src/routes/plugins.ts:57.
  */
 export interface Plugin {
+  pinned?: boolean;
   /** uuidv4() for user-created plugins; a stable slug like 'skill-swarm-reader'
    *  for built-ins. The skills table PK is TEXT, not UUID. */
   id: string;
@@ -326,6 +327,7 @@ export interface PluginMcpDraft {
  * shape: `id` optional and `apiKey` a free string, api/src/routes/plugins.ts:9,17.
  */
 export interface PluginDraft<TMcp extends PluginMcpDraft = PluginMcpEntry> {
+  pinned?: boolean;
   name: string;
   description: string;
   category: string;

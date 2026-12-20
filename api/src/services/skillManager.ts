@@ -26,6 +26,7 @@ export interface Skill {
   mcps: McpEntry[];
   mcpServerIds: string[];
   builtin?: boolean;
+  pinned?: boolean;
   ownerId?: string | null;
   shared?: boolean;
   createdAt?: string;
@@ -109,6 +110,7 @@ function normalizeSkill(skill: any, mcpResolver: ((id: string) => any) | null): 
 
   return {
     ...skill,
+    pinned: skill.pinned ?? (DEFAULT_PINNED_IDS.has(skill.id) || skill.category === 'security'),
     userConfig: skill.userConfig || {},
     mcps,
     mcpServerIds: mcps.map(m => m.id),
@@ -127,6 +129,8 @@ function findBuiltinSkill(identifier: any): any {
   );
 }
 
+// Older persisted skills have no pinned field until their next save.
+const DEFAULT_PINNED_IDS = new Set(BUILTIN_SKILLS.filter(s => s.pinned).map(s => s.id));
 const ACTIVE_BUILTIN_SKILL_IDS = new Set(BUILTIN_SKILLS.map((skill: any) => skill.id));
 
 export class SkillManager {
@@ -185,6 +189,8 @@ export class SkillManager {
           {
             ...existing,
             ...skill,
+            // A plugin owner's explicit choice survives builtin reseeding.
+            pinned: existing?.pinned ?? skill.pinned,
             updatedAt: new Date().toISOString(),
           },
           this._mcpResolver
@@ -276,6 +282,7 @@ export class SkillManager {
         builtin: false,
         ownerId,
         shared: !!config.shared,
+        pinned: config.pinned,
         ...(config.registry ? { registry: config.registry } : {}),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -318,6 +325,7 @@ export class SkillManager {
       'userConfig',
       'mcps',
       'shared',
+      'pinned',
     ];
     for (const key of allowed) {
       if (updates[key] !== undefined) {

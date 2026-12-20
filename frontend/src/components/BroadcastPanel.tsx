@@ -290,6 +290,7 @@ export default function BroadcastPanel({
       userConfig: plugin.userConfig || {},
       mcps: Array.isArray(plugin.mcps) ? [...plugin.mcps] : [],
       shared: !!plugin.shared,
+      pinned: plugin.pinned,
       ownerId: plugin.ownerId || null,
       builtin: !!plugin.builtin,
     });
@@ -328,6 +329,7 @@ export default function BroadcastPanel({
           userConfig: editForm.userConfig || {},
           mcps: editForm.mcps,
           shared: !!editForm.shared,
+          pinned: editForm.pinned,
         }
       : { userConfig: editForm.userConfig || {}, mcps: editForm.mcps };
     if (isMine && (!editForm.name.trim() || !editForm.instructions.trim())) return;

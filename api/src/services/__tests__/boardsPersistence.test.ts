@@ -30,10 +30,12 @@ test('board CRUD persists through SQL-backed database helpers', async () => {
     'user-1',
     'Roadmap',
     { columns: [{ id: 'todo', label: 'Todo' }] },
-    {}
+    {},
+    'lazy'
   );
   const updated = await updateBoard(created.id, {
     name: 'Renamed',
+    skillLoading: 'eager',
     workflow: { columns: [{ id: 'done', label: 'Done' }] },
   });
   const deleted = await deleteBoard(created.id);
@@ -41,8 +43,12 @@ test('board CRUD persists through SQL-backed database helpers', async () => {
   assert.equal(created.position, 4);
   assert.equal(updated.name, 'Renamed');
   assert.equal(deleted, true);
-  assert.ok(calls.some(call => call.sql.includes('INSERT INTO boards')));
-  assert.ok(calls.some(call => call.sql.includes('UPDATE boards SET')));
+  const insert = calls.find(call => call.sql.includes('INSERT INTO boards'));
+  assert.equal(insert?.params?.[5], 'lazy');
+  assert.match(insert?.sql ?? '', /skill_loading AS "skillLoading"/);
+  const update = calls.find(call => call.sql.includes('UPDATE boards SET'));
+  assert.match(update?.sql ?? '', /skill_loading = \$2/);
+  assert.equal(update?.params?.[1], 'eager');
   assert.ok(calls.some(call => call.sql.includes('DELETE FROM boards')));
 });
 

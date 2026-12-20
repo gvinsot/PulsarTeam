@@ -310,6 +310,7 @@ export interface BoardMcpAuthEntry {
  * board to "owned".
  */
 export interface Board {
+  skillLoading?: 'eager' | 'lazy';
   id: string;
   /** NOT NULL was explicitly dropped (api/src/services/database/migrations.ts:61)
    *  — orphan boards are a supported state. */
@@ -439,6 +440,7 @@ export interface BoardAuditLog {
  * column on the way out. Produced by api/src/routes/boards.ts:226.
  */
 export interface BoardPluginsResponse {
+  skillLoading?: Board['skillLoading'];
   /** Plugin ids only; cross-referenced against the GET /plugins catalog. */
   plugins: string[];
   /** camelCase HERE ONLY — every board row payload spells it mcp_auth. */

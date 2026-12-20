@@ -3,7 +3,13 @@ import { z } from 'zod';
 import { createMcpHttpHandler } from './mcpHttpHandler.js';
 import { applyTaskUpdate } from './swarmApiMcp.js';
 import { BUILTIN_MCP_SERVERS } from '../data/mcpServers.js';
-import { loadSkill, mcpAccess } from './agentManager/skillLoading.js';
+import {
+  autoLoadForServer,
+  loadSkill,
+  mcpAccess,
+  usesLazySkills,
+} from './agentManager/skillLoading.js';
+import { resolveExecutingTaskId } from './agentManager/taskPlan.js';
 import { resolveAgentCurrentTask } from './agentManager/currentTask.js';
 import { jsonOk, jsonError, taskMutationSharedShape } from './mcpResponses.js';
 import { confinedTaskId, isAgentConfined } from './security/externalRunProfile.js';
@@ -54,13 +60,17 @@ const SWARM_API_SERVER_ID = 'mcp-swarm-api';
  * gateway itself is excluded.
  */
 async function resolveAvailableServerIds(skillManager: any, agent: any, boardId: string | null) {
-  const { serverIds, auth } = await mcpAccess(
-    agent.boardId || !boardId || agent.skillLoading === 'lazy' ? agent : { ...agent, boardId },
+  const access = await mcpAccess(
+    // A caller-supplied fallback board must not become the source of a
+    // board-less agent's mode or credentials.
+    agent.boardId || !boardId || agent.skillLoading === 'lazy'
+      ? agent
+      : { ...agent, boardId, skillLoading: 'eager' },
     skillManager
   );
-  const ids = new Set([SWARM_API_SERVER_ID, ...serverIds]);
+  const ids = new Set([SWARM_API_SERVER_ID, ...access.serverIds]);
   ids.delete(GATEWAY_SERVER_ID);
-  return { allowedIds: ids, auth };
+  return { ...access, allowedIds: ids };
 }
 
 /**
@@ -93,7 +103,8 @@ export function createPulsarGatewayMcpServer(
   mcpManager: any,
   skillManager: any,
   callerAgentId: string | null = null,
-  callerBoardId: string | null = null
+  callerBoardId: string | null = null,
+  lazy = callerAgentId && agentManager.agents.get(callerAgentId)?.skillLoading === 'lazy'
 ) {
   const server = new McpServer({ name: 'Pulsar Gateway', version: '1.0.0' });
 
@@ -170,18 +181,17 @@ export function createPulsarGatewayMcpServer(
     }
   );
 
-  const lazy = callerAgentId && agentManager.agents.get(callerAgentId)?.skillLoading === 'lazy';
-  if (lazy) {
+  if (callerAgentId && lazy) {
     server.tool(
       'load_skill',
       'Load an assigned skill and its MCP tools from Available Skills.',
       { id: z.string().trim().min(1) },
       async ({ id }) => {
         const agent = agentManager.agents.get(callerAgentId);
-        if (agent?.skillLoading !== 'lazy') return jsonError('Skill loading is unavailable.');
+        if (!agent) return jsonError('Skill loading is unavailable.');
         if (await isAgentConfined(agent)) return jsonError(CONFINED_MCP_MESSAGE);
         try {
-          const taskId = await resolveCurrentTaskId(agentManager, callerAgentId);
+          const taskId = await resolveExecutingTaskId(callerAgentId);
           const text = await loadSkill(
             agent,
             callerAgentId,
@@ -334,17 +344,22 @@ export function createPulsarGatewayMcpServer(
       if (await isAgentConfined(agent)) return jsonError(CONFINED_MCP_MESSAGE);
 
       const resolvedId = resolveServerId(mcpManager, serverName);
-      const { allowedIds, auth } = await resolveAvailableServerIds(
-        skillManager,
-        agent,
-        callerBoardId
-      );
+      const access = await resolveAvailableServerIds(skillManager, agent, callerBoardId);
+      const { allowedIds, auth } = access;
       if (!resolvedId || !allowedIds.has(resolvedId)) {
         return jsonError(
           `MCP server "${serverName}" is not available to you. Call list_mcps to see what you can use.`
         );
       }
 
+      const guidance = await autoLoadForServer(
+        agent,
+        callerAgentId,
+        resolvedId,
+        access,
+        mcpManager,
+        true
+      );
       try {
         const result = await mcpManager.callToolByNameForAgent(
           serverName,
@@ -354,7 +369,8 @@ export function createPulsarGatewayMcpServer(
           auth,
           agent.boardId || callerBoardId || null
         );
-        const content: any[] = [{ type: 'text', text: result.result ?? '' }];
+        const content: any[] = [{ type: 'text', text: result.result ?? result.error ?? '' }];
+        if (guidance) content.push({ type: 'text', text: guidance });
         if (Array.isArray(result.images)) {
           for (const img of result.images) {
             content.push({ type: 'image', data: img.data, mimeType: img.mediaType });
@@ -363,7 +379,7 @@ export function createPulsarGatewayMcpServer(
         return { content, ...(result.success ? {} : { isError: true as const }) };
       } catch (err: any) {
         return jsonError(
-          `call_mcp_tool failed for ${serverName} → ${toolName}: ${err?.message || 'unknown error'}`
+          `call_mcp_tool failed for ${serverName} → ${toolName}: ${err?.message || 'unknown error'}${guidance}`
         );
       }
     }
@@ -382,7 +398,16 @@ export function createPulsarGatewayMcpHandler(
   mcpManager: any,
   skillManager: any
 ) {
-  return createMcpHttpHandler('Pulsar Gateway', ({ agentId, boardId }) =>
-    createPulsarGatewayMcpServer(agentManager, mcpManager, skillManager, agentId, boardId)
-  );
+  return createMcpHttpHandler('Pulsar Gateway', async ({ agentId, boardId }) => {
+    const agent = agentId && agentManager.agents.get(agentId);
+    const lazy = agent && (await usesLazySkills(agent));
+    return createPulsarGatewayMcpServer(
+      agentManager,
+      mcpManager,
+      skillManager,
+      agentId,
+      boardId,
+      lazy
+    );
+  });
 }

@@ -151,7 +151,7 @@ export const crudMethods = {
       contextLength: config.contextLength ?? 0,
       ragDocuments: config.ragDocuments || [],
       skills: config.skills || [],
-      skillLoading: config.skillLoading ?? 'eager',
+      skillLoading: config.skillLoading ?? null,
       pinnedSkills: config.pinnedSkills || [],
       mcpServers: config.mcpServers || [],
       mcpAuth: config.mcpAuth || {},
@@ -305,7 +305,8 @@ export const crudMethods = {
 
       if (
         llmChanged ||
-        (effectiveUpdates.skillLoading && effectiveUpdates.skillLoading !== target.skillLoading) ||
+        (effectiveUpdates.skillLoading !== undefined &&
+          effectiveUpdates.skillLoading !== target.skillLoading) ||
         (effectiveUpdates.boardId !== undefined && effectiveUpdates.boardId !== target.boardId)
       ) {
         delete target.loadedSkills;

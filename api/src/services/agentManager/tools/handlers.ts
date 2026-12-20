@@ -43,7 +43,7 @@ import {
   taskPlanProgress,
 } from '../taskPlan.js';
 import { renderTaskPlan } from '../promptSections.js';
-import { loadSkill, mcpAccess } from '../skillLoading.js';
+import { autoLoadForServer, loadSkill, mcpAccess } from '../skillLoading.js';
 import { checkTerminalUpdate } from '../completionGuard.js';
 
 export interface HandlerCtx {
@@ -805,7 +805,7 @@ const handleCheckStatus: ToolHandler = async ({ mgr, agent, agentId, dedup }) =>
 const handleLoadSkill: ToolHandler = async ({ mgr, agent, agentId, call }) => {
   const id = call.args[0]?.trim();
   const response = { tool: 'load_skill', args: call.args };
-  if (!id || agent.skillLoading !== 'lazy') {
+  if (!id) {
     return {
       ...response,
       success: false,
@@ -1122,7 +1122,8 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
   // ── Plugin gate: server must be enabled via agent plugins, board plugins,
   //    or direct agent.mcpServers. The LLM may "remember" a tool from a
   //    previous run when more plugins were enabled — refuse to dispatch it.
-  const { serverIds: _allowedMcpIds, auth } = await mcpAccess(agent, mgr.skillManager);
+  const access = await mcpAccess(agent, mgr.skillManager);
+  const { serverIds: _allowedMcpIds, auth } = access;
 
   // Resolve the requested server name to a known id without triggering
   // builtin auto-registration (we don't want to "wake up" a server the
@@ -1167,6 +1168,13 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
     return { tool: 'mcp_call', args: call.args, success: false, error: errMsg };
   }
 
+  const guidance = await autoLoadForServer(
+    agent,
+    agentId,
+    _resolvedServerId,
+    access,
+    mgr.mcpManager
+  );
   const mcpLabel = `MCP: ${serverName} → ${toolName}`;
   agent.currentThinking = mcpLabel;
   mgr._emit('agent:thinking', { agentId, thinking: mcpLabel });
@@ -1210,7 +1218,12 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
       success: mcpResult.success,
       preview: (mcpResult.result || '').slice(0, 300),
     });
-    return { tool: 'mcp_call', args: call.args, ...mcpResult };
+    const response = { tool: 'mcp_call', args: call.args, ...mcpResult };
+    if (guidance) {
+      if (response.success) response.skillContext = guidance;
+      else response.error = (response.error || 'MCP call failed') + guidance;
+    }
+    return response;
   } catch (mcpErr: any) {
     console.error(`❌ [MCP] Agent "${agent.name}" mcp_call failed: ${mcpErr.message}`);
     if (streamCallback) streamCallback(`\n✗ ${mcpLabel}: ${mcpErr.message}\n`);
@@ -1221,7 +1234,7 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
       tool: 'mcp_call',
       error: mcpErr.message,
     });
-    return { tool: 'mcp_call', args: call.args, success: false, error: mcpErr.message };
+    return { tool: 'mcp_call', args: call.args, success: false, error: mcpErr.message + guidance };
   }
 };
 
