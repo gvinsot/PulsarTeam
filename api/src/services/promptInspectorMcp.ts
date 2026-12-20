@@ -1,9 +1,9 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { createMcpHttpHandler } from './mcpHttpHandler.js';
-import { jsonError } from './mcpResponses.js';
+import { jsonError, jsonOk, text } from './mcpResponses.js';
 import { isCliRunner } from './runners.js';
-import { NATIVE_TOOL_DEFINITIONS } from './nativeTools.js';
+import { nativeToolsForChat } from './nativeTools.js';
 import {
   listMcpServersForAgent,
   mcpOverview,
@@ -68,9 +68,7 @@ export interface PromptInspectorDeps {
  * selection as chat.ts: load_skill is only sent in lazy skill-loading mode.
  */
 export function nativeToolsCost(lazySkills: boolean): ExtraCost {
-  const sent = NATIVE_TOOL_DEFINITIONS.filter(
-    def => lazySkills || def.function.name !== 'load_skill'
-  );
+  const sent = nativeToolsForChat(lazySkills);
   const items = sent.map(def => {
     const chars = JSON.stringify(def).length;
     return { name: def.function.name, chars, tokens: estimateTokens(chars) };
@@ -94,7 +92,7 @@ export async function listMcpsCost(
   boardId: string | null
 ): Promise<ExtraCost | null> {
   if (await isAgentConfined(agent)) return null;
-  const { mcps } = await listMcpServersForAgent(
+  const inventory = await listMcpServersForAgent(
     deps.mcpManager,
     deps.skillManager,
     agent,
@@ -102,7 +100,7 @@ export async function listMcpsCost(
     boardId
   );
   // Measure what list_mcps actually returns: its compact overview.
-  const listing = mcpOverview(mcps);
+  const listing = mcpOverview(inventory);
   const items = listing.mcps.map(entry =>
     promptItem(
       entry.server,
@@ -116,7 +114,7 @@ export async function listMcpsCost(
     label: 'list_mcps result (on demand)',
     chars,
     tokens: estimateTokens(chars),
-    note: "Not in the instructions: returned each time the agent calls the gateway list_mcps tool (overview; list_mcps({ server }) adds one server's full schemas).",
+    note: 'Default list_mcps result including hints and availability. Request one schema with list_mcps({ server, tool }).',
     items,
   };
 }
@@ -189,9 +187,10 @@ export function createPromptInspectorMcpServer(
         .min(1)
         .max(200)
         .optional()
-        .describe('Items listed per section (plugins, MCP servers), default 20.'),
+        .describe('Items per section in the text report, default 20.'),
+      format: z.enum(['text', 'json']).optional().describe('Text report (default) or full JSON.'),
     },
-    async ({ refresh, max_items }) => {
+    async ({ refresh, max_items, format }) => {
       if (!callerAgentId) {
         return jsonError('No agent context: get_prompt_breakdown reports on the calling agent.');
       }
@@ -203,20 +202,14 @@ export function createPromptInspectorMcpServer(
           callerBoardId,
           refresh ?? true
         );
+        if (format === 'json') return jsonOk({ breakdown, extras });
         const report = [
           formatPromptBreakdown(breakdown, maxItems),
           ...(extras.length
             ? ['', 'Outside the system prompt:', ...extras.map(e => formatExtra(e, maxItems))]
             : []),
         ].join('\n');
-        return {
-          content: [
-            {
-              type: 'text' as const,
-              text: `${report}\n\nJSON:\n${JSON.stringify({ breakdown, extras })}`,
-            },
-          ],
-        };
+        return text(report);
       } catch (err) {
         return jsonError(errorMessage(err));
       }

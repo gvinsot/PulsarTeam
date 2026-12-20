@@ -29,6 +29,7 @@ const {
 } = await import('../agentManager/promptBreakdown.js');
 const { chatMethods } = await import('../agentManager/chat.js');
 const { createPromptInspectorMcpServer } = await import('../promptInspectorMcp.js');
+const { createPulsarGatewayMcpServer } = await import('../pulsarGatewayMcp.js');
 const { splitPromptCacheBoundary } = await import('../promptCache.js');
 
 // ── Unit: the builder ────────────────────────────────────────────────────────
@@ -234,6 +235,8 @@ test('the runner instructions breakdown matches the instructions', async () => {
   clearPromptBreakdowns();
   const { agent, manager } = makeManager('claudecode');
   const text: string = await manager.buildRunnerInstructions(agent.id);
+  assert.match(text, /list_mcps\(\{ server, tool \}\)/);
+  assert.match(text, /update_task\(\{ status, comment \}\)/);
   const breakdown = getLastPromptBreakdown(agent.id);
   assert.ok(breakdown);
   assert.equal(breakdown.surface, 'runner');
@@ -282,6 +285,42 @@ test('get_prompt_breakdown shows a CLI runner what list_mcps costs per server', 
   assert.match(text, /list_mcps result \(on demand\) \[list_mcps\]/);
   assert.match(text, /- Two: \d+ chars, ~\d+ tokens \(2 tools\)/);
   assert.match(text, /- One: \d+ chars, ~\d+ tokens \(1 tool\)/);
+  assert.doesNotMatch(text, /JSON:\n/);
+});
+
+test('JSON inspector counts the actual default gateway payload including hints', async () => {
+  const { agent, deps } = makeManager('claudecode');
+  const gateway = createPulsarGatewayMcpServer(
+    deps.agentManager,
+    deps.mcpManager,
+    deps.skillManager,
+    agent.id
+  );
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'test', version: '1.0.0' });
+  await Promise.all([gateway.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    const listing = await client.callTool({ name: 'list_mcps', arguments: {} });
+    assert.ok(Array.isArray(listing.content));
+    const [item] = listing.content;
+    assert.ok(item?.type === 'text' && typeof item.text === 'string');
+    const { breakdown, extras } = JSON.parse(await callTool(deps, agent.id, { format: 'json' }));
+    assert.equal(breakdown.agentId, agent.id);
+    assert.equal(extras[0].chars, item.text.length);
+    assert.equal(extras[0].tokens, estimateTokens(item.text.length));
+    const detail = await client.callTool({
+      name: 'list_mcps',
+      arguments: { server: 'Two', tool: 'search' },
+    });
+    assert.ok(Array.isArray(detail.content));
+    const [selected] = detail.content;
+    assert.ok(selected?.type === 'text' && typeof selected.text === 'string');
+    assert.deepEqual(JSON.parse(selected.text).mcps[0].tools, [
+      { name: 'search', description: 'Search things.', input_schema: TOOLS[1].inputSchema },
+    ]);
+  } finally {
+    await client.close();
+  }
 });
 
 test('get_prompt_breakdown needs an agent context and a known agent', async () => {

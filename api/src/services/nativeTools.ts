@@ -38,7 +38,8 @@ const object = (properties: Record<string, JsonSchema>, required: string[] = [])
   additionalProperties: false,
 });
 
-const string = (description: string): JsonSchema => ({ type: 'string', description });
+const string = (description?: string): JsonSchema =>
+  description ? { type: 'string', description } : { type: 'string' };
 const integer = (description: string): JsonSchema => ({ type: 'integer', description });
 
 const tool = (name: string, description: string, parameters: JsonSchema): NativeToolDefinition => ({
@@ -49,26 +50,19 @@ const tool = (name: string, description: string, parameters: JsonSchema): Native
 export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   tool(
     'read_file',
-    'Read a text file from the current project. Paths are relative to the project root. ' +
-      'Output is numbered like `cat -n`: each line is prefixed with its line number and a tab. ' +
-      'These numbers are NOT part of the file: never include them in edit_file old_string/new_string or write_file content. ' +
-      'Files over 500 lines are truncated; the marker tells you the start_line to read next.',
+    'Read project text (1-based lines). Exclude line numbers and tabs added by cat -n from edits and writes. After 500 lines, follow the next start_line marker.',
     object(
       {
         path: string('Relative file path.'),
-        start_line: integer('Optional 1-indexed first line.'),
-        end_line: integer('Optional 1-indexed last line.'),
+        start_line: integer('First line.'),
+        end_line: integer('Last line.'),
       },
       ['path']
     )
   ),
   tool(
     'edit_file',
-    'Replace an exact string in an existing file. PREFER THIS over write_file to modify a file: ' +
-      'it sends only the changed part and cannot lose the end of a long file. ' +
-      'old_string must match the file exactly (whitespace and indentation included, no read_file line numbers) ' +
-      'and be unique: include enough surrounding lines, or set replace_all to change every occurrence. ' +
-      'Read the file first. Returns a unified diff of the change.',
+    'PREFER THIS over write_file for edits. Read first. Match whitespace exactly, omit line numbers and include enough context for a unique match. Returns a unified diff.',
     object(
       {
         path: string('Relative file path.'),
@@ -76,8 +70,7 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
         new_string: string('Replacement text (must differ from old_string). Empty to delete.'),
         replace_all: {
           type: 'boolean',
-          description:
-            'Replace every occurrence instead of requiring a unique match. Default false.',
+          description: 'Replace all matches (default false).',
         },
       },
       ['path', 'old_string', 'new_string']
@@ -85,7 +78,7 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   ),
   tool(
     'write_file',
-    'Create a new file, or replace a file entirely. To modify part of an existing file, use edit_file instead. Read a file before replacing it.',
+    'Create or fully replace a file. Read first before replacing. For partial changes use edit_file instead.',
     object({ path: string('Relative file path.'), content: string('Complete file contents.') }, [
       'path',
       'content',
@@ -106,29 +99,25 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   ),
   tool(
     'search_files',
-    'Search the contents of project files (ripgrep; .gitignore is honoured, node_modules and .git are skipped). Returns `./path:line:text` lines (context lines use `-`), sorted by path. The result says when it was truncated.',
+    'Search project text with ripgrep. Honors .gitignore, skips node_modules and .git. Returns sorted ./path:line:text with truncation notice.',
     object(
       {
-        query: string('Regex to find (Rust/PCRE-like syntax), or literal text with regex=false.'),
-        pattern: string(
-          'Optional file-name glob, for example *.ts or *.{js,jsx}. Default: all files.'
-        ),
+        query: string('Rust regex or literal.'),
+        pattern: string('File glob, e.g. *.{js,jsx} (default all).'),
         regex: {
           type: 'boolean',
-          description: 'Treat query as a regex (default true). Set false for literal text.',
+          description: 'Default true. False for literal text.',
         },
         case_sensitive: {
           type: 'boolean',
-          description: 'Match case exactly (default false: case-insensitive).',
+          description: 'Default false.',
         },
-        context_lines: integer('Lines of context before and after each match (0-10, default 0).'),
+        context_lines: integer('Lines each side (0-10, default 0).'),
         files_only: {
           type: 'boolean',
-          description: 'Only list the paths of matching files (default false).',
+          description: 'Paths only (default false).',
         },
-        max_results: integer(
-          'Maximum matches (or files with files_only) to return (default 100, max 500).'
-        ),
+        max_results: integer('Matches or files (default 100, max 500).'),
       },
       ['query']
     )
@@ -148,32 +137,30 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   ),
   tool(
     'run_command',
-    'Run a shell command in the current project directory (or `cwd`). The result starts with `exit_code=N` (0 = success, non-zero = the command failed, even when it printed output) and the JSON carries `exit_code` and `truncated` (output capped at 10,000 chars). Always check exit_code before assuming a build or test passed.',
+    'Run a shell command in the project. Always check exit_code (0 succeeds) and truncated (10,000 character limit).',
     object(
       {
-        command: string('Shell command to run.'),
+        command: string(),
         timeout_s: integer(
-          'Optional timeout in seconds for a foreground command (default 300, max 1800). On timeout the command is killed and an error is returned.'
+          'Kill foreground command after this many seconds (default 300, max 1800).'
         ),
         background: {
           type: 'boolean',
           description:
-            'Run in the background (dev server, long test suite) and return a command_id immediately. Poll with read_output, stop with kill. Background commands are killed when the task ends.',
+            'Return command_id immediately. Poll with read_output. Stops on kill or task end.',
         },
-        cwd: string(
-          'Optional working directory relative to the project root (e.g. "frontend"). ".." and absolute paths are refused.'
-        ),
+        cwd: string('Project-relative directory. No ".." or absolute paths.'),
       },
       ['command']
     )
   ),
   tool(
     'read_output',
-    'Read the output of a background command started with run_command(background: true). Returns its state (running/exited), exit_code once exited, and next_offset: pass it as `since` on the next call to get only new output.',
+    'Poll a background command for output, state, exit_code and next_offset.',
     object(
       {
         command_id: string('command_id returned by run_command.'),
-        since: integer('Byte offset to read from (next_offset of the previous call). Default 0.'),
+        since: integer('Previous next_offset in bytes (default 0).'),
       },
       ['command_id']
     )
@@ -185,10 +172,7 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   ),
   tool(
     'todo_write',
-    'Write your plan for the current task as a checklist. Each call REPLACES the whole list, so always send every item with its current status. ' +
-      'Use it at the start of any multi-step task, then again whenever a step starts or finishes (keep one step in_progress). ' +
-      'The plan is shown in your system prompt on every turn of this task, even after the conversation is compacted, so it is how you remember what is done. ' +
-      'Send an empty list to clear it.',
+    'Replace the entire persistent checklist at multi-step task start and each step change. Keep one step in_progress. Send [] to clear.',
     object(
       {
         items: {
@@ -216,11 +200,9 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
     'Move a task to a workflow column and/or finish it with a summary. Provide at least one of status, comment, or commits.',
     object(
       {
-        task_id: string('Task ID.'),
+        task_id: string(),
         status: string('Target workflow column ID.'),
-        comment: string(
-          "Completion summary, added to the task's comment thread (kept separate from the description)."
-        ),
+        comment: string('Completion summary in the comment thread.'),
         commits: string('Optional pushed commits, formatted as hash:message entries.'),
       },
       ['task_id']
@@ -229,19 +211,16 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   tool(
     'move_task_to_board',
     'Move a task to another board.',
-    object({ task_id: string('Task ID.'), board_id: string('Target board ID.') }, [
-      'task_id',
-      'board_id',
-    ])
+    object({ task_id: string(), board_id: string('Target board ID.') }, ['task_id', 'board_id'])
   ),
-  tool('delete_task', 'Soft-delete a task.', object({ task_id: string('Task ID.') }, ['task_id'])),
+  tool('delete_task', 'Soft-delete a task.', object({ task_id: string() }, ['task_id'])),
   tool('list_boards', 'List boards and their workflow columns.', object({})),
   tool(
     'list_tasks',
     'List tasks, optionally filtered by status and board.',
     object({
       status: string('Optional workflow column ID.'),
-      board_id: string('Optional board ID.'),
+      board_id: string(),
     })
   ),
   tool('list_projects', 'List projects available to this agent.', object({})),
@@ -272,24 +251,19 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
     "Load an assigned skill's instructions and MCP tool signatures before using its tools.",
     object({ id: string('Skill ID from Available Skills.') }, ['id'])
   ),
-  tool(
-    'search_skill',
-    'Search reusable agent skills.',
-    object({ query: string('Search query.') }, ['query'])
-  ),
+  tool('search_skill', 'Search reusable agent skills.', object({ query: string() }, ['query'])),
   tool(
     'create_skill',
     'Create a reusable agent skill.',
     object(
       {
-        name: string('Skill name.'),
-        description: string('Short description.'),
-        category: string('Skill category.'),
-        instructions: string('Skill instructions.'),
+        name: string(),
+        description: string('Short summary.'),
+        category: string(),
+        instructions: string(),
         mcp_server_ids: {
           type: 'array',
           items: { type: 'string' },
-          description: 'MCP server IDs used by the skill.',
         },
       },
       ['name', 'instructions']
@@ -301,14 +275,13 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
     object(
       {
         id: string('Skill ID.'),
-        name: string('Optional new name.'),
-        description: string('Optional new description.'),
-        category: string('Optional new category.'),
-        instructions: string('Optional new instructions.'),
+        name: string(),
+        description: string(),
+        category: string(),
+        instructions: string(),
         mcp_server_ids: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional MCP server IDs.',
         },
       },
       ['id']
@@ -322,12 +295,16 @@ export const NATIVE_TOOL_DEFINITIONS: NativeToolDefinition[] = [
   tool(
     'ask_agent',
     'Ask another enabled agent a concise question. Only available when direct agent access is enabled.',
-    object(
-      { agent_name: string('Name of the target agent.'), question: string('Question to ask.') },
-      ['agent_name', 'question']
-    )
+    object({ agent_name: string(), question: string() }, ['agent_name', 'question'])
   ),
 ];
+
+const eagerTools = NATIVE_TOOL_DEFINITIONS.filter(t => t.function.name !== 'load_skill');
+
+/** The sandbox request and Prompt Inspector must use the same schema set. */
+export function nativeToolsForChat(lazySkills: boolean) {
+  return lazySkills ? NATIVE_TOOL_DEFINITIONS : eagerTools;
+}
 
 function asString(value: unknown): string {
   if (value == null) return '';

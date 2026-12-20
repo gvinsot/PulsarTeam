@@ -213,23 +213,7 @@ Call these tools with native mcp_call (server: "Gmail"). Tool names and argument
     category: 'general',
     icon: '💬',
     builtin: true,
-    instructions: `You can ask questions directly to other agents in the swarm.
-
-## DIRECT QUESTIONS
-Use the native ask_agent tool with agent_name and question fields.
-
-Use this for quick answers — no task is created on the target agent.
-The target agent will receive your question and respond concisely.
-Their answer will be provided back to you inline.
-
-WHEN TO USE ask_agent:
-- Quick questions ("What framework is used?", "Did the tests pass?")
-- Full tasks requiring work should be created through the task-management tools.
-
-RULES:
-- One question per call
-- Keep questions concise and specific
-- The target agent will give a brief answer — this is not for delegating work`,
+    instructions: `Use native ask_agent({ agent_name, question }) for one short, specific question per call. The reply appears inline and no task is created. Delegate work through task-management tools.`,
     mcpServerIds: [],
     createdAt: '2024-03-01T00:00:00.000Z',
     updatedAt: '2024-03-01T00:00:00.000Z',

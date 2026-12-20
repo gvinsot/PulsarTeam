@@ -35,7 +35,7 @@ import {
   updateTaskFields,
 } from '../database.js';
 import { getAgentRunningTaskId } from '../workflow/agentSelector.js';
-import { NATIVE_TOOL_DEFINITIONS, type NativeToolCall } from '../nativeTools.js';
+import { nativeToolsForChat, type NativeToolCall } from '../nativeTools.js';
 import { LoopGuard, resolveMaxToolRounds, type LoopObservation } from './loopGuard.js';
 
 type LoopResult = LoopObservation['result'];
@@ -78,7 +78,6 @@ import { PROMPT_CACHE_BOUNDARY, splitPromptCacheBoundary } from '../promptCache.
 
 /** _safeMaxTokens never goes below this, even when the window is full. */
 const OUTPUT_FLOOR_TOKENS = 1024;
-const eagerTools = NATIVE_TOOL_DEFINITIONS.filter(t => t.function.name !== 'load_skill');
 /** Output budget truncation keeps free so an over-full turn can still answer. */
 const MIN_USEFUL_OUTPUT_TOKENS = 8192;
 
@@ -1061,8 +1060,7 @@ export const chatMethods = {
     prompt.add(
       'tool_use',
       'Tool Use',
-      '\n\n--- Tool Use ---\nUse the native tools supplied with this request for every action. Tool calls and their results are structured messages; never write tool syntax in chat text. Work one step at a time, use real argument values, and continue from each tool result.' +
-        '\nAlways use tools to read, analyze, and modify code. Do not just discuss - take action!'
+      '\n\n--- Tool Use ---\nUse native tools for every action, including reading, analyzing and editing code. Pass real values, follow each result and never write tool syntax in chat.'
     );
 
     // ── Variable sections: everything below changes between turns. ──
@@ -1271,12 +1269,11 @@ export const chatMethods = {
       'pulsar_tools',
       'PulsarTeam Tools',
       `\n\n--- PulsarTeam Tools ---\n` +
-        `You have a single MCP server, the Pulsar Gateway, which is always available:\n` +
         (skills.lazy
-          ? `- Use call_mcp_tool({ server, tool, args }) for MCP tools, including references to mcp_call in skill instructions. Use list_mcps for additional servers.\n`
-          : `- When you need a tool beyond update_task, call \`list_mcps\` (one line per tool; plugins can be attached at any time) and run it with \`call_mcp_tool({ server, tool, args })\`. Plugin instructions that mention mcp_call or an "MCP Tools" section mean these two tools.\n`) +
-        `- To move YOUR current task between board columns (e.g. to "In Review" or "Done") and/or mark it finished, use the native update_task tool. It auto-detects your active task when task_id is omitted.\n` +
-        `- To finish a task: after committing and pushing, move it to its final column with a summary through native update_task. There is no separate completion tool.`
+          ? 'Use load_skill for assigned skills, list_mcps for additional tools. '
+          : 'Discover MCP tools with list_mcps. ') +
+        'Use list_mcps({ server, tool }) for a schema. Invoke via Pulsar Gateway call_mcp_tool({ server, tool, args }) (mcp_call in plugins).\n' +
+        'Move your current task with native update_task({ status, comment }) (task_id auto-detected). To finish, commit and push changes first, then move the task with a summary.'
     );
 
     // Swarm-leader collaboration context — describe the real MCP tools, not the
@@ -1911,9 +1908,7 @@ export const chatMethods = {
     const tools =
       useCliRunner || options.toolsEnabled === false
         ? []
-        : (options.lazySkills ?? agent.skillLoading === 'lazy')
-          ? NATIVE_TOOL_DEFINITIONS
-          : eagerTools;
+        : nativeToolsForChat(options.lazySkills ?? agent.skillLoading === 'lazy');
     const first = await consume({
       agent,
       id,

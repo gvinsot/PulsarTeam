@@ -10,6 +10,8 @@ import {
   ToolBudgetReachedError,
 } from '../agentManager/nativeToolHistory.js';
 import { serializeAgentData } from '../database/agents.js';
+import { nativeToolsCost } from '../promptInspectorMcp.js';
+import { NATIVE_TOOL_DEFINITIONS } from '../nativeTools.js';
 
 function response(text = '', toolCalls: any[] = []) {
   return {
@@ -195,6 +197,54 @@ test('terminal completion before the limit remains successful without forced sum
   assert.equal(await manager.sendMessage(agent.id, 'Audit', () => {}), 'Finished');
   assert.equal(agent.conversationHistory.at(-1).interruption, undefined);
   assert.equal(actions(), 1);
+});
+
+test('sandbox sends the measured native schemas and CLI runners receive none of them', async () => {
+  const { manager, agent } = await setup();
+  const requests: (typeof NATIVE_TOOL_DEFINITIONS)[] = [];
+  manager._consumeStream = async (
+    _provider: unknown,
+    _messages: unknown,
+    context: { tools: typeof NATIVE_TOOL_DEFINITIONS }
+  ) => {
+    requests.push(context.tools);
+    return {
+      text: 'ok',
+      thinking: '',
+      toolCalls: [],
+      outputTokens: 1,
+      inputTokens: 1,
+      finishReason: 'stop',
+    };
+  };
+  for (const runner of ['sandbox', 'codex', 'claudecode']) {
+    for (const lazySkills of [true, false]) {
+      await chatMethods._streamAndContinue.call(
+        manager,
+        { ...agent, runner },
+        agent.id,
+        [{ role: 'user', content: 'hello' }],
+        { provider: 'vllm', endpoint: 'http://unused', model: 'test' },
+        () => {},
+        new AbortController(),
+        null,
+        { lazySkills }
+      );
+      const tools = requests.pop();
+      assert.ok(tools);
+      if (runner !== 'sandbox') {
+        assert.deepEqual(tools, []);
+        continue;
+      }
+      const expected = NATIVE_TOOL_DEFINITIONS.filter(
+        t => lazySkills || t.function.name !== 'load_skill'
+      );
+      assert.deepEqual(tools, expected);
+      const chars = JSON.stringify(tools).length;
+      assert.equal(nativeToolsCost(lazySkills).chars, chars);
+      assert.ok(chars < 11000, `Native tool definitions grew to ${chars} characters`);
+    }
+  }
 });
 
 test('tool-free summary continuations never re-enable schemas', async () => {

@@ -34,7 +34,7 @@ import { simplifyMcpSchema } from './agentManager/helpers.js';
  *     spawn we expose:
  *     - list_mcps      — enumerate the MCP servers currently available to this
  *       agent (agent plugins ∪ board plugins ∪ direct agent MCPs ∪ Swarm API),
- *       WITH each tool's JSON input schema so the model can call them correctly.
+ *       with signatures and full input schemas available on demand.
  *     - call_mcp_tool  — invoke a tool on one of those servers. Auth + routing
  *       (per-agent API keys, internal JWT, X-Agent-Id / X-Board-Id board OAuth)
  *       is delegated to mcpManager.callToolByNameForAgent — the same audited
@@ -157,34 +157,53 @@ export function toolSignature(tool: ListedMcpServer['tools'][number]): string {
   return `${tool.name}(${simplifyMcpSchema(tool.input_schema)}) - ${shortDescription(tool.description)}`;
 }
 
-/**
- * The list_mcps overview: one signature line per tool. Full JSON schemas and
- * descriptions of EVERY server cost a runner ~30k tokens per call, mostly for
- * servers it never uses, so they come only for the one server asked for
- * (mcpServerDetail, `list_mcps({ server })`).
- */
-export function mcpOverview(mcps: ListedMcpServer[]) {
+/** Share the entire default response with Prompt Inspector, including guidance. */
+export function mcpOverview(
+  { mcps, tools, unavailable }: Awaited<ReturnType<typeof listMcpServersForAgent>>,
+  signatures = false
+) {
   return {
     count: mcps.length,
     mcps: mcps.map(entry => ({
-      server: entry.server,
-      server_id: entry.server_id,
-      tools: entry.tools.map(toolSignature),
+      ...entry,
+      tools: entry.tools.map(tool => (signatures ? toolSignature(tool) : tool.name)),
     })),
+    ...(hasCodeIndexTool(tools) ? { code_search: CODE_INDEX_PREFERENCE_DIRECTIVE } : {}),
+    unavailable: unavailable.map(u => ({
+      server: u.serverName,
+      server_id: u.serverId,
+      status: u.status,
+      reason: u.reason,
+    })),
+    hint: 'Use list_mcps({ server, tool }) for one schema, list_mcps({ server }) for all on that server, or list_mcps({ signatures: true }) for signatures. Invoke with call_mcp_tool({ server, tool, args }).',
   };
 }
 
-/** One listed server, full descriptions and schemas; null when not listed. */
-export function mcpServerDetail(mcps: ListedMcpServer[], server: string) {
+/** Only select from the caller's authorized inventory. Tool names are case-sensitive. */
+function mcpServerDetail(mcps: ListedMcpServer[], server: string, tool?: string) {
   const wanted = server.trim().toLowerCase();
   const entry = mcps.find(
     m => m.server.toLowerCase() === wanted || m.server_id.toLowerCase() === wanted
   );
-  return entry ? { count: 1, mcps: [entry] } : null;
+  if (!entry)
+    return jsonError(
+      `MCP server "${server}" is not available to you. Call list_mcps to see available servers.`
+    );
+  const tools = tool ? entry.tools.filter(t => t.name === tool) : entry.tools;
+  if (!tools.length)
+    return jsonError(
+      `Unknown tool "${tool}" on "${entry.server}". Call list_mcps to see available tools.`
+    );
+  return jsonOk({
+    count: 1,
+    mcps: [{ ...entry, tools }],
+    ...(hasCodeIndexTool([{ serverId: entry.server_id, serverName: entry.server }])
+      ? { code_search: CODE_INDEX_PREFERENCE_DIRECTIVE }
+      : {}),
+    unavailable: [],
+    hint: 'Invoke with call_mcp_tool({ server, tool, args }).',
+  });
 }
-
-const LISTING_HINT =
-  'Invoke a tool with call_mcp_tool({ server, tool, args }). Call list_mcps({ server }) for the full descriptions and JSON input schemas of one server. To move your task between columns or mark it finished, use update_task({ status, comment }).';
 
 /**
  * Resolve the agent's current task id — the same resolution as
@@ -228,7 +247,7 @@ export function createPulsarGatewayMcpServer(
   // is optional.
   server.tool(
     'update_task',
-    'Update YOUR current task AND/OR mark it finished. The task is auto-detected from your active assignment — task_id is optional. Move it to a board column with `status` (e.g. "In Review", "Done"), and/or record completion with a `comment` summary (plus optional `commits`). To finish a task, move it to its next column with a comment: update_task({ status: "Done", comment: "what you did" }). Commit and push your code first.',
+    'Move or finish your current task. Commit and push changes first, then pass the next column as status and a summary as comment.',
     {
       ...taskMutationSharedShape,
       task_id: z
@@ -330,17 +349,20 @@ export function createPulsarGatewayMcpServer(
   server.tool(
     'list_mcps',
     lazy
-      ? 'Discover additional MCP servers and tools (one line per tool). Use load_skill for assigned skills. Pass server for the full JSON schemas of one server.'
-      : 'List the MCP servers available to you, one line per tool with its arguments. Pass server to get the full descriptions and JSON input schemas of that server. Plugins can be attached to you or to your board at any time. Servers reported under "unavailable" need a credential that is not configured yet.',
+      ? 'List additional servers and tool names. Use load_skill for assigned skills.'
+      : 'List available MCP servers and tool names. Pass server and tool for the exact arguments.',
     {
       server: z
         .string()
         .optional()
-        .describe(
-          'Server name or id. Returns only that server, with full tool descriptions and JSON input schemas.'
-        ),
+        .describe('Server name or id for full descriptions and JSON input schemas.'),
+      tool: z.string().trim().min(1).optional().describe('With server, return only this tool.'),
+      signatures: z
+        .boolean()
+        .optional()
+        .describe('Without server, include arguments and short descriptions.'),
     },
-    async ({ server: serverFilter }) => {
+    async ({ server: serverFilter, tool, signatures }) => {
       if (!callerAgentId) {
         return jsonError('No agent context. list_mcps is only available to CLI runner agents.');
       }
@@ -350,33 +372,17 @@ export function createPulsarGatewayMcpServer(
         return jsonOk({ count: 0, mcps: [], unavailable: [], hint: CONFINED_MCP_MESSAGE });
       }
 
-      const { mcps, tools, unavailable } = await listMcpServersForAgent(
+      if (tool && !serverFilter?.trim()) return jsonError('Pass server with tool.');
+      const inventory = await listMcpServersForAgent(
         mcpManager,
         skillManager,
         agent,
         callerAgentId,
         callerBoardId
       );
-      const listing = serverFilter?.trim()
-        ? mcpServerDetail(mcps, serverFilter)
-        : mcpOverview(mcps);
-      if (!listing) {
-        return jsonError(
-          `MCP server "${serverFilter}" is not available to you. Call list_mcps without arguments to see what you can use.`
-        );
-      }
-      return jsonOk({
-        ...listing,
-        // Agents otherwise default to grep/find; spell out the preference.
-        ...(hasCodeIndexTool(tools) ? { code_search: CODE_INDEX_PREFERENCE_DIRECTIVE } : {}),
-        unavailable: unavailable.map(u => ({
-          server: u.serverName,
-          server_id: u.serverId,
-          status: u.status,
-          reason: u.reason,
-        })),
-        hint: LISTING_HINT,
-      });
+      return serverFilter?.trim()
+        ? mcpServerDetail(inventory.mcps, serverFilter, tool)
+        : jsonOk(mcpOverview(inventory, signatures));
     }
   );
 
@@ -437,7 +443,7 @@ export function createPulsarGatewayMcpServer(
     'call_mcp_tool',
     lazy
       ? 'Invoke a tool described by load_skill, pinned instructions or list_mcps.'
-      : 'Invoke a tool on one of the MCP servers reported by list_mcps. Routing and authentication (per-agent keys, board OAuth) are handled for you. Call list_mcps first to learn the exact server name, tool name, and argument schema.',
+      : 'Invoke a listed MCP tool. Use list_mcps({ server, tool }) for its argument schema.',
     {
       server: z.string().describe('MCP server name (or id) exactly as returned by list_mcps.'),
       tool: z.string().describe('Tool name on that server, as returned by list_mcps.'),

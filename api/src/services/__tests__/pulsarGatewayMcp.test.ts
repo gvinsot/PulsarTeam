@@ -305,7 +305,7 @@ test('update_task moves the column AND finishes when given status + comment', as
   assert.equal(typeof body.task.commits, 'number');
 });
 
-test('list_mcps gives one signature line per tool, full schemas for one server on demand', async () => {
+test('list_mcps lists names by default and offers signatures or full server schemas', async () => {
   const am = makeFakeAgentManager();
   const server = createPulsarGatewayMcpServer(
     am as any,
@@ -321,8 +321,10 @@ test('list_mcps gives one signature line per tool, full schemas for one server o
   const body = parseResult(result);
   assert.equal(body.count, 1);
   assert.equal(body.mcps[0].server, 'Swarm API');
-  assert.equal(typeof body.mcps[0].tools[0], 'string');
-  assert.match(body.mcps[0].tools[0], /^list_boards\(\{.*\}\) - /);
+  assert.deepEqual(body.mcps[0].tools, ['list_boards']);
+  const signatures = parseResult(await handler({ signatures: true }));
+  assert.deepEqual(signatures.mcps[0].tools, ['list_boards({}) - List boards']);
+  assert.match(body.hint, /list_mcps\(\{ server, tool \}\)/);
   assert.match(body.hint, /list_mcps\(\{ server \}\)/);
   assert.equal(body.code_search, undefined, 'no Code Index guidance without Code Index');
 
@@ -334,7 +336,60 @@ test('list_mcps gives one signature line per tool, full schemas for one server o
   assert.match(parseResult(unknown).error, /not available to you/);
 });
 
-test('list_mcps overview keeps the first sentence of long descriptions', async () => {
+test('list_mcps scopes a schema to one tool and rejects missing or unknown selections', async () => {
+  const schema = { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] };
+  const description = 'Read a board. ' + 'Details. '.repeat(100);
+  const server = createPulsarGatewayMcpServer(
+    makeFakeAgentManager(),
+    makeFakeMcpManager([
+      {
+        serverName: 'Swarm API',
+        serverId: 'mcp-swarm-api',
+        name: 'read_board',
+        description,
+        inputSchema: schema,
+      },
+    ]),
+    fakeSkillManager,
+    'agent-1',
+    'board-1'
+  );
+  const list = getToolHandler(server, 'list_mcps');
+  const selected = parseResult(await list({ server: 'MCP-SWARM-API', tool: 'read_board' }));
+  assert.deepEqual(selected.mcps[0].tools, [
+    { name: 'read_board', description, input_schema: schema },
+  ]);
+  assert.equal((await list({ tool: 'read_board' })).isError, true);
+  assert.equal((await list({ server: 'Swarm API', tool: 'unknown' })).isError, true);
+  assert.equal((await list({ server: 'GitHub', tool: 'read_board' })).isError, true);
+});
+
+test('list_mcps keeps discovery small for large tool catalogues', async () => {
+  const tools = Array.from({ length: 100 }, (_, i) => ({
+    serverId: 'mcp-demo',
+    serverName: 'Demo',
+    name: `lookup_${i}`,
+    description: 'Look up a resource by its unique identifier.',
+    inputSchema: { properties: { id: { type: 'string' } }, required: ['id'] },
+  }));
+  const server = createPulsarGatewayMcpServer(
+    makeFakeAgentManager(),
+    makeFakeMcpManager(tools),
+    fakeSkillManager,
+    'agent-1',
+    'board-1'
+  );
+  const list = getToolHandler(server, 'list_mcps');
+  const names = await list({});
+  const signatures = await list({ signatures: true });
+  assert.deepEqual(
+    parseResult(names).mcps[1].tools,
+    tools.map(t => t.name)
+  );
+  assert.ok(names.content[0].text.length < signatures.content[0].text.length / 3);
+});
+
+test('list_mcps signatures keep the first sentence of long descriptions', async () => {
   const { toolSignature } = await import('../pulsarGatewayMcp.js');
   const line = toolSignature({
     name: 'search_logs',
@@ -512,6 +567,11 @@ for (const mode of ['profile', 'db'] as const) {
     assert.equal(listed.count, 0);
     assert.deepEqual(listed.mcps, []);
     assert.match(listed.hint, /restricted security profile/);
+    const detail = await getToolHandler(
+      server,
+      'list_mcps'
+    )({ server: 'Swarm API', tool: 'list_boards' });
+    assert.deepEqual(parseResult(detail).mcps, []);
 
     const called = await getToolHandler(
       server,
