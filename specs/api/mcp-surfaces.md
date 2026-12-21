@@ -124,6 +124,7 @@ The genuinely instance-wide tools check `role === 'admin'` on the owner — re-r
 | Catalogues | `list_plugins`, `list_mcp_servers`, `list_agent_skills` |
 | Projects | `list_projects`, `create_project`, `update_project`, `delete_project` |
 | Boards | `get_board`, `list_boards`, `create_board`, `update_board`, `delete_board`, `set_board_workflow` |
+| Tasks | `create_task` accepts the same fields as Management. It requires `board_id`, `task` and **edit** access to the board. The task starts unassigned in the first workflow column unless a valid `status` is supplied. Use Management to delegate or run it. |
 | Communication | `configure_social_preview`, `get_social_campaign_status` |
 | Shares | `list_board_shares`, `share_board` |
 | Users | `list_users` — **admin role required** |

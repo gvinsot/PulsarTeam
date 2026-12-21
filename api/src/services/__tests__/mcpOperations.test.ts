@@ -48,7 +48,7 @@ const dbExports = {
         ? { id, user_id: 'alice', name: 'Neighbor', workflow: initialWorkflow() }
         : { id, user_id: 'bob', workflow: initialWorkflow() },
   getBoardsByUser: async () => [board],
-  getBoardShare: async () => null,
+  getBoardShare: async (id: string) => (id === 'read-only' ? { permission: 'read' } : null),
   getProjectById: async () => null,
   updateBoard: async (_id: string, fields: object) => Object.assign(board, fields),
 };
@@ -181,6 +181,50 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
   const text = content[0].text;
   return { error: result.isError, body: text.startsWith('{') ? JSON.parse(text) : { error: text } };
 }
+
+test('Admin alone advertises create_task and creates unassigned work on an editable board', async t => {
+  const client = await connect(setup().admin);
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  const create = tools.find(tool => tool.name === 'create_task');
+  assert.ok(create);
+  assert.deepEqual(create.inputSchema.required?.slice().sort(), ['board_id', 'task']);
+  const { body } = await call(client, 'create_task', {
+    board_id: BOARD,
+    task: 'Review the report',
+    status: 'Doing',
+  });
+  assert.equal(body.success, true, body.error);
+  const task = rows.get(body.task.id);
+  assert.ok(task);
+  assert.equal(task.boardId, BOARD);
+  assert.equal(task.status, 'doing');
+  assert.equal(task.agentId, null);
+  assert.equal(task.text, 'Review the report');
+  assert.deepEqual(task.source, { type: 'mcp', scope: 'admin' });
+});
+
+test('Admin create_task defaults to the first board column when there is no backlog', async t => {
+  board.workflow.columns[0] = { id: 'todo', label: 'Todo' };
+  const client = await connect(setup().admin);
+  t.after(() => client.close());
+  const { body } = await call(client, 'create_task', { board_id: BOARD, task: 'New work' });
+  assert.equal(rows.get(body.task.id)?.status, 'todo');
+});
+
+test('Admin create_task refuses read-only and inaccessible boards before writing', async t => {
+  const client = await connect(setup().admin);
+  t.after(() => client.close());
+  const visible = await call(client, 'get_board', { board_id: 'read-only' });
+  assert.equal(visible.body.board.id, 'read-only');
+  const count = rows.size;
+  for (const board_id of ['read-only', 'foreign-board']) {
+    const result = await call(client, 'create_task', { board_id, task: 'No access' });
+    assert.equal(result.error, true);
+    assert.equal(result.body.error, 'Board not found');
+  }
+  assert.equal(rows.size, count);
+});
 
 test('MCP tools/list publishes agent fields and discriminated workflow actions', async t => {
   const h = setup();

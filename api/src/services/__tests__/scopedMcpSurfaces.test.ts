@@ -635,6 +635,7 @@ test('the admin surface exposes the declared administrative tool set', async () 
     'create_agent',
     'create_board',
     'create_project',
+    'create_task',
     'delete_agent',
     'delete_board',
     'delete_project',

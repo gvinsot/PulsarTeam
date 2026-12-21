@@ -4,7 +4,7 @@ export const PULSAR_TEAM_MCP_SERVERS = [
     scope: 'admin',
     label: 'Admin',
     icon: '⚙️',
-    description: 'Configure agents, boards, projects, workflows and shares.',
+    description: 'Create tasks and configure agents, boards, projects, workflows and shares.',
   },
   {
     scope: 'management',

@@ -51,6 +51,7 @@ import { applyColumnRenamesToBoardTasks } from '../workflow/renameBoardColumns.j
 import { exportProjectConfig, importProjectConfig } from '../projectTransfer.js';
 import { jsonOk, jsonError } from '../mcpResponses.js';
 import { createMcpHttpHandler } from '../mcpHttpHandler.js';
+import { registerCreateTask } from './taskInsertion.js';
 import { errorMessage } from '../../lib/errors.js';
 import {
   notFound,
@@ -125,6 +126,8 @@ export function createAdminMcpServer(
   actor: McpActor
 ) {
   const server = new McpServer({ name: 'PulsarTeam Admin', version: '1.0.0' });
+
+  registerCreateTask(server, agentManager, actor, 'admin');
 
   // ── Agents ──────────────────────────────────────────────────────────────
 

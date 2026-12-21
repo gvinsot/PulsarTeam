@@ -1,7 +1,8 @@
 // ── Creating a task on a board, for every key-authenticated surface ─────────
 //
-// Four doors lead here and they must not drift apart:
+// Keep task creation consistent across these endpoints:
 //
+//   • `create_task` on /api/mcp/admin       — the board is a tool argument
 //   • `create_task` on /api/mcp/management  — the board is a tool argument
 //   • `create_task` on /api/mcp/insert      — the board comes from the key
 //   • `POST /api/insert/tasks`              — the board comes from the key
@@ -13,9 +14,10 @@
 // the same shape (services/apiDocs.ts), so what the docs promise is what the
 // endpoints accept.
 //
-// Authorization is NOT decided here: every caller hands in a board it already
-// resolved at 'edit' level through actorScope.ts / middleware/apiKeyAuth.ts.
+// Every caller of createBoardTask must first resolve the board at 'edit'
+// level through actorScope.ts or middleware/apiKeyAuth.ts.
 
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getProjectById } from '../database.js';
 import { resolveWorkflowStatus } from '../workflow/columnIds.js';
@@ -23,7 +25,8 @@ import { normalizeRepoFullName, normalizeStoragePath } from '../taskRepos.js';
 import type { AgentManager } from '../agentManager/index.js';
 import { taskEditShape } from './schemas.js';
 import { editTaskMetadata, taskView } from './taskOperations.js';
-import type { McpActor, McpRecord } from './actorScope.js';
+import { notFound, scopedBoard, type McpActor, type McpRecord } from './actorScope.js';
+import { jsonError, jsonOk } from '../mcpResponses.js';
 import { errorMessage } from '../../lib/errors.js';
 import { inspectExternalFields, type SecurityFlag } from '../../lib/taskTrust.js';
 
@@ -60,7 +63,7 @@ export type CreateTaskFields = z.infer<typeof createTaskFieldsSchema>;
 export interface TaskInsertSource {
   /** `website`: the public contact form, which inserts with a server-held key. */
   type: 'mcp' | 'api' | 'website';
-  scope: 'management' | 'insert';
+  scope: 'admin' | 'management' | 'insert';
   apiKeyId?: string;
   /** Shown on the card's source badge for a `website` task. */
   name?: string;
@@ -102,6 +105,42 @@ export function resolveBoardStatus(
       .map((c: McpRecord) => c.id)
       .join(', ')}`,
   };
+}
+
+/** Admin and Management both accept a caller-selected board. Insert binds it to the key. */
+export function registerCreateTask(
+  server: McpServer,
+  agentManager: AgentManager,
+  actor: McpActor,
+  scope: 'admin' | 'management'
+) {
+  server.tool(
+    'create_task',
+    'Create an unassigned task on a board you can edit. Use list_boards to discover board_id. To assign it later, use delegate_task in PulsarTeam Management.',
+    {
+      board_id: z.string().describe('REQUIRED. Board UUID — see list_boards.'),
+      ...createTaskFieldsShape,
+      project: z
+        .string()
+        .max(200)
+        .optional()
+        .describe(
+          'Optional consistency check: must match the board project. The project is inherited from the board.'
+        ),
+    },
+    async ({ board_id, ...fields }) => {
+      // 'edit' on the board, i.e. the same level POST /api/tasks demands.
+      const board = await scopedBoard(actor, board_id, 'edit');
+      if (!board.ok) return board.error ?? notFound('Board');
+
+      const created = await createBoardTask(agentManager, actor, board.value, fields, {
+        type: 'mcp',
+        scope,
+      });
+      if (!created.ok) return jsonError(created.error || 'Failed to create task.');
+      return jsonOk({ success: true, task: created.task });
+    }
+  );
 }
 
 export interface CreateBoardTaskOptions {
@@ -209,8 +248,8 @@ export async function createBoardTask(
     const resolution = resolveBoardStatus(statusBoard, status);
     if (resolution.error) return { ok: false, kind: 'invalid', error: resolution.error };
     resolvedStatus = resolution.status;
-  } else if (!status && allowed) {
-    resolvedStatus = allowed[0].id;
+  } else if (!status) {
+    resolvedStatus = statusBoard.workflow?.columns?.[0]?.id;
   }
 
   // Board-level (no owner agent), exactly like the REST create: an API key is

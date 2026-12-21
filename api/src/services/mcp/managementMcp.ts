@@ -48,7 +48,7 @@ import {
 import type { AgentManager } from '../agentManager/index.js';
 import { registerTaskOperations, taskView, editTaskMetadata } from './taskOperations.js';
 import { taskEditShape } from './schemas.js';
-import { createBoardTask, createTaskFieldsShape } from './taskInsertion.js';
+import { registerCreateTask } from './taskInsertion.js';
 import { errorMessage } from '../../lib/errors.js';
 
 export function createManagementMcpServer(agentManager: AgentManager, actor: McpActor) {
@@ -124,33 +124,7 @@ export function createManagementMcpServer(agentManager: AgentManager, actor: Mcp
   );
 
   // ── create_task ─────────────────────────────────────────────────────────
-  server.tool(
-    'create_task',
-    'Create a task on a board you can edit. board_id is mandatory — use list_boards to discover it. The task is created unassigned; use delegate_task to give it to an agent.',
-    {
-      board_id: z.string().describe('REQUIRED. Board UUID — see list_boards.'),
-      ...createTaskFieldsShape,
-      project: z
-        .string()
-        .max(200)
-        .optional()
-        .describe(
-          'Optional consistency check: must match the board project. The project is inherited from the board.'
-        ),
-    },
-    async ({ board_id, ...fields }) => {
-      // 'edit' on the board, i.e. the same level POST /api/tasks demands.
-      const board = await scopedBoard(actor, board_id, 'edit');
-      if (!board.ok) return board.error!;
-
-      const created = await createBoardTask(agentManager, actor, board.value, fields, {
-        type: 'mcp',
-        scope: 'management',
-      });
-      if (!created.ok) return jsonError(created.error || 'Failed to create task.');
-      return jsonOk({ success: true, task: created.task });
-    }
-  );
+  registerCreateTask(server, agentManager, actor, 'management');
 
   // ── delegate_task ───────────────────────────────────────────────────────
   server.tool(

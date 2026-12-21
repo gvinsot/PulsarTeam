@@ -72,18 +72,20 @@ DEPLOY: deploy_stack with repo_name, ssh_url and version, track with get_action_
   {
     id: 'skill-pulsar-team-admin',
     name: 'PulsarTeam Admin',
-    description: 'Configure agents, boards, projects, workflows and shares via PulsarTeam Admin',
+    description: 'Create tasks and configure agents, boards, projects, workflows and shares',
     category: 'general',
     icon: '⚙️',
     builtin: true,
     mcpServerIds: ['mcp-pulsar-team-admin'],
     instructions: `Use native mcp_call with server "PulsarTeam Admin" and the tool names and schemas listed in the MCP Tools section.
 
-This plugin uses /api/mcp/admin. Connect an admin-scoped API key on the agent or its board. The key scope selects tools; the owner's live role and resource permissions still determine access.
+This plugin uses /api/mcp/admin. Connect it on the agent or its board. The connected user's live role and resource permissions determine access.
+
+To create an unassigned task, use list_boards to find the board, then call create_task with board_id and task. You need edit access. Optional status accepts a column label or id and defaults to the first column. Use PulsarTeam Management to delegate, run or update tasks.
 
 Use list_boards, list_projects, list_plugins, list_mcp_servers and list_agent_skills to discover resources. Read get_agent or get_board before modifying configuration. Agent tools create, update, delete and attach tools; project and board tools configure projects, boards, workflows and shares. list_users requires the actual admin role.
 
-Preserve omitted secrets and configuration fields. set_board_workflow takes the full columns list; omitting transitions preserves them, while [] removes them. Use the Management plugin for task operations.`,
+Preserve omitted secrets and configuration fields. set_board_workflow takes the full columns list; omitting transitions preserves them, while [] removes them.`,
   },
   {
     // Preserve the former plugin ID so existing agent/board assignments survive.
