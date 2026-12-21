@@ -7,6 +7,7 @@
 // (URL-doc refresh, plugin MCP-id collection). See the call sites for the
 // deliberate per-surface differences these helpers must NOT erase.
 
+import { BASIC_TOOLS_CLI_INSTRUCTIONS, BASIC_TOOLS_INSTRUCTIONS } from '../../data/skills.js';
 import { listingTaskText } from '../../lib/taskTrust.js';
 import type { TaskPlanItem, TaskPlanStatus } from './taskPlan.js';
 
@@ -65,11 +66,12 @@ export function ragDocBlock(doc: RagDocLike, requireUrl: boolean): string {
 
 /** Active Plugins block from already-resolved plugins. MCP-id collection (chat
  * only) stays in the caller — this renders just the human-readable guidance.
+ * `cli` selects the CLI-runner wording (see pluginInstructions).
  * Returns '' when there are no resolved plugins. */
-export function pluginsSection(resolvedPlugins: any[]): string {
+export function pluginsSection(resolvedPlugins: PluginLike[], cli = false): string {
   if (!Array.isArray(resolvedPlugins) || resolvedPlugins.length === 0) return '';
   let out = '\n\n--- Active Plugins ---\n';
-  for (const plugin of resolvedPlugins) out += pluginBlock(plugin);
+  for (const plugin of resolvedPlugins) out += pluginBlock(plugin, cli);
   return out;
 }
 
@@ -81,8 +83,45 @@ export interface PluginLike {
 }
 
 /** The text one plugin contributes to pluginsSection (size accounting). */
-export function pluginBlock(plugin: PluginLike): string {
-  return `\n[${plugin.name}]:\n${plugin.instructions}\n`;
+export function pluginBlock(plugin: PluginLike, cli = false): string {
+  return `\n[${plugin.name}]:\n${pluginInstructions(plugin, cli)}\n`;
+}
+
+// `mcp_call (server: X; tool: Y; arguments: {…})`, the sandbox example syntax
+// used throughout data/skills.ts. Arguments are flat JSON objects there.
+const MCP_CALL_EXAMPLE =
+  /\bmcp_call \(server: "?([^;"]+?)"?; tool: ([\w.-]+); arguments: (\{[^{}]*\})\)/g;
+
+/**
+ * Plugin instructions as a given runner should read them.
+ *
+ * Plugin texts are written for the sandbox runner, whose native tools are
+ * read_file / edit_file / write_file / run_command and mcp_call. A CLI runner
+ * (Claude Code, Codex, OpenCode…) has none of these: it uses its own file and
+ * shell tools and reaches MCP servers through the Pulsar Gateway's
+ * call_mcp_tool. Rendering the sandbox names there made agents look for tools
+ * that do not exist. For CLI runners:
+ *  - the unmodified built-in Basic Tools rules are swapped for their CLI
+ *    variant (an admin-edited text is kept as written);
+ *  - `mcp_call` is renamed to `call_mcp_tool`, and its example syntax is
+ *    rewritten to the gateway's `{ server, tool, args }` shape.
+ * MCP tool names that happen to read like sandbox tools (OneDrive's or Code
+ * Index's read_file…) are left alone. The sandbox wording is never changed.
+ */
+export function pluginInstructions(plugin: PluginLike, cli = false): string {
+  const text = plugin.instructions ?? '';
+  if (!cli) return text;
+  if (plugin.id === 'skill-basic-tools' && text === BASIC_TOOLS_INSTRUCTIONS) {
+    return BASIC_TOOLS_CLI_INSTRUCTIONS;
+  }
+  return text
+    .replace(
+      MCP_CALL_EXAMPLE,
+      (_m, server: string, tool: string, args: string) =>
+        `call_mcp_tool({ server: "${server}", tool: "${tool}", args: ${args} })`
+    )
+    .replace(/\bnative mcp_call\b/g, 'call_mcp_tool')
+    .replace(/\bmcp_call\b/g, 'call_mcp_tool');
 }
 
 /** Agent Credentials block. Returns '' when there are none. */

@@ -250,11 +250,14 @@ export function taskContentForPrompt(
  * delimited block, newest last, so the model can tell the description of the
  * work from the discussion about it. Empty string when there are no comments.
  * Only the most recent `maxComments` are included, each truncated to `maxLen`.
+ * A cut is marked with the number of characters left out: an agent's analysis
+ * often ends with its conclusions, and a silent "…" made the next agent act on
+ * the first half believing it had read everything.
  */
 export function commentsForPrompt(
   comments: TaskComment[] | null | undefined,
   external = false,
-  { maxComments = 20, maxLen = 2000 }: { maxComments?: number; maxLen?: number } = {}
+  { maxComments = 20, maxLen = 4000 }: { maxComments?: number; maxLen?: number } = {}
 ): string {
   const list = normalizeComments(comments);
   if (!list.length) return '';
@@ -262,7 +265,10 @@ export function commentsForPrompt(
   const omitted = list.length - recent.length;
   const body = recent
     .map(c => {
-      const t = c.text.length > maxLen ? `${c.text.slice(0, maxLen)}…` : c.text;
+      const t =
+        c.text.length > maxLen
+          ? `${c.text.slice(0, maxLen)}… [comment truncated, ${c.text.length - maxLen} more characters]`
+          : c.text;
       return `[${String(c.at || '')
         .slice(0, 16)
         .replace('T', ' ')}] ${c.author} (${c.authorType}):\n${t}`;

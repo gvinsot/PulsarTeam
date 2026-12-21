@@ -1275,7 +1275,7 @@ export const chatMethods = {
       `Your name is "${agent.name}".${agent.role ? ` Your role: ${agent.role}.` : ''}\n\nToday's date is ${todayStr}.\n\n${agent.instructions || 'You are a helpful AI assistant.'}`
     );
 
-    const skills = await skillPrompt(agent, this.skillManager);
+    const skills = await skillPrompt(agent, this.skillManager, true);
     // PulsarTeam tools — every CLI runner gets exactly ONE MCP server, the
     // Pulsar Gateway. Its task tools are always present; everything else
     // (plugins on you or your board, which can be added at any time) is reached
@@ -1287,7 +1287,7 @@ export const chatMethods = {
         (skills.lazy
           ? 'Use load_skill for assigned skills, list_mcps for additional tools. '
           : 'Discover MCP tools with list_mcps. ') +
-        'Use list_mcps({ server, tool }) for a schema. Invoke via Pulsar Gateway call_mcp_tool({ server, tool, args }) (mcp_call in plugins).\n' +
+        'Use list_mcps({ server, tool }) for a schema. Invoke via Pulsar Gateway call_mcp_tool({ server, tool, args }).\n' +
         'Move your current task with native update_task({ status, comment }) (task_id auto-detected). To finish, commit and push changes first, then move the task with a summary.'
     );
 
@@ -1353,9 +1353,9 @@ export const chatMethods = {
       prompt.add(
         'plugins',
         'Active Plugins',
-        pluginsSection(resolvedPlugins),
+        pluginsSection(resolvedPlugins, true),
         resolvedPlugins.map((plugin: PluginLike) =>
-          promptItem(plugin.name, pluginBlock(plugin), 'agent')
+          promptItem(plugin.name, pluginBlock(plugin, true), 'agent')
         )
       );
     }

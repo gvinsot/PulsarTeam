@@ -266,14 +266,14 @@ function buildDecisionToolContract(task: Task, instructions: string, columns: Wo
       ? `\nThe next column after "${task.status}" is "${nextColumn.id}".`
       : '';
   const exampleStatus = mentionsNextColumn && nextColumn ? nextColumn.id : '<target-status>';
-  const example = `update_task with { "task_id": "${task.id}", "status": "${exampleStatus}", "comment": "Moved to ${exampleStatus}" }`;
+  const example = `{ "task_id": "${task.id}", "status": "${exampleStatus}", "comment": "<short summary of what you did>" }`;
 
   return `
 Decision contract:
 - You MUST make the workflow decision by calling the task-update tool; a prose-only answer does not move the task and will be treated as no decision.
 - The exact task ID is already provided above. Do not call ${listTasksTool} or ${listMyTasksTool} just to find this task.
 - If the requested action is only to move the card or "do nothing", do not read files, write files, or commit. Move the task directly.
-- Use this format on its own line:
+- Call the update_task tool with arguments like these (a real tool call, never text in your reply):
 
 ${example}${targetHint}
 

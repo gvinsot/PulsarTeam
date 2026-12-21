@@ -1,6 +1,30 @@
 export const NATIVE_TOOL_RULES =
   'Use native tools with real arguments for every action. Check each result and never write tool calls in chat. Use read_file before changing any existing file.';
 
+/** Basic Tools rules for the sandbox runner, whose tools are read_file,
+ * edit_file, write_file and run_command. */
+export const BASIC_TOOLS_INSTRUCTIONS = `## WORKING RULES
+- For all code exploration, load skill-code-index if listed under Available Skills.
+- ${NATIVE_TOOL_RULES}
+- Change existing files with edit_file (old_string exact and unique); write_file only creates or fully rewrites a file. Follow the existing style.
+- Verify with run_command (tests, build), then commit and push with Git through run_command, agent name in the message; rebase and retry if the push is rejected. Commits link to the active task automatically.
+- Large non-text documents (.docx, .pptx, .xlsx, .odt, .epub, .html, .rtf…): convert them to Markdown with pandoc through run_command, then read the result.
+- Never claim a change a tool did not confirm. Keep going until the task is genuinely done.
+- Finish with update_task: final column plus a useful summary. For a question task, the full answer goes in the comment.`;
+
+/** Basic Tools rules for CLI runners (Claude Code, Codex, OpenCode…). Each CLI
+ * names its own file and shell tools (Read/Edit/Bash, apply_patch, shell…), so
+ * these rules describe actions, not sandbox tool names. Finishing a task is
+ * already covered by the runner's "PulsarTeam Tools" section; only the
+ * question-task rule is kept here. See promptSections.ts pluginInstructions. */
+export const BASIC_TOOLS_CLI_INSTRUCTIONS = `## WORKING RULES
+- For all code exploration, load skill-code-index if listed under Available Skills.
+- Read a file before changing it. Prefer targeted edits over full rewrites and follow the existing style.
+- Verify with the project's tests and build, then commit and push with Git, agent name in the message; rebase and retry if the push is rejected. Commits link to the active task automatically.
+- Large non-text documents (.docx, .pptx, .xlsx, .odt, .epub, .html, .rtf…): convert them to Markdown with pandoc, then read the result.
+- Never claim a change a tool did not confirm. Keep going until the task is genuinely done.
+- For a question task, put the full answer in the update_task comment.`;
+
 export const BUILTIN_SKILLS = [
   {
     id: 'skill-swarm-reader',
@@ -60,14 +84,7 @@ DEPLOY: deploy_stack with repo_name, ssh_url and version, track with get_action_
     category: 'general',
     icon: '🔧',
     builtin: true,
-    instructions: `## WORKING RULES
-- For all code exploration, load skill-code-index if listed under Available Skills.
-- ${NATIVE_TOOL_RULES}
-- Change existing files with edit_file (old_string exact and unique); write_file only creates or fully rewrites a file. Follow the existing style.
-- Verify with run_command (tests, build), then commit and push with Git through run_command, agent name in the message; rebase and retry if the push is rejected. Commits link to the active task automatically.
-- Large non-text documents (.docx, .pptx, .xlsx, .odt, .epub, .html, .rtf…): convert them to Markdown with pandoc through run_command, then read the result.
-- Never claim a change a tool did not confirm. Keep going until the task is genuinely done.
-- Finish with update_task: final column plus a useful summary. For a question task, the full answer goes in the comment.`,
+    instructions: BASIC_TOOLS_INSTRUCTIONS,
   },
   {
     id: 'skill-pulsar-team-admin',

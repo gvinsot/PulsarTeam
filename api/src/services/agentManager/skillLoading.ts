@@ -92,7 +92,9 @@ function loadedSkillsHint(skills: Skill[], loaded: string[]): string {
   return `\n\nSkills already loaded in this task: ${ids.join(', ')} (reload with load_skill if needed).`;
 }
 
-export async function skillPrompt(agent: SkillAgent, catalogue?: Catalogue) {
+/** `cli` renders plugin instructions for a CLI runner (promptSections.ts
+ * pluginInstructions); the sandbox wording is the default. */
+export async function skillPrompt(agent: SkillAgent, catalogue?: Catalogue, cli = false) {
   const { ids, auth, lazy, boardIds } = await skillAccess(agent);
   const agentIds = new Set(agent.skills || []);
   // Where an assigned plugin comes from, for the prompt size breakdown.
@@ -123,13 +125,13 @@ export async function skillPrompt(agent: SkillAgent, catalogue?: Catalogue) {
       : [];
   return {
     lazy,
-    instructions: pluginsSection(full),
+    instructions: pluginsSection(full, cli),
     /** Stable across turns: belongs before the prompt-cache boundary. */
     catalogue: availableSkills(deferred),
     /** Changes as skills are loaded during a task: belongs after the boundary. */
     loadedHint: loadedSkillsHint(deferred, loaded || []),
     /** Size of each part of `instructions` / `catalogue` (promptBreakdown.ts). */
-    pluginItems: full.map(p => promptItem(p.name, pluginBlock(p), origin(p.id))),
+    pluginItems: full.map(p => promptItem(p.name, pluginBlock(p, cli), origin(p.id))),
     catalogueItems: deferred.map(p =>
       promptItem(p.name || p.id, `${availableSkillLine(p)}\n`, origin(p.id))
     ),
@@ -257,7 +259,7 @@ export async function loadSkill(
   // Keep only identifiers. History contains the result, never promote it into
   // the system prompt or cache an account-specific MCP inventory on the agent.
   rememberSkill(agent, taskId, id);
-  return pluginsSection([plugin]) + tools;
+  return pluginsSection([plugin], cli) + tools;
 }
 
 function rememberSkill(agent: SkillAgent, taskId: string | null, id: string) {
@@ -302,7 +304,7 @@ export async function gateDeferredSkill(
     `Skill ${names} was not loaded, so this call was NOT executed. ` +
     `Read the skill below, then repeat the call if it complies with its rules ` +
     `(next time, call load_skill first).` +
-    pluginsSection(missing) +
+    pluginsSection(missing, cli) +
     signatures
   );
 }

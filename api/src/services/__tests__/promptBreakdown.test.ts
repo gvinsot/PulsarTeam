@@ -330,16 +330,18 @@ test('Basic Tools directs chat and CLI agents to load Code Index before explorin
   agent.skillLoading = 'lazy';
   agent.skills = ['skill-basic-tools', 'skill-code-index'];
   manager.skillManager.getById = (id: string) => BUILTIN_SKILLS.find(skill => skill.id === id);
-  for (const text of [
-    await manager._buildSystemPrompt(agent, agent.id, 0),
-    await manager.buildRunnerInstructions(agent.id),
-  ]) {
+  const chat = await manager._buildSystemPrompt(agent, agent.id, 0);
+  const cli = await manager.buildRunnerInstructions(agent.id);
+  for (const text of [chat, cli]) {
     assert.match(text, /For all code exploration, load skill-code-index/);
     assert.match(text, /^- skill-code-index — /m);
     assert.doesNotMatch(text, /Code Index MCP server is available|--- Tool Use ---|ensure_indexed/);
-    assert.equal(text.match(/Use native tools/g)?.length, 1);
-    assert.equal(text.match(/Use read_file before/g)?.length, 1);
   }
+  // Sandbox tool names only reach the sandbox; a CLI has its own tools.
+  assert.equal(chat.match(/Use native tools/g)?.length, 1);
+  assert.equal(chat.match(/Use read_file before/g)?.length, 1);
+  assert.doesNotMatch(cli, /\b(read_file|edit_file|write_file|run_command|mcp_call)\b/);
+  assert.match(cli, /Read a file before changing it/);
 });
 
 test('the runner instructions breakdown matches the instructions', async () => {

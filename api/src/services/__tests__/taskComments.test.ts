@@ -111,6 +111,21 @@ test('commentsForPrompt keeps only the most recent comments', () => {
   assert.match(out, /\nc24/);
 });
 
+test('commentsForPrompt marks a truncated comment with what was left out', () => {
+  const text = 'a'.repeat(4000) + 'CONCLUSION';
+  const out = commentsForPrompt([
+    { id: '1', author: 'a', authorType: 'agent', text, at: '2026-01-01T00:00:00Z' },
+  ]);
+  assert.match(out, /a… \[comment truncated, 10 more characters\]/);
+  assert.doesNotMatch(out, /CONCLUSION/);
+  // A long analysis (well over the former 2000-char cut) arrives whole.
+  const whole = commentsForPrompt([
+    { id: '2', author: 'a', authorType: 'agent', text: 'b'.repeat(3000) + 'END', at: 'x' },
+  ]);
+  assert.match(whole, /bEND/);
+  assert.doesNotMatch(whole, /truncated/);
+});
+
 test('listingTaskComments withholds comments of external tasks', () => {
   const comments = [{ id: '1', author: 'a', authorType: 'user', text: 't', at: 'x' }];
   assert.deepEqual(listingTaskComments({ comments } as any), comments);
