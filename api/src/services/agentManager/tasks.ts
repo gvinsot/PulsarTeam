@@ -94,7 +94,7 @@ import {
   noteCliActivity,
   noteCliPromptInjected,
 } from './cliActivity.js';
-import { checkBoardAccess } from '../../middleware/authz.js';
+import { canEditTask } from '../../lib/taskAccess.js';
 import { checkAgentAccess, type AgentAccessSubject } from '../../lib/agentAccess.js';
 import type { SessionClaims } from '../../middleware/session.js';
 import { expireDeployPauseIfDue, isDeployPaused } from '../deployPause.js';
@@ -106,17 +106,7 @@ async function requireTaskExecutionAccess(
   task: Task,
   user: SessionClaims
 ): Promise<void> {
-  if (!user?.userId) throw new Error('Access denied');
-  if (task.boardId) {
-    const access = await checkBoardAccess(task.boardId, user.userId, user.role, 'edit');
-    if (!access.ok) throw new Error('Access denied');
-    return;
-  }
-  // Legacy board-less tasks are scoped to their actual owning agent, never
-  // to the agentId supplied by the client. Orphaned tasks are admin-only.
-  if (user.role === 'admin') return;
-  const owner = task.agentId ? agents.get(task.agentId) : undefined;
-  if (!(await checkAgentAccess(owner, user, 'edit')).ok) throw new Error('Access denied');
+  if (!(await canEditTask(agents, task, user))) throw new Error('Access denied');
 }
 
 export async function bindAgentRunner(manager: any, agent: any): Promise<void> {

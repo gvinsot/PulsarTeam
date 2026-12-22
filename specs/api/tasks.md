@@ -9,8 +9,8 @@ Source: `api/src/routes/tasks.ts`. All routes require JWT. Per-agent task manage
 ### GET `/api/tasks`
 List tasks the caller can see. Scoped to boards the user owns or has been shared.
 - **Query**: any of `board_id`, `agent_id`, `status`, `project`, `repo_full_name`.
-- **Response 200**: `Task[]` with joined `agentName` and `assigneeName`.
-- **Never returns recurring rules** (`is_template`) — see §4.
+- The default list includes agent and assignee names, `humanViewedAt`, `reasoningEffort`, `trustLevel`, `securityFlags` and `storageChanges`. Use `include=history` for the history or `view=summary` to omit both history and commits.
+- **Never returns recurring rules** (`is_template`) — see §3.
 
 ### GET `/api/tasks/:id/history`
 Modification history of a task (each entry shows previous → next values, author, timestamp).
@@ -37,27 +37,26 @@ Fetch the diff of a commit linked to the task, via the board's GitHub plugin OAu
 
 ### GET `/api/tasks/project-stats`
 Per-project task stats aggregated across the user's boards.
-- **Query**: `days?` (default 30).
-- **Response 200**: `[{ project, total, done, active, waiting, bugs, features, dailyCreated, dailyCompleted }]`.
+- The optional `days` parameter defaults to 30. The window includes today and the preceding 1–90 days.
+- The response is `{ projects: [{ id, name, total, done, active, waiting, bugs, features, completion, daily }] }`. Each day with activity has a `{ date, created, completed }` entry in chronological order, using the database calendar.
 
 ### GET `/api/tasks/stats`
-Compact task stats: total, active, deleted, 30-day deletion rate.
+Returns `{ total, active, deleted, deletionRate30d }` for visible tasks excluding recurring rules. The rate is the percentage of all tasks deleted in the last 30 days.
 
 ---
 
 ## 2. Mutation
 
 ### PUT `/api/tasks/reorder`
-Bulk-reorder tasks in a column.
-- **Auth**: JWT + board edit.
-- **Body**: `{ boardId, status, tasks: [{ id, position }] }`.
-- **Side effects**: updates positions in DB and in-memory state.
+Send `{ orderedIds: string[] }` with 1–2000 distinct task UUIDs in the desired order. Every card requires edit access through its board or, for a board-less card, its owning agent. Only admins can reorder orphans.
+
+The API writes zero-based positions atomically and returns `{ ok: true, count }`. Invalid or duplicate IDs return 400, denied access returns 403, and missing, deleted or template rows return 404. A change to the board, owner or eligibility between the lookup and the write returns 409. No positions change on these errors.
 
 ### PUT `/api/tasks/:id`
 Update any subset of: `title, description, column, agentId, type, priority, dueDate, boardId, position, isManual, recurrence`.
 - **Auth**: JWT + task access (board-scoped).
 - **Side effects**: writes a row to the task audit log; triggers any workflow transition action attached to the new column.
-- `recurrence` is **not** stored on the task: `{ enabled: true, … }` creates (or edits) the recurring rule this card belongs to and links the card as its run #1; `{ enabled: false }` deletes the rule and keeps the runs. See §4.
+- After field validation, `recurrence` updates a separate rule. Enabling it creates a rule and links the card as its first run, or edits the existing rule. Disabling it deletes the rule and keeps the runs. See §3.
 
 ### POST `/api/tasks/bulk-move`
 Move many tasks at once between boards/columns.

@@ -27,7 +27,11 @@ export const taskPlacementSchema = z.object({
 const optionalString = (max: number) => z.string().max(max).optional().nullable();
 
 export const reorderTasksSchema = z.object({
-  orderedIds: z.array(z.string().uuid()).min(1).max(2000),
+  orderedIds: z
+    .array(z.string().uuid().toLowerCase())
+    .min(1)
+    .max(2000)
+    .refine(ids => new Set(ids).size === ids.length, 'Duplicate task id'),
 });
 
 // PUT /tasks/:id — task updates are partial; only fields present are applied.

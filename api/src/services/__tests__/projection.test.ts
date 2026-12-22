@@ -7,7 +7,7 @@ import {
   projectionIncludesField,
 } from '../../lib/projection.js';
 import { parseAgentProjection } from '../agentManager/projection.js';
-import { parseTaskProjection } from '../taskProjection.js';
+import { parseTaskProjection, taskSelectColumns } from '../taskProjection.js';
 
 const presets = {
   list: { omit: ['history', 'conversationHistory'] },
@@ -114,4 +114,23 @@ test('task list preset excludes history but keeps commit metadata', () => {
     projectionIncludesField(parseTaskProjection({ include: 'history' }, 'list'), 'history'),
     true
   );
+});
+
+test('task list loads approval, view, effort and storage state, skipping excluded JSON columns', () => {
+  const list = taskSelectColumns(parseTaskProjection({}, 'list'));
+  for (const column of [
+    'trust_level',
+    'security_flags',
+    'human_viewed_at',
+    'reasoning_effort',
+    'storage_changes',
+  ]) {
+    assert.ok(list.includes(`t.${column}`), column);
+  }
+  assert.doesNotMatch(list, /t\.(history|commit_run)\b/);
+  const detail = taskSelectColumns(parseTaskProjection({ include: 'history' }, 'list'));
+  assert.match(detail, /t\.history/);
+  const narrow = taskSelectColumns(parseTaskProjection({ fields: 'title,storageChanges' }));
+  assert.match(narrow, /t\.storage_changes/);
+  assert.doesNotMatch(narrow, /t\.(history|comments|commits|security_flags)\b/);
 });

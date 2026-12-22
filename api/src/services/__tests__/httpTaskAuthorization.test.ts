@@ -26,15 +26,15 @@ const { rows, exports: taskDb } = makeTaskDbFake();
 const boards = new Map<string, { id: string; user_id: string }>();
 const shares = new Map<string, { permission: string }>();
 let failBoardLookup = false;
+let repoGrantor: string | null = null;
+let pool: { query: (sql: string, params: unknown[]) => Promise<unknown> } | null = null;
 
 mock.module('../database.js', {
   namedExports: {
     ...realDb,
     ...taskDb,
-    // Pool-less: auditLog and the `deleted_by` write both no-op, which keeps
-    // these tests about the guard rather than about SQL.
-    getPool: () => null,
-    getOAuthToken: () => null,
+    getPool: () => pool,
+    getOAuthToken: () => (repoGrantor ? { meta: { grantedBy: repoGrantor } } : null),
     getBoardById: async (id: string) => {
       if (failBoardLookup) throw new Error('Database unavailable');
       return boards.get(id) || null;
@@ -68,6 +68,7 @@ const manager = {
   agents: makeAgents(),
   getTask: (id: string) => taskDb.getTaskById(id),
   deleteTask,
+  setTaskRecurrence: mock.fn(),
   _isActiveTaskStatus: (status: string) => status === 'execute',
   _emit: mock.fn(),
   _checkAutoRefine: mock.fn(),
@@ -100,6 +101,9 @@ function seedTask(boardId: string | null = 'bob-board', agentId: string | null =
 }
 
 beforeEach(() => {
+  pool = null;
+  repoGrantor = null;
+  manager.setTaskRecurrence.mock.resetCalls();
   rows.clear();
   boards.clear();
   shares.clear();
@@ -351,4 +355,93 @@ test('task effort persists, survives unrelated edits, clears, and obeys tenant g
   assert.equal((await harness().put('/task', { reasoningEffort: 'invalid' })).status, 400);
   seedTask('bob-board', null);
   assert.equal((await harness().put('/task', { reasoningEffort: 'high' })).status, 403);
+});
+
+test('a denied repo change cannot create or remove a recurring rule', async () => {
+  seedTask('alice-board', null);
+  repoGrantor = 'bob';
+  for (const enabled of [true, false]) {
+    const response = await harness().put('/task', {
+      repoFullName: 'org/project',
+      recurrence: { enabled },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(manager.setTaskRecurrence.mock.callCount(), 0);
+  }
+  repoGrantor = 'alice';
+  const accepted = await harness().put('/task', {
+    repoFullName: 'org/project',
+    recurrence: { enabled: true },
+  });
+  assert.equal(accepted.status, 200);
+  assert.equal(manager.setTaskRecurrence.mock.callCount(), 1);
+});
+
+const first = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const second = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const orderedIds = [second, first];
+
+function orderPool(
+  targets: { id: string; boardId: string | null; agentId: string | null }[],
+  changed = false
+) {
+  const update = mock.fn(async (_params: unknown[]) => ({
+    rowCount: changed ? 0 : targets.length,
+  }));
+  pool = {
+    query: async (sql, params) => {
+      if (sql.includes('UPDATE tasks')) return update(params);
+      assert.deepEqual(params, [orderedIds]);
+      assert.match(sql, /deleted_at IS NULL AND t.is_template IS NOT TRUE/);
+      return { rows: targets };
+    },
+  };
+  return update;
+}
+
+test('reorder checks every board and board-less owner before writing anything', async () => {
+  shares.set('bob-board:alice', { permission: 'read' });
+  for (const scope of [
+    { boardId: 'bob-board', agentId: 'alice-agent' },
+    { boardId: null, agentId: 'legacy-agent' },
+    { boardId: null, agentId: 'bob-agent' },
+    { boardId: null, agentId: null },
+  ]) {
+    const update = orderPool([
+      { id: second, boardId: 'alice-board', agentId: null },
+      { id: first, ...scope },
+    ]);
+    assert.equal((await harness().put('/reorder', { orderedIds })).status, 403);
+    assert.equal(update.mock.callCount(), 0);
+  }
+});
+
+test('reorder rejects missing cards and duplicate UUIDs even with different casing', async () => {
+  const update = orderPool([{ id: first, boardId: 'alice-board', agentId: null }]);
+  assert.equal((await harness().put('/reorder', { orderedIds })).status, 404);
+  assert.equal(
+    (await harness().put('/reorder', { orderedIds: [first, first.toUpperCase()] })).status,
+    400
+  );
+  assert.equal(update.mock.callCount(), 0);
+});
+
+test('reorder preserves client order and reports conflicts on a stale permission snapshot', async () => {
+  shares.set('bob-board:alice', { permission: 'edit' });
+  const targets = [
+    { id: second, boardId: null, agentId: 'alice-agent' },
+    { id: first, boardId: 'bob-board', agentId: null },
+  ];
+  const update = orderPool(targets);
+  const response = await harness().put('/reorder', { orderedIds });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, count: 2 });
+  assert.equal(update.mock.callCount(), 1);
+  assert.deepEqual(update.mock.calls[0].arguments[0], [
+    orderedIds,
+    [null, 'bob-board'],
+    ['alice-agent', null],
+  ]);
+  orderPool(targets, true);
+  assert.equal((await harness().put('/reorder', { orderedIds })).status, 409);
 });

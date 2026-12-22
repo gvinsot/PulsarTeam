@@ -3,7 +3,9 @@ import { errorMessage } from '../lib/errors.js';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { requireRole } from '../middleware/auth.js';
 import { checkBoardAccess } from '../middleware/authz.js';
-import { checkAgentAccess, isInternalServiceSession } from '../lib/agentAccess.js';
+import { isInternalServiceSession } from '../lib/agentAccess.js';
+import { canEditTask, type TaskScope } from '../lib/taskAccess.js';
+import { applyTaskOrder, getOrderTargets } from '../services/database/taskOrder.js';
 import {
   getPool,
   getBoardById,
@@ -42,8 +44,8 @@ import {
   TaskAttachmentLimitError,
 } from '../services/database/taskAttachments.js';
 import { guessMimeType } from '../services/mcpAttachments.js';
-import { projectObject, projectionIncludesField, type FieldProjection } from '../lib/projection.js';
-import { parseTaskProjection } from '../services/taskProjection.js';
+import { projectObject } from '../lib/projection.js';
+import { parseTaskProjection, taskSelectColumns } from '../services/taskProjection.js';
 import { getUserBoardIdSet } from '../lib/boardAccess.js';
 import { stopTaskExecution, resumeStoppedTask } from '../services/taskControl.js';
 import { isTaskRunning } from '../services/workflow/agentSelector.js';
@@ -104,103 +106,13 @@ router.get(
   })
 );
 
-const TASK_ROW_COLUMNS = [
-  'id',
-  'agent_id',
-  'text',
-  'title',
-  'status',
-  'board_id',
-  'assignee',
-  'task_type',
-  'priority',
-  'due_date',
-  'source',
-  'recurrence',
-  'commits',
-  'history',
-  'comments',
-  'error',
-  'error_from_status',
-  'execution_status',
-  'completed_action_idx',
-  'action_running',
-  'action_running_agent_id',
-  'action_running_mode',
-  'pending_on_enter',
-  'is_manual',
-  'is_template',
-  'template_id',
-  'occurrence_seq',
-  'position',
-  'environment',
-  'repo_provider',
-  'repo_full_name',
-  'secondary_repos',
-  'storage_provider',
-  'runner_node',
-  'runner_hardware',
-  'storage_path',
-  'deleted_at',
-  'deleted_by',
-  'created_at',
-  'updated_at',
-  'completed_at',
-  'started_at',
-] as const;
-
-function taskSelectColumns(projection: FieldProjection): string {
-  return TASK_ROW_COLUMNS.map(column => {
-    if (column === 'history' && !projectionIncludesField(projection, 'history')) {
-      return 'NULL::jsonb AS history';
-    }
-    if (column === 'commits' && !projectionIncludesField(projection, 'commits')) {
-      return 'NULL::jsonb AS commits';
-    }
-    return `t.${column}`;
-  }).join(',\n           ');
-}
-
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/**
- * Can the authenticated user act on this task?
- *
- * Same rule, in the same order, as `requireTaskExecutionAccess`
- * (services/agentManager/tasks.ts) on the websocket side and as
- * `checkAgentAccess` (lib/agentAccess.ts) — one policy, three call surfaces:
- *   1. Task on a board → that board decides, at 'edit'. The task's `agentId`
- *      never overrides it: a task living on another tenant's board is that
- *      tenant's, whoever the executing agent belongs to.
- *   2. Board-less task → its OWNING agent decides, via `checkAgentAccess`, so an
- *      agent whose `owner_id` is NULL (created before the column existed, or
- *      dropped back to NULL by the `ON DELETE SET NULL` in
- *      services/database/baseSchema.ts) is admin-only instead of readable and
- *      writable by every authenticated user.
- *   3. Neither board nor agent → admin only, like the socket path. Orphaned rows
- *      are no longer left open "so they stay deletable".
- *
- * Fail-closed throughout: a missing board, a revoked share or a DB error all
- * end in a denial, never in a grant.
- */
-async function requireTaskAccess(mgr: AgentManager, task: Task, user: SessionClaims) {
+async function requireTaskAccess(mgr: AgentManager, task: TaskScope, user: SessionClaims) {
   if (!user) return false;
-  // Admin (and the API's own internal service session, which carries no
-  // userId) short-circuit exactly as they do in checkAgentAccess.
+  // HTTP also accepts the API's own service session, which has no userId.
   if (user.role === 'admin' || isInternalServiceSession(user)) return true;
-  if (!user.userId) return false;
-
-  // 1. Board-scoped task: the board decides, at the mutating level.
-  if (task.boardId) {
-    const access = await checkBoardAccess(task.boardId, user.userId, user.role, 'edit');
-    return access.ok;
-  }
-
-  // 2/3. Board-less task: its actual owning agent decides; no agent → admin
-  // only, and admin already returned above.
-  const agent = task.agentId ? mgr.agents.get(task.agentId) : null;
-  if (!agent) return false;
-  return (await checkAgentAccess(agent, user, 'edit')).ok;
+  return canEditTask(mgr.agents, task, user);
 }
 
 /** Log an audit event for task operations */
@@ -295,7 +207,7 @@ async function stopTaskExecutor(mgr: AgentManager, task: Task, by: string) {
  * applyTaskMove; this owns the plain editable attributes only.
  *
  * Returns `{ ok: true, editedFields }` on success, or `{ ok: false, status,
- * error }` when an assignee validation fails so the caller can surface the HTTP
+ * error }` when a validation fails so the caller can surface the HTTP
  * error before anything is persisted.
  */
 async function applyTaskFieldEdits(
@@ -393,17 +305,6 @@ async function applyTaskFieldEdits(
     task.isManual = !!isManual;
     editedFields.push('isManual');
   }
-  if (recurrence !== undefined) {
-    // Recurrence is not a field of this row: enabling it mints a RULE and
-    // adopts this task as its first run, disabling it deletes that rule.
-    // setTaskRecurrence mutates `task` (templateId / occurrenceSeq) so the
-    // caller's save writes the linkage instead of reverting it.
-    const wasRecurring = !!task.templateId || !!task.isTemplate;
-    await mgr.setTaskRecurrence(task, recurrence);
-    const isRecurring = !!task.templateId || !!task.isTemplate;
-    if (wasRecurring !== isRecurring || (recurrence && recurrence.enabled))
-      editedFields.push('recurrence');
-  }
   if (repoFullName !== undefined) {
     const value = isValidRepoFullName(repoFullName) ? repoFullName : null;
     if (value !== (task.repoFullName || null)) {
@@ -446,6 +347,19 @@ async function applyTaskFieldEdits(
     task.position = position;
   }
 
+  // This is the only field edit that persists immediately. Finish all
+  // validation (including the repository grant) before changing a rule.
+  if (recurrence !== undefined) {
+    // Recurrence is not a field of this row: enabling it mints a RULE and
+    // adopts this task as its first run, disabling it deletes that rule.
+    // setTaskRecurrence mutates `task` (templateId / occurrenceSeq) so the
+    // caller's save writes the linkage instead of reverting it.
+    const wasRecurring = !!task.templateId || !!task.isTemplate;
+    await mgr.setTaskRecurrence(task, recurrence);
+    const isRecurring = !!task.templateId || !!task.isTemplate;
+    if (wasRecurring !== isRecurring || (recurrence && recurrence.enabled))
+      editedFields.push('recurrence');
+  }
   return { ok: true, editedFields };
 }
 
@@ -469,7 +383,7 @@ router.get(
     LEFT JOIN projects p ON b.project_id = p.id
     WHERE t.deleted_at IS NULL
       AND t.is_template IS NOT TRUE`;
-    const params: any[] = [];
+    const params: unknown[] = [];
 
     // Scope to user's accessible boards (admins see all)
     if (req.user.role !== 'admin') {
@@ -507,9 +421,9 @@ router.get(
     // Enrich with agent name
     const mgr = req.app.get('agentManager');
     const tasks = result.rows.map(row => {
-      const task: any = rowToTask(row);
-      const agent = mgr.agents.get(task.agentId);
-      task.agentName = agent?.name || null;
+      const mapped = rowToTask(row);
+      const agent = mgr.agents.get(mapped.agentId);
+      const task = Object.assign(mapped, { agentName: agent?.name || null });
       enrichAssignee(mgr, task);
       return projectObject(task, projection, ['id']);
     });
@@ -690,26 +604,25 @@ router.put(
 
     const mgr = req.app.get('agentManager');
 
-    // Verify user has access to at least the first task's board
-    if (req.user.role !== 'admin') {
-      const firstTask = await mgr.getTask(orderedIds[0]);
-      if (firstTask?.boardId) {
-        const access = await validateBoardAccess(firstTask.boardId, req.user.userId, req.user.role);
-        if (!access.ok) return res.status(access.status).json({ error: access.error });
-      }
+    const targets = await getOrderTargets(pool, orderedIds);
+    if (targets.length !== orderedIds.length) {
+      return res.status(404).json({ error: 'Task not found' });
     }
 
-    // Update all positions in a single atomic statement so a mid-flight
-    // failure can't leave the board half-reordered. The DB is the source of
-    // truth — no in-memory positions to mirror.
-    const positions = orderedIds.map((_, index) => index);
-    await pool.query(
-      `UPDATE tasks SET position = u.pos, updated_at = NOW()
-     FROM unnest($1::uuid[], $2::bigint[]) AS u(id, pos)
-     WHERE tasks.id = u.id`,
-      [orderedIds, positions]
-    );
+    // A column can span boards. Resolve each distinct permission once per request.
+    const checked = new Set<string>();
+    for (const task of targets) {
+      const scope = task.boardId ? `board:${task.boardId}` : `agent:${task.agentId}`;
+      if (checked.has(scope)) continue;
+      if (!(await requireTaskAccess(mgr, task, req.user))) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      checked.add(scope);
+    }
 
+    if (!(await applyTaskOrder(pool, targets))) {
+      return res.status(409).json({ error: 'Tasks changed during reorder' });
+    }
     res.json({ ok: true, count: orderedIds.length });
   })
 );
@@ -768,9 +681,10 @@ router.put(
       const currentBoardId = task.boardId || null;
       if (currentBoardId) {
         const currentBoard = await getBoardById(currentBoardId);
-        const cols = currentBoard?.workflow?.columns;
-        if (cols?.length && !cols.some((c: any) => c.id === column)) {
-          const validIds = cols.map((c: any) => c.id).join(', ');
+        const workflow: WorkflowConfig | undefined = currentBoard?.workflow;
+        const cols = workflow?.columns;
+        if (cols?.length && !cols.some(c => c.id === column)) {
+          const validIds = cols.map(c => c.id).join(', ');
           return res.status(400).json({
             error: `Invalid column "${column}" for board "${currentBoard?.name || currentBoardId}". Valid columns: ${validIds}`,
           });
@@ -1384,8 +1298,8 @@ router.get(
     // Scope counts and project names to resources visible to the caller.
     let boardFilter = '';
     let projectFilter = '';
-    let summaryParams: any[] = [];
-    let dailyParams: any[] = [days];
+    let summaryParams: unknown[] = [];
+    let dailyParams: unknown[] = [days];
     let daysParamIdx = 1;
     if (req.user.role !== 'admin') {
       const boardIds = await getUserBoardIdSet(req.user.userId);
@@ -1414,7 +1328,7 @@ router.get(
       COUNT(*) FILTER (WHERE t.task_type = 'feature')::int AS features
     FROM projects p
     LEFT JOIN boards b ON b.project_id = p.id
-    LEFT JOIN tasks t ON t.board_id = b.id AND t.deleted_at IS NULL AND t.is_template IS NOT TRUE${boardFilter ? ' AND ' + boardFilter.slice(5) : ''}
+    LEFT JOIN tasks t ON t.board_id = b.id AND t.deleted_at IS NULL AND t.is_template IS NOT TRUE${boardFilter}
     ${projectFilter}
     GROUP BY p.id, p.name
     ORDER BY p.name
@@ -1422,44 +1336,31 @@ router.get(
       summaryParams
     );
 
-    // 2. Daily created/completed counts per project (last N days)
-    const dailyResult = await pool.query(
+    // Each task contributes at most two events, even for the 90-day view.
+    // Format the day in the DB's calendar to avoid a timezone shift in JS.
+    type DailyCount = { date: string; created: number; completed: number };
+    const dailyResult = await pool.query<DailyCount & { project_id: string }>(
       `
-    SELECT project_id, day::date AS day, created, completed FROM (
-      SELECT b.project_id, d.day,
-        COUNT(*) FILTER (WHERE t.created_at::date = d.day)::int AS created,
-        COUNT(*) FILTER (WHERE t.completed_at::date = d.day)::int AS completed
+    SELECT b.project_id, to_char(event.day, 'YYYY-MM-DD') AS date,
+           COUNT(*) FILTER (WHERE event.created)::int AS created,
+           COUNT(*) FILTER (WHERE NOT event.created)::int AS completed
       FROM tasks t
       JOIN boards b ON t.board_id = b.id
-      CROSS JOIN generate_series(
-        (CURRENT_DATE - ($${daysParamIdx} || ' days')::interval)::date,
-        CURRENT_DATE,
-        '1 day'::interval
-      ) AS d(day)
-      WHERE t.deleted_at IS NULL AND t.is_template IS NOT TRUE AND b.project_id IS NOT NULL${boardFilter}
-        AND (t.created_at >= CURRENT_DATE - ($${daysParamIdx} || ' days')::interval
-             OR t.completed_at >= CURRENT_DATE - ($${daysParamIdx} || ' days')::interval)
-      GROUP BY b.project_id, d.day
-    ) sub
-    WHERE created > 0 OR completed > 0
-    ORDER BY project_id, day
+      CROSS JOIN LATERAL (VALUES (t.created_at::date, true), (t.completed_at::date, false))
+        AS event(day, created)
+     WHERE t.deleted_at IS NULL AND t.is_template IS NOT TRUE AND b.project_id IS NOT NULL${boardFilter}
+       AND (t.created_at >= CURRENT_DATE - $${daysParamIdx}::int
+            OR t.completed_at >= CURRENT_DATE - $${daysParamIdx}::int)
+       AND event.day BETWEEN CURRENT_DATE - $${daysParamIdx}::int AND CURRENT_DATE
+     GROUP BY b.project_id, event.day
+     ORDER BY b.project_id, event.day
   `,
       dailyParams
     );
 
-    const dailyByProject: Record<string, { date: string; created: number; completed: number }[]> =
-      {};
-    for (const row of dailyResult.rows) {
-      const key = row.project_id;
-      if (!dailyByProject[key]) dailyByProject[key] = [];
-      dailyByProject[key].push({
-        date:
-          row.day instanceof Date
-            ? row.day.toISOString().split('T')[0]
-            : String(row.day).split('T')[0],
-        created: row.created,
-        completed: row.completed,
-      });
+    const dailyByProject: Record<string, DailyCount[]> = {};
+    for (const { project_id, ...count } of dailyResult.rows) {
+      (dailyByProject[project_id] ??= []).push(count);
     }
 
     const projects = summaryResult.rows.map(r => ({
@@ -1484,41 +1385,30 @@ router.get(
   '/stats',
   asyncHandler(async (req, res) => {
     const pool = getPool();
-    if (!pool) return res.json({ total: 0, active: 0, deleted: 0, deletionRate: 0 });
+    const empty = { total: 0, active: 0, deleted: 0, deletionRate30d: 0 };
+    if (!pool) return res.json(empty);
 
     let boardFilter = '';
-    const params: any[] = [];
+    const params: string[][] = [];
     if (req.user.role !== 'admin') {
       const boardIds = await getUserBoardIdSet(req.user.userId);
-      if (boardIds.size === 0)
-        return res.json({ total: 0, active: 0, deleted: 0, deletionRate30d: 0 });
+      if (boardIds.size === 0) return res.json(empty);
       params.push([...boardIds]);
-      boardFilter = ` AND board_id = ANY($1)`;
+      boardFilter = ' AND board_id = ANY($1)';
     }
 
-    const [totalResult, activeResult, deletedResult, recentDeletedResult] = await Promise.all([
-      pool.query(
-        `SELECT COUNT(*) as count FROM tasks WHERE is_template IS NOT TRUE${boardFilter}`,
-        params
-      ),
-      pool.query(
-        `SELECT COUNT(*) as count FROM tasks WHERE deleted_at IS NULL AND is_template IS NOT TRUE${boardFilter}`,
-        params
-      ),
-      pool.query(
-        `SELECT COUNT(*) as count FROM tasks WHERE deleted_at IS NOT NULL AND is_template IS NOT TRUE${boardFilter}`,
-        params
-      ),
-      pool.query(
-        `SELECT COUNT(*) as count FROM tasks WHERE deleted_at IS NOT NULL AND is_template IS NOT TRUE AND deleted_at >= NOW() - INTERVAL '30 days'${boardFilter}`,
-        params
-      ),
-    ]);
-
-    const total = parseInt(totalResult.rows[0].count, 10);
-    const active = parseInt(activeResult.rows[0].count, 10);
-    const deleted = parseInt(deletedResult.rows[0].count, 10);
-    const recentDeleted = parseInt(recentDeletedResult.rows[0].count, 10);
+    // One snapshot keeps total = active + deleted during concurrent edits.
+    const result = await pool.query<{ total: string; deleted: string; recent: string }>(
+      `SELECT COUNT(*) AS total, COUNT(deleted_at) AS deleted,
+              COUNT(*) FILTER (WHERE deleted_at >= NOW() - INTERVAL '30 days') AS recent
+         FROM tasks WHERE is_template IS NOT TRUE${boardFilter}`,
+      params
+    );
+    const row = result.rows[0];
+    const total = Number(row.total);
+    const deleted = Number(row.deleted);
+    const active = total - deleted;
+    const recentDeleted = Number(row.recent);
 
     res.json({
       total,

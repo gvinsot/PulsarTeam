@@ -14,6 +14,9 @@ const poolQueries: Array<{ sql: string; params: any[] }> = [];
 const pool = {
   query: async (sql: string, params: any[] = []) => {
     poolQueries.push({ sql, params });
+    if (sql.includes('COUNT(deleted_at)')) {
+      return { rows: [{ total: '12', deleted: '4', recent: '1' }] };
+    }
     return { rows: [] };
   },
 };
@@ -157,4 +160,19 @@ test('GET /tasks/project-stats filters project metadata as well as task counts',
   assert.match(poolQueries[0].sql, /visible_b\.project_id = p\.id AND visible_b\.id = ANY\(\$1\)/);
   assert.deepEqual(poolQueries[0].params, [['board-A'], 'user-A']);
   assert.deepEqual(poolQueries[1].params, [['board-A'], 30]);
+});
+
+test('GET /tasks/stats uses one scoped aggregate for all counts and the 30-day rate', async () => {
+  poolQueries.length = 0;
+  const response = await request(taskRoutes, '/stats');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    total: 12,
+    active: 8,
+    deleted: 4,
+    deletionRate30d: 8.33,
+  });
+  assert.equal(poolQueries.length, 1);
+  assert.match(poolQueries[0].sql, /is_template IS NOT TRUE AND board_id = ANY\(\$1\)/);
+  assert.deepEqual(poolQueries[0].params, [['board-A']]);
 });
