@@ -77,6 +77,13 @@ CLIS = [
         "danger_flag": None,  # bypass is written into opencode's config, not a flag
     },
     {
+        "name": "vibe",
+        "binary": "vibe",
+        "cmd_prefix": ["vibe"],
+        "required_flags": ["--trust", "--auto-approve"],
+        "danger_flag": "--auto-approve",
+    },
+    {
         "name": "openclaw",
         "binary": "openclaw",
         "cmd_prefix": ["openclaw", "tui"],
@@ -106,6 +113,7 @@ _BACKENDS = {
     "claude-code": ("backends.claude_code", "ClaudeCodeBackend", None),
     "codex": ("backends.codex", "CodexBackend", None),
     "opencode": ("backends.opencode", "OpenCodeBackend", {"provider": "vllm", "model": "qwen"}),
+    "vibe": ("backends.vibe", "VibeBackend", None),
     "openclaw": ("backends.openclaw", "OpenClawBackend", None),
     "hermes": ("backends.hermes", "HermesBackend", None),
     "aider": ("backends.aider", "AiderBackend", {"provider": "openai", "model": "gpt-4o"}),

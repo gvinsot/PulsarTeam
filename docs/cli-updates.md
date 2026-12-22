@@ -1,7 +1,7 @@
 # Runner CLI updates
 
 Read this before you touch how the agent CLIs (Claude Code, Codex, OpenCode,
-OpenClaw, Hermes, Aider, Vibe) are installed in `runner-service/Dockerfile`.
+OpenClaw, Hermes, Aider, Vibe, Gemini) are installed in `runner-service/Dockerfile`.
 
 ## How updates work
 
@@ -32,6 +32,7 @@ outdated CLI, and it reinstalls nothing that has not changed.
 | Hermes | official installer, stable channel | `https://github.com/NousResearch/hermes-agent/releases.atom` | stub |
 | OpenClaw | npm `openclaw` | `https://registry.npmjs.org/openclaw/latest` | stub |
 | OpenCode | npm `opencode-ai` | `https://registry.npmjs.org/opencode-ai/latest` | warning, CLI absent |
+| Gemini | npm `@google/gemini-cli` | `https://registry.npmjs.org/@google/gemini-cli/latest` | **build fails** |
 | Codex | npm `@openai/codex` | `https://registry.npmjs.org/@openai/codex/latest` | **build fails** |
 | Claude Code | npm `@anthropic-ai/claude-code` | `https://registry.npmjs.org/@anthropic-ai/claude-code/latest` | **build fails** |
 
@@ -62,9 +63,8 @@ Editing a file in this repository is never needed for a routine CLI update.
 
 ### Checking which versions run
 
-- In the build log, every CLI layer prints
-  `Resolved <package> latest to <version>`, and the final verification step
-  prints the full list.
+- In the build log, look for `=== Agent CLIs ===` in the final verification
+  step. Cached steps may omit their output.
 - On a live runner, the image records what it shipped:
 
   ```bash
@@ -123,6 +123,14 @@ world-reachable launcher. Until then, the failure branch at least deletes the
 
 The entries below describe the mechanism as it was at the time. The section
 above is the current behaviour.
+
+## Runner refresh — 2026-12-22
+
+Compared with the 1.0.1357 runner image, npm published two newer stable CLIs
+at the time of the refresh. Claude Code advanced from 2.1.353 to 2.1.355 and
+OpenClaw from 2026.12.16 to 2026.12.17. Codex 0.179.0, OpenCode 1.19.6,
+Gemini 0.74.1, Vibe 3.2.7 and Aider 0.86.2 already matched npm or PyPI.
+These are registry observations. The build resolves the versions again.
 
 ## Every CLI follows its latest release — 2026-11-21
 

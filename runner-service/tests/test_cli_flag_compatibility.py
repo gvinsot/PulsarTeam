@@ -24,14 +24,14 @@ import pytest
 from _cli_matrix import CLIS, build_recipe, emitted_long_flags
 
 
-def _help_text(binary):
-    """Combined stdout+stderr of the CLI's help, trying the common variants so
-    we don't miss flags a CLI only lists under one of them."""
+def _help_text(cmd_prefix):
+    """Probe the actual command (e.g. openclaw tui). A positional 'help'
+    can start a session with that prompt on CLIs such as Vibe."""
     chunks = []
-    for args in (["--help"], ["help"], ["-h"]):
+    for flag in ("--help", "-h"):
         try:
             proc = subprocess.run(
-                [binary, *args], capture_output=True, text=True, timeout=20
+                [*cmd_prefix, flag], capture_output=True, text=True, timeout=20
             )
         except (OSError, subprocess.SubprocessError):
             continue
@@ -43,7 +43,7 @@ def _resolve_or_skip(spec):
     binary = shutil.which(spec["binary"])
     if not binary:
         pytest.skip(f"{spec['binary']} is not installed")
-    help_text = _help_text(spec["binary"])
+    help_text = _help_text(spec["cmd_prefix"])
     if not help_text.strip():
         pytest.skip(f"{spec['binary']} produced no help output")
     # The Dockerfile falls back to a stub ("<name>-stub … install failed") that
