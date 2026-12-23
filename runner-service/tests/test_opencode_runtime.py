@@ -217,7 +217,10 @@ def default_agent_recipe(request, tmp_path, monkeypatch):
 
     agent_id = "agent-oc-" + re.sub(r"[^A-Za-z0-9_-]", "-", request.node.name)
     return agent_id, build_recipe(
-        "opencode", tmp_path, monkeypatch, llm=None, agent_id=agent_id
+        # A non-root test process can only launch the CLI as its own UID.
+        # Root still exercises the runner's normal privilege drop.
+        "opencode", tmp_path, monkeypatch, llm=None, agent_id=agent_id,
+        uid=os.getuid() or 20001,
     )
 
 

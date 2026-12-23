@@ -12,6 +12,8 @@ Output contracts: https://geminicli.com/docs/cli/headless/
 import json
 import os
 
+from dotenv import dotenv_values
+
 from agent_user import resolve_agent_home
 from .cli_backend import CliBackend, resolve_model_spec
 from .runner_instructions_config import configure_gemini_instructions
@@ -54,6 +56,7 @@ def to_gemini_mcp(servers: dict) -> dict:
 class GeminiBackend(CliBackend):
     name = "gemini"
     cli_command = "gemini"
+    provider_keys = frozenset({"GEMINI_API_KEY", "GOOGLE_API_KEY"})
     supports_interactive_terminal = True
     # Non-TTY stdin selects headless mode; prompts never enter argv.
     pass_prompt_via_stdin = True
@@ -82,9 +85,14 @@ class GeminiBackend(CliBackend):
 
     def _agent_env(self, agent_user, agent_id=None):
         env = super()._agent_env(agent_user, agent_id)
-        if not env.get("GEMINI_API_KEY") and os.environ.get("GEMINI_API_KEY"):
-            env["GEMINI_API_KEY"] = os.environ["GEMINI_API_KEY"]
         home, uid, gid = resolve_agent_home(agent_user, agent_id)
+        if not env.get("GEMINI_API_KEY") and os.environ.get("GEMINI_API_KEY"):
+            # Like Vibe, use the service key only in the absence of a native login.
+            if not home or not (
+                os.path.isfile(os.path.join(home, ".gemini", "oauth_creds.json"))
+                or dotenv_values(os.path.join(home, ".gemini", ".env"), interpolate=False).get("GEMINI_API_KEY")
+            ):
+                env["GEMINI_API_KEY"] = os.environ["GEMINI_API_KEY"]
         if not home or not agent_id:
             return env
         cfg_dir = os.path.join(home, ".gemini")

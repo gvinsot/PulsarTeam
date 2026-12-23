@@ -19,6 +19,22 @@ env var.
 
 `claude-code` is the default if `RUNNER_TYPE` is unset.
 
+## Native CLI logins
+
+Agents with the same PulsarTeam owner and CLI reuse the login on their next
+launch. A running terminal keeps its current session. Claude Code and Codex
+use their dedicated OAuth stores. Vibe, Gemini, OpenCode, Hermes, OpenClaw and
+Aider use the internal runner-config auth endpoint. Their credentials are
+encrypted in `runner_configs` under the user scope. The API checks the current
+agent owner and rejects writes from superseded sessions.
+
+The runner restores credentials into each agent's private HOME before starting
+the CLI. It watches terminal logins and sign-outs and saves token changes after
+headless runs. Only provider keys and native auth data are shared. Model choices,
+MCP configuration, project trust and other environment settings stay with the
+agent. Existing agent-scoped credentials are imported when that agent first
+starts if the owner has no login record. A recorded sign-out prevents reimport.
+
 ## Endpoints
 
 All backends expose the same HTTP surface; capabilities the active

@@ -521,6 +521,8 @@ const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
   'GET /api/internal/runner-llm/local-models': ['authenticateCoderApiKey'],
   'GET /api/internal/runner-llm/agents/:agentId': ['authenticateCoderApiKey'],
   'GET /api/internal/runner-llm/claude-fallback': ['authenticateCoderApiKey'],
+  'GET /api/internal/runner-config/:runner/agents/:agentId/auth': ['authenticateCoderApiKey'],
+  'PUT /api/internal/runner-config/:runner/agents/:agentId/auth': ['authenticateCoderApiKey'],
   'GET /api/internal/runner-config/:runner/agents/:agentId': ['authenticateCoderApiKey'],
   'PUT /api/internal/runner-config/:runner/agents/:agentId': ['authenticateCoderApiKey'],
   'DELETE /api/internal/runner-config/:runner/agents/:agentId': ['authenticateCoderApiKey'],

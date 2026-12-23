@@ -36,6 +36,8 @@ import json
 import os
 from typing import Optional
 
+from dotenv import dotenv_values
+
 from config import logger
 from .cli_backend import CliBackend
 from .runner_mcp_config import fetch_vibe_mcp_servers
@@ -49,6 +51,7 @@ _VIBE_PERSISTED_FILES = ("config.toml", ".env")
 class VibeBackend(CliBackend):
     name = "vibe"
     cli_command = "vibe"
+    provider_keys = frozenset({"MISTRAL_API_KEY"})
     pass_prompt_via_stdin = False
     supports_interactive_terminal = True
 
@@ -86,6 +89,8 @@ class VibeBackend(CliBackend):
 
     def _agent_env(self, agent_user: Optional[dict], agent_id: Optional[str] = None) -> dict:
         env = super()._agent_env(agent_user, agent_id)
+        # Each UID has a private HOME but no persistent desktop keyring.
+        env["VIBE_TOKEN_STORE"] = "file"
         env["VIBE_ENABLE_AUTO_UPDATE"] = "false"
         env["VIBE_ENABLE_UPDATE_CHECKS"] = "false"
         # Key precedence: per-agent Settings config (already in env via
@@ -108,12 +113,11 @@ class VibeBackend(CliBackend):
         home = (agent_user or {}).get("home")
         if not home:
             return False
+        if os.path.isfile(os.path.join(home, ".vibe", "oidc_tokens.json")):
+            return True
         try:
-            with open(os.path.join(home, ".vibe", ".env"), "r", encoding="utf-8") as f:
-                return any(
-                    line.strip().startswith("MISTRAL_API_KEY=") and line.split("=", 1)[1].strip()
-                    for line in f
-                )
+            saved = dotenv_values(os.path.join(home, ".vibe", ".env"), interpolate=False)
+            return bool(saved.get("MISTRAL_API_KEY"))
         except OSError:
             return False
 

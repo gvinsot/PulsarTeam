@@ -2373,6 +2373,7 @@ async def get_or_create_session(
             cols=cols,
             rows=rows,
             config_fingerprint=config_fingerprint,
+            _creds_watcher=recipe.get("creds_watcher"),
             creds_watch_path=recipe.get("creds_watch_path"),
             creds_on_change=recipe.get("creds_on_change"),
             creds_dedup_key=recipe.get("creds_dedup_key"),

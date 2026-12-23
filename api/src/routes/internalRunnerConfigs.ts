@@ -1,4 +1,6 @@
 import express from 'express';
+import { readRunnerAuth, writeRunnerAuth } from '../services/database/runnerConfigs.js';
+import { runnerAuthScope, runnerAuthUpdate } from '../schemas/runnerAuth.js';
 import {
   getRunnerConfig,
   saveRunnerConfig,
@@ -46,6 +48,39 @@ const ALLOWED_RUNNERS = new Set([
 
 export function internalRunnerConfigsRoutes() {
   const router = express.Router();
+
+  // The runner authenticates with CODER_API_KEY. The DB checks that the
+  // requested agent still belongs to this user on every operation.
+  const authPath = '/:runner/agents/:agentId/auth';
+  router.get(
+    authPath,
+    asyncHandler(async (req, res) => {
+      const scope = runnerAuthScope.safeParse({ ...req.params, ownerId: req.get('X-Owner-Id') });
+      if (!scope.success) return res.sendStatus(400);
+      const { runner, agentId, ownerId } = scope.data;
+      const auth = await readRunnerAuth(runner, agentId, ownerId);
+      if (!auth) return res.sendStatus(403);
+      res.set('Cache-Control', 'no-store').json(auth);
+    })
+  );
+  router.put(
+    authPath,
+    asyncHandler(async (req, res) => {
+      const scope = runnerAuthScope.safeParse({ ...req.params, ownerId: req.get('X-Owner-Id') });
+      const update = runnerAuthUpdate.safeParse(req.body);
+      if (!scope.success || !update.success) return res.sendStatus(400);
+      const { runner, agentId, ownerId } = scope.data;
+      const version = await writeRunnerAuth(
+        runner,
+        agentId,
+        ownerId,
+        update.data.version,
+        update.data.files
+      );
+      if (!version) return res.sendStatus(409);
+      res.json({ version });
+    })
+  );
 
   router.get(
     '/:runner/agents/:agentId',

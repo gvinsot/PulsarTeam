@@ -115,6 +115,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
     `_parse_stream_event` to adapt to the CLI's output format.
     """
 
+    provider_keys = frozenset(key for keys in _PROVIDER_KEY_ENV.values() for key in keys)
     cli_command: str = ""
     pass_prompt_via_stdin: bool = True
     supports_agent: bool = True
@@ -548,7 +549,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         # Restore the user's own CLI config (model picked in the terminal, …)
         # BEFORE the MCP/instruction writers, so their managed blocks merge on
         # top of the restored file instead of into a blank one.
-        await run_blocking(self._restore_persisted_config, effective_user, agent_id)
+        auth = await run_blocking(self._restore_persisted_config, effective_user, agent_id)
         await run_blocking(self._configure_mcp, effective_user, agent_id)
         await run_blocking(self._configure_instructions, effective_user, agent_id)
         await run_blocking(self._configure_github, effective_user, agent_id)
@@ -570,6 +571,8 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         # Config persistence first, so a backend with bespoke watcher needs can
         # still override the hooks from _interactive_extras.
         recipe.update(self._config_persistence_extras(agent_id, effective_user))
+        if auth:
+            recipe["creds_watcher"] = auth.watcher()
         recipe.update(self._usage_watch_extras(agent_id, effective_user))
         recipe.update(self._interactive_extras(agent_id, owner_id, agent_user, effective_user))
         return recipe
@@ -596,7 +599,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         # Restore the user's own CLI config (model picked in the terminal, …)
         # BEFORE the MCP/instruction writers, so their managed blocks merge on
         # top of the restored file instead of into a blank one.
-        await run_blocking(self._restore_persisted_config, effective_user, agent_id)
+        auth = await run_blocking(self._restore_persisted_config, effective_user, agent_id)
         await run_blocking(self._configure_mcp, effective_user, agent_id)
         # Materialize the agent's base instructions into the CLI's native global
         # instructions file (CLAUDE.md / AGENTS.md) so they're in context even
@@ -656,6 +659,9 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
                 except (ProcessLookupError, PermissionError):
                     pass
             raise
+        finally:
+            if auth:
+                await run_blocking(auth.finish)
 
         stdout = stdout_bytes.decode("utf-8", errors="replace").strip()
         stderr = stderr_bytes.decode("utf-8", errors="replace").strip()
@@ -686,7 +692,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         # Restore the user's own CLI config (model picked in the terminal, …)
         # BEFORE the MCP/instruction writers, so their managed blocks merge on
         # top of the restored file instead of into a blank one.
-        await run_blocking(self._restore_persisted_config, effective_user, agent_id)
+        auth = await run_blocking(self._restore_persisted_config, effective_user, agent_id)
         await run_blocking(self._configure_mcp, effective_user, agent_id)
         await run_blocking(self._configure_instructions, effective_user, agent_id)
         await run_blocking(self._configure_github, effective_user, agent_id)
@@ -784,6 +790,9 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
                 await proc.wait()
             except asyncio.CancelledError:
                 pass
+
+            if auth:
+                await run_blocking(auth.finish)
 
         if timed_out:
             stderr_task.cancel()

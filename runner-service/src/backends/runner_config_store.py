@@ -21,6 +21,8 @@ from swarm_secrets import read as read_secret
 
 from agent_user import resolve_agent_home
 from config import logger
+from .cli_auth import OwnerAuth
+from .cli_auth_files import PATHS
 
 _API_BASE = os.getenv("SWARM_API_BASE_URL", "http://team-api:3001").rstrip("/")
 _API_KEY = read_secret("CODER_API_KEY", default="")
@@ -142,6 +144,16 @@ class PersistedConfigMixin:
     # Paths relative to the agent HOME.
     persisted_config_files: tuple[str, ...] = ()
 
+    def _owner_auth(self, agent_id, agent_user):
+        owner = (agent_user or {}).get("owner_id")
+        if not owner or not _API_KEY or self.name not in PATHS:
+            return None
+        return OwnerAuth(
+            self.name, agent_id, agent_user,
+            f"{_API_BASE}{_PATH}/{self.name}/agents/{agent_id}/auth",
+            {**_headers(), "X-Owner-Id": owner}, self.provider_keys,
+        )
+
     def _sanitize_persisted_config(self, name: str, raw: str) -> Optional[str]:
         """Strip runner-managed content from `raw` before it is persisted.
         `name` is the file's basename. Return None to skip saving it entirely.
@@ -160,7 +172,7 @@ class PersistedConfigMixin:
 
     def _restore_persisted_config(
         self, agent_user: Optional[dict], agent_id: Optional[str],
-    ) -> None:
+    ) -> Optional[OwnerAuth]:
         """Write the agent's saved config files back into its HOME.
 
         Runs on every spawn — interactive AND headless — so a stateless restart
@@ -179,9 +191,10 @@ class PersistedConfigMixin:
                 return
         except ImportError:
             pass
-        files = fetch_runner_config(self.name, agent_id)
-        if not files:
-            return
+        files = fetch_runner_config(self.name, agent_id) or {}
+        auth = self._owner_auth(agent_id, agent_user)
+        if auth:
+            files, legacy = auth.split(files)
         home, uid, gid = resolve_agent_home(agent_user, agent_id)
         if not home:
             return
@@ -216,6 +229,14 @@ class PersistedConfigMixin:
                 f"for agent {agent_id[:12]}"
             )
 
+        if auth:
+            auth.restore(legacy)
+            if legacy:
+                # Remove the old agent-only copy, including when a newer login
+                # or an explicit logout already exists in the owner store.
+                save_runner_config(self.name, agent_id, files)
+        return auth
+
     def _config_persistence_extras(
         self, agent_id: Optional[str], agent_user: Optional[dict],
     ) -> dict:
@@ -227,6 +248,7 @@ class PersistedConfigMixin:
             return {}
         runner = self.name
         captured_agent_id = agent_id
+        auth = self._owner_auth(agent_id, agent_user)
 
         def _persist(files: dict) -> None:
             clean = {}
@@ -234,6 +256,8 @@ class PersistedConfigMixin:
                 sanitized = self._sanitize_persisted_config(name, raw)
                 if sanitized:
                     clean[name] = sanitized
+            if auth:
+                clean, _ = auth.split(clean)
             if not clean:
                 return
             # Raise on failure so the watcher does NOT advance its signature and

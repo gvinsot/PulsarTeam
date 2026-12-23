@@ -45,7 +45,7 @@ def test_agent_env_carries_mcp_and_permissions(monkeypatch):
     monkeypatch.setattr(vibe_mod, "fetch_vibe_mcp_servers", lambda _id: [{"name": "x"}])
     backend._configure_mcp(None, "agent")
     monkeypatch.setattr(backend, "_get_llm_config", lambda _id: None)
-    env = backend._agent_env({"home": "/nonexistent"}, "agent")
+    env = backend._agent_env({"username": "agent_test", "home": "/nonexistent"}, "agent")
     assert json.loads(env["VIBE_MCP_SERVERS"]) == [{"name": "x"}]
     assert env["VIBE_BYPASS_TOOL_PERMISSIONS"] == "true"
     assert env["VIBE_ENABLE_AUTO_UPDATE"] == "false"
@@ -64,10 +64,10 @@ def test_service_key_does_not_shadow_terminal_saved_key(tmp_path, monkeypatch):
     backend = VibeBackend()
     monkeypatch.setattr(backend, "_get_llm_config", lambda _id: None)
     monkeypatch.setenv("MISTRAL_API_KEY", "service-key")
-    assert backend._agent_env({"home": str(tmp_path)}, "agent")["MISTRAL_API_KEY"] == "service-key"
+    assert backend._agent_env({"username": "agent_test", "home": str(tmp_path)}, "agent")["MISTRAL_API_KEY"] == "service-key"
     (tmp_path / ".vibe").mkdir()
     (tmp_path / ".vibe" / ".env").write_text("MISTRAL_API_KEY=user-key\n")
-    assert "MISTRAL_API_KEY" not in backend._agent_env({"home": str(tmp_path)}, "agent")
+    assert "MISTRAL_API_KEY" not in backend._agent_env({"username": "agent_test", "home": str(tmp_path)}, "agent")
 
 
 def test_stream_parser_maps_history_entries():
