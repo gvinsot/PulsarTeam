@@ -70,12 +70,29 @@ const workflowSchema = z
     }
   });
 
-export const createBoardSchema = z.object({
+export const boardListQuery = z.object({
+  includeProjectBoards: z.enum(['true', 'false']).optional(),
+});
+
+const kanbanSchema = z.object({
+  type: z.literal('kanban').optional(),
+  projectId: z.string().uuid().optional(),
   name: z.string().min(1).max(100).optional(),
   workflow: workflowSchema.optional(),
   skillLoading: z.enum(['eager', 'lazy']).optional(),
   filters: z.record(z.string(), z.any()).optional(),
 });
+
+export const createBoardSchema = z.discriminatedUnion('type', [
+  kanbanSchema,
+  z
+    .object({
+      type: z.literal('video_campaign'),
+      projectId: z.string().uuid(),
+      skillLoading: z.never().optional(),
+    })
+    .strict(),
+]);
 
 // PUT /:id — accept any subset of board fields. We keep this permissive
 // because the underlying updateBoard() only persists known columns.

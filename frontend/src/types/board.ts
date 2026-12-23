@@ -347,6 +347,26 @@ export interface BoardListItem extends Board {
   owner_username: string | null;
 }
 
+// GET /boards?includeProjectBoards=true and POST /boards. The creation
+// schema validates the discriminator. A Kanban created in this session may
+// lack the list-only share fields until the next refresh.
+export type KanbanTab = Board &
+  Partial<Pick<BoardListItem, 'share_permission' | 'owner_username'>> & {
+    type: 'kanban';
+  };
+
+export interface ProjectBoard {
+  id: string;
+  type: 'video_campaign';
+  project_id: string;
+  name: string;
+}
+
+export type BoardTab = KanbanTab | ProjectBoard;
+export type NewBoard =
+  | { type: 'kanban'; name: string; projectId?: string }
+  | { type: ProjectBoard['type']; projectId: string };
+
 /**
  * What GET /boards/all (admin only) returns: a Board plus the owner's username /
  * display_name — and NOT the sharing columns.

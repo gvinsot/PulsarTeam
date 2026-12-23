@@ -7,8 +7,8 @@ Source: `api/src/routes/boards.ts`. All routes require JWT. Many enforce a per-b
 ## 1. Browsing
 
 ### GET `/api/boards`
-List boards the caller owns or has been shared.
-- **Response 200**: `Board[]` with `permission` (`read|edit|admin`) and `isOwner` flag.
+By default this lists owned and shared Kanbans for task and agent assignment. Rows include `share_permission` and `owner_username`.
+Use `?includeProjectBoards=true` to get all tabs. Each Kanban then has `type: "kanban"`. Accessible project boards have the shape `{ id, type: "video_campaign", project_id, name }`. The name follows the project name and visibility follows project read access. Project board IDs cannot be used for Kanban operations.
 
 ### GET `/api/boards/unseen-task-counts`
 Returns `{ [boardId]: count }` for the caller's owned and shared boards. Only live, non-template tasks with `source.type` equal to `mcp` or `api` and no recorded human view count. Zero-count boards are omitted. This read has no side effects.
@@ -37,9 +37,8 @@ Tasks assigned to a given agent across all the agent's boards.
 ## 2. CRUD
 
 ### POST `/api/boards`
-Create a board.
-- **Body**: `{ name, workflow?, filters?, projectId?, skillLoading? }`. If `workflow` is omitted, a default workflow is generated.
-- **Side effects**: caller becomes owner with `admin` permission; audit-logged.
+- `{ type?: "kanban", name?, workflow?, filters?, projectId?, skillLoading? }` creates a Kanban with the default workflow if omitted. The caller becomes the owner and the creation is audited. Specifying a project requires project edit access and attaches it in the same insert. Returns 201.
+- `{ type: "video_campaign", projectId }` requires project administration. Returns the new project board (201) or the existing one (200). Creating the tab does not schedule publications. Use the [project social routes](projects.md#publication-vidéo) to configure channels.
 
 ### PUT `/api/boards/:id`
 Update top-level board fields, including `skillLoading`. Both creation and

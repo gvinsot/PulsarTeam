@@ -1,15 +1,27 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Plus, Trash2, Edit3, Save, LayoutGrid, GripVertical, Bot, ListTodo } from 'lucide-react';
+import CreateBoardDialog from '../tasks/CreateBoardDialog';
+import { boardTypes } from '../tasks/boardTypes';
+import { useLanguage } from '../../contexts/LanguageContext';
 import { api } from '../../api';
 import { errorMessage } from '../../utils/errors';
 import type {
   AdminBoardListItem,
+  AppUser,
+  Project,
+  ProjectBoard,
   BoardWorkflowColumn,
   ShowToastFn,
   WorkflowTransition,
 } from '../../types';
 
-interface BoardsTabProps {
+export interface AdminBoardProps {
+  user: AppUser;
+  projects: Project[];
+  onOpenProjectBoard: (board: ProjectBoard) => void;
+}
+
+interface BoardsTabProps extends AdminBoardProps {
   active: boolean;
   showToast?: ShowToastFn;
 }
@@ -24,7 +36,16 @@ interface BoardFormState {
 
 // `active` flips true when the Boards tab is selected; each activation
 // re-fetches the boards and their agent/task counts.
-export default function BoardsTab({ active, showToast }: BoardsTabProps) {
+export default function BoardsTab({
+  active,
+  showToast,
+  user,
+  projects,
+  onOpenProjectBoard,
+}: BoardsTabProps) {
+  const { t } = useLanguage();
+  const [choosingType, setChoosingType] = useState(false);
+  const [projectBoards, setProjectBoards] = useState<ProjectBoard[]>([]);
   const [boardsList, setBoardsList] = useState<AdminBoardListItem[]>([]);
   const [boardsLoading, setBoardsLoading] = useState(false);
   const [boardsAgentCounts, setBoardsAgentCounts] = useState<Record<string, number>>({});
@@ -41,12 +62,14 @@ export default function BoardsTab({ active, showToast }: BoardsTabProps) {
   const loadBoards = useCallback(async () => {
     try {
       setBoardsLoading(true);
-      const [boards, agents, tasks] = await Promise.all([
+      const [boards, agents, tasks, tabs] = await Promise.all([
         api.getAllBoardsAdmin(),
         api.getAgents(),
         api.getAllTasks(),
+        api.getBoardTabs(),
       ]);
       setBoardsList(boards);
+      setProjectBoards(tabs.filter(tab => tab.type !== 'kanban'));
       // Count agents per board
       const agentCounts: Record<string, number> = {};
       (agents || []).forEach(a => {
@@ -73,11 +96,11 @@ export default function BoardsTab({ active, showToast }: BoardsTabProps) {
   }, [active, loadBoards]);
 
   // Board handlers
-  const startBoardCreate = () => {
+  const startBoardCreate = (name: string) => {
     setBoardCreating(true);
     setBoardEditingId(null);
     setBoardForm({
-      name: '',
+      name,
       columns: [
         { id: 'todo', label: 'Todo', color: '#6b7280' },
         { id: 'in_progress', label: 'In Progress', color: '#3b82f6' },
@@ -178,16 +201,37 @@ export default function BoardsTab({ active, showToast }: BoardsTabProps) {
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold text-dark-300 uppercase tracking-wider flex items-center gap-2">
           <LayoutGrid className="w-4 h-4" />
-          Boards ({boardsList.length})
+          Boards ({boardsList.length + projectBoards.length})
         </h3>
         <button
-          onClick={startBoardCreate}
+          onClick={() => setChoosingType(true)}
           className="flex items-center gap-2 px-3 py-1.5 bg-indigo-500 hover:bg-indigo-600 text-white rounded-lg text-sm font-medium transition-colors"
         >
           <Plus className="w-4 h-4" />
-          New Board
+          {t('boards.new')}
         </button>
       </div>
+
+      {choosingType && (
+        <CreateBoardDialog
+          editWorkflow
+          projects={projects}
+          user={user}
+          projectFilter=""
+          tabs={[
+            ...boardsList.map(board => ({ ...board, type: 'kanban' as const })),
+            ...projectBoards,
+          ]}
+          onClose={() => setChoosingType(false)}
+          onCreate={async input => {
+            if (input.type === 'kanban') return startBoardCreate(input.name);
+            const board =
+              projectBoards.find(b => b.project_id === input.projectId && b.type === input.type) ??
+              (await api.createBoardTab(input));
+            if (board.type !== 'kanban') onOpenProjectBoard(board);
+          }}
+        />
+      )}
 
       {/* Create / Edit Form */}
       {(boardCreating || boardEditingId) && (
@@ -292,7 +336,7 @@ export default function BoardsTab({ active, showToast }: BoardsTabProps) {
         <div className="text-center py-8">
           <div className="w-8 h-8 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto" />
         </div>
-      ) : boardsList.length === 0 ? (
+      ) : boardsList.length === 0 && !projectBoards.length ? (
         <div className="text-center py-12 text-dark-400">
           <LayoutGrid className="w-12 h-12 mx-auto mb-3 opacity-30" />
           <p className="text-sm">No boards yet.</p>
@@ -300,6 +344,19 @@ export default function BoardsTab({ active, showToast }: BoardsTabProps) {
         </div>
       ) : (
         <div className="space-y-2">
+          {projectBoards.map(board => {
+            const { icon: Icon, label } = boardTypes[board.type];
+            return (
+              <button
+                key={board.id}
+                onClick={() => onOpenProjectBoard(board)}
+                className="flex items-center gap-2 w-full text-left p-4 bg-dark-800 rounded-xl border border-dark-700 hover:border-indigo-500 text-sm text-dark-100"
+              >
+                <Icon size={16} />
+                {t(label)} · {board.name}
+              </button>
+            );
+          })}
           {boardsList.map(board => {
             const cols = board.workflow?.columns || [];
             const agentCount = boardsAgentCounts[board.id] || 0;

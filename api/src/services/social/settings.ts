@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { encryptString } from '../../lib/crypto.js';
 import type { SocialProvider, SocialSettings } from '../../schemas/social.js';
+import { insertProjectBoard } from '../database/projectBoards.js';
 import { getPool } from '../database/connection.js';
 import { socialEnvironment } from './catalog.js';
 import { verifyInstagramPublisher } from './instagram.js';
@@ -67,6 +68,7 @@ async function mutateChannel(
     await client.query('BEGIN');
     const scope = [environment, projectId, provider];
     if (create) {
+      await insertProjectBoard(client, projectId, 'video_campaign');
       await client.query(
         `INSERT INTO social_channels(environment, project_id, provider, catalog_url, interval_hours)
          VALUES ($1,$2,$3,$4,$5) ON CONFLICT (environment,project_id,provider) DO NOTHING`,

@@ -138,6 +138,10 @@ test('preview configuration reuses the environment-scoped channel and never writ
     project,
     'instagram',
   ]);
+  assert.deepEqual(statements.find(q => q.sql.includes('INSERT INTO project_boards'))?.values, [
+    project,
+    'video_campaign',
+  ]);
   const update = statements.find(q => q.sql.includes('SET catalog_url'));
   assert.deepEqual(update?.values.slice(3), [true, null, null]);
   assert.deepEqual(statements.find(q => q.sql.includes('INSERT INTO social_deliveries'))?.values, [

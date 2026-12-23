@@ -73,7 +73,7 @@ These routes proxy GitHub queries using the board's GitHub plugin token, with se
 
 ## Publication vidéo
 
-Les réglages et les publications appartiennent à un projet et à son environnement. Tous les boards du projet partagent les mêmes campagnes. Un canal représente une destination YouTube ou Instagram.
+Les réglages et les publications appartiennent à un projet et à son environnement. Le tableau « Campagne vidéo » se crée via `POST /api/boards` avec le type `video_campaign` et le champ `projectId`. Chaque projet dispose au maximum d’un tableau de ce type, indépendant des Kanbans. La configuration directe d’un canal par API ou MCP crée aussi ce tableau s’il manque. Un canal représente une destination YouTube ou Instagram.
 
 | Méthode | Chemin après `/api/projects/:id` | Accès | Action |
 | --- | --- | --- | --- |

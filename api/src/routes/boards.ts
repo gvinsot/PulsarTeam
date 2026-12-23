@@ -11,6 +11,7 @@ import {
 } from '../services/database/taskViews.js';
 import { emitTaskUpdated } from '../services/taskMutations.js';
 import {
+  getProjectsForUser,
   getBoardsByUser,
   createBoard,
   updateBoard,
@@ -27,8 +28,9 @@ import {
   getTaskById,
   getTasksByIds,
 } from '../services/database.js';
-import { checkBoardAccess, authorizeBoardAccess } from '../middleware/authz.js';
-import { validateBody } from '../lib/validate.js';
+import { createProjectBoard, listProjectBoards } from '../services/database/projectBoards.js';
+import { checkBoardAccess, checkProjectAccess, authorizeBoardAccess } from '../middleware/authz.js';
+import { validateBody, validateQuery } from '../lib/validate.js';
 import { taskPlacementSchema } from '../schemas/tasks.js';
 import { createTaskFromRequest } from './lib/createTask.js';
 import { normalizeWorkflowColumnIds } from '../services/workflow/columnIds.js';
@@ -36,6 +38,7 @@ import { applyColumnRenamesToBoardTasks } from '../services/workflow/renameBoard
 import type { AgentManager } from '../services/agentManager/index.js';
 import { DEFAULT_BOARD_WORKFLOW, normalizeBoardName } from '../services/boardDefaults.js';
 import {
+  boardListQuery,
   createBoardSchema,
   updateBoardSchema,
   updateWorkflowSchema,
@@ -54,9 +57,16 @@ export function boardRoutes(agentManager: AgentManager) {
   // GET / — list all boards for the current user (owned + shared)
   router.get(
     '/',
+    validateQuery(boardListQuery),
     asyncHandler(async (req, res) => {
       const boards = await getBoardsByUser(req.user.userId);
-      res.json(boards);
+      // Task and agent pickers still request only assignable Kanbans.
+      if (req.query.includeProjectBoards !== 'true') return res.json(boards);
+      const projects = await getProjectsForUser(req.user.userId, req.user.role);
+      res.json([
+        ...boards.map(board => ({ ...board, type: 'kanban' })),
+        ...(await listProjectBoards(projects)),
+      ]);
     })
   );
 
@@ -202,6 +212,20 @@ export function boardRoutes(agentManager: AgentManager) {
     '/',
     validateBody(createBoardSchema),
     asyncHandler(async (req, res) => {
+      if (req.body.projectId) {
+        const access = await checkProjectAccess(
+          req.body.projectId,
+          req.user.userId,
+          req.user.role,
+          req.body.type === 'video_campaign' ? 'admin' : 'edit'
+        );
+        if (!access.ok) return res.status(access.status || 403).json({ error: access.error });
+        if (req.body.type === 'video_campaign') {
+          const { board, created } = await createProjectBoard(access.project, req.body.type);
+          if (!board) return res.status(404).json({ error: 'Project not found' });
+          return res.status(created ? 201 : 200).json(board);
+        }
+      }
       const { name, workflow, filters } = req.body;
       const boardName = normalizeBoardName(name);
       const boardWorkflow =
@@ -213,12 +237,13 @@ export function boardRoutes(agentManager: AgentManager) {
         boardName,
         boardWorkflow,
         filters || {},
-        req.body.skillLoading
+        req.body.skillLoading,
+        req.body.projectId
       );
       await logBoardAudit(board.id, 'create', req.user.userId, req.user.username, null, null, {
         name: boardName,
       });
-      res.status(201).json(board);
+      res.status(201).json({ ...board, type: 'kanban' });
     })
   );
 

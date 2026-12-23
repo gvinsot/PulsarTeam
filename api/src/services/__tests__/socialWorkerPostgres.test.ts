@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { insertProjectBoard } from '../database/projectBoards.js';
 import { schemaMigrationsForTest } from '../database/migrations.js';
 import { encryptString, decryptString } from '../../lib/crypto.js';
 import * as catalog from '../social/catalog.js';
@@ -274,8 +275,25 @@ test(
     await add(connected, 'secret');
     await add(orphan, 'other');
     await migrate('_social_channels_project');
+    await pool.query(
+      `INSERT INTO social_channels(project_id,environment,provider,catalog_url,interval_hours)
+       VALUES($1,'prod','instagram','https://example.com/c.json',48)`,
+      [project]
+    );
+    await migrate('_project_boards');
+    assert.deepEqual((await pool.query('SELECT project_id, type FROM project_boards')).rows, [
+      { project_id: project, type: 'video_campaign' },
+    ]);
+    const empty = randomUUID();
+    await pool.query('INSERT INTO projects VALUES($1)', [empty]);
+    const created = await Promise.all(
+      [1, 2].map(() => insertProjectBoard(pool, empty, 'video_campaign'))
+    );
+    assert.equal(created.filter(Boolean).length, 1);
+    await pool.query('DELETE FROM projects WHERE id=$1', [empty]);
+    assert.equal((await pool.query('SELECT id FROM project_boards')).rowCount, 1);
     const { rows } = await pool.query(
-      'SELECT board_id, project_id, enabled, credential FROM social_channels ORDER BY credential'
+      "SELECT board_id, project_id, enabled, credential FROM social_channels WHERE provider='youtube' ORDER BY credential"
     );
     const byCredential = new Map(rows.map(r => [r.credential, r]));
     assert.deepEqual(byCredential.get('secret'), {
@@ -294,7 +312,7 @@ test(
     assert.equal(
       (await pool.query('SELECT count(*) AS n FROM social_channels WHERE project_id=$1', [project]))
         .rows[0].n,
-      '1'
+      '2'
     );
   }
 );

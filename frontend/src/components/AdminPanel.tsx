@@ -5,7 +5,7 @@ import PendingUsersTab from './admin/PendingUsersTab';
 import SettingsTab from './admin/SettingsTab';
 import LlmConfigsTab from './admin/LlmConfigsTab';
 import AgentTypesTab from './admin/AgentTypesTab';
-import BoardsTab from './admin/BoardsTab';
+import BoardsTab, { type AdminBoardProps } from './admin/BoardsTab';
 import OrphanAgentsTab from './admin/OrphanAgentsTab';
 import type { ImpersonateResponse, ShowToastFn } from '../types';
 
@@ -22,6 +22,7 @@ const TABS = [
 export type AdminTabId = (typeof TABS)[number]['id'];
 
 interface AdminPanelProps {
+  boardProps: AdminBoardProps;
   onClose: () => void;
   onImpersonate?: (data: ImpersonateResponse) => void;
   showToast?: ShowToastFn;
@@ -34,6 +35,7 @@ interface AdminPanelProps {
 }
 
 export default function AdminPanel({
+  boardProps,
   onClose,
   onImpersonate,
   showToast,
@@ -122,7 +124,7 @@ export default function AdminPanel({
             <AgentTypesTab active={activeTab === 'agentTypes'} showToast={showToast} />
           </div>
           <div className={activeTab === 'boards' ? 'space-y-6' : 'hidden'}>
-            <BoardsTab active={activeTab === 'boards'} showToast={showToast} />
+            <BoardsTab {...boardProps} active={activeTab === 'boards'} showToast={showToast} />
           </div>
           <div className={activeTab === 'orphans' ? 'space-y-6' : 'hidden'}>
             <OrphanAgentsTab active={activeTab === 'orphans'} showToast={showToast} />

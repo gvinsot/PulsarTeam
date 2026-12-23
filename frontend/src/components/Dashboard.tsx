@@ -160,6 +160,7 @@ export default function Dashboard({
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [projectDrawerOpen, setProjectDrawerOpen] = useState(false);
+  const [boardRevision, setBoardRevision] = useState(0);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [adminPanelTab, setAdminPanelTab] = useState<AdminTabId>('users');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -609,10 +610,12 @@ export default function Dashboard({
             <Suspense fallback={null}>
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
                 <TasksBoard
+                  key={boardRevision}
                   agents={projectScopedAgents}
                   onRefresh={onRefresh}
                   user={user}
                   onNavigateToAgent={handleNavigateToAgent}
+                  projects={dbProjects}
                   onBoardChange={setBoardFilter}
                   projectFilter={projectFilter}
                 />
@@ -909,6 +912,17 @@ export default function Dashboard({
       {showAdminPanel && (
         <Suspense fallback={null}>
           <AdminPanel
+            boardProps={{
+              user,
+              projects: dbProjects,
+              onOpenProjectBoard: board => {
+                safeSet('tasks_projectBoardId', board.id);
+                setProjectFilter(board.project_id);
+                setBoardRevision(n => n + 1);
+                setShowAdminPanel(false);
+                setActiveView('tasks');
+              },
+            }}
             onClose={() => setShowAdminPanel(false)}
             onImpersonate={onImpersonate}
             showToast={showToast}

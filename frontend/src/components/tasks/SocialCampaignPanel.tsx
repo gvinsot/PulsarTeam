@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
-import { RefreshCw, X } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { api } from '../../api';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { errorMessage } from '../../utils/errors';
@@ -14,15 +13,13 @@ const button =
 const field =
   'mt-1 block w-full rounded-lg border border-dark-600 bg-dark-900 px-3 py-2 text-sm text-dark-100';
 
-/** Video campaigns belong to a project; every board of the project shares them. */
+/** Inline content of a project’s video campaign tab. */
 export default function SocialCampaignPanel({
   projectId,
   user,
-  onClose,
 }: {
   projectId: string;
   user?: { userId: string; role: string } | null;
-  onClose: () => void;
 }) {
   const { t } = useLanguage();
   const [provider, setProvider] = useState<SocialProvider>('instagram');
@@ -56,69 +53,61 @@ export default function SocialCampaignPanel({
   }, [load]);
 
   return (
-    <Dialog open onClose={onClose} className="relative z-50">
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm" aria-hidden="true" />
-      <div className="fixed inset-0 flex items-center justify-center p-2 sm:p-5">
-        <DialogPanel className="flex max-h-[90dvh] w-full max-w-xl flex-col rounded-xl border border-dark-700 bg-dark-800 text-dark-200 shadow-2xl">
-          <header className="flex items-center justify-between gap-3 border-b border-dark-700 px-5 py-3">
-            <div className="min-w-0">
-              <DialogTitle className="text-base font-semibold text-dark-100">
-                {t('social.title')}
-              </DialogTitle>
-              <p className="truncate text-xs text-dark-400">{project?.name}</p>
-            </div>
-            <button className={button} onClick={onClose} aria-label={t('social.close')}>
-              <X size={16} />
-            </button>
-          </header>
-          <div className="space-y-4 overflow-y-auto px-5 py-4">
-            <nav className="flex items-center gap-2" aria-label={t('social.network')}>
-              {networks.map(name => (
-                <button
-                  key={name}
-                  aria-pressed={name === provider}
-                  className={`${button} aria-pressed:border-indigo-400 aria-pressed:bg-indigo-500/15`}
-                  onClick={() => setProvider(name)}
-                >
-                  {networkNames[name]}
-                </button>
-              ))}
-              <button
-                className={`${button} ml-auto`}
-                aria-label={t('social.refresh')}
-                title={t('social.refresh')}
-                onClick={() => void load()}
-                disabled={loading}
-              >
-                <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
-              </button>
-            </nav>
-            {error && (
-              <p role="alert" className="text-sm text-red-400">
-                {error}
-              </p>
-            )}
-            {!channels && loading && (
-              <p role="status" className="text-sm text-dark-400">
-                {t('social.loading')}
-              </p>
-            )}
-            {channels && (
-              <Channel
-                key={provider}
-                projectId={projectId}
-                provider={provider}
-                channel={channels.find(channel => channel.provider === provider)}
-                canManage={canManage}
-                previewOnly={previewOnly}
-                load={load}
-                loading={loading}
-              />
-            )}
+    <section className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-6" aria-label={t('social.title')}>
+      <div className="mx-auto w-full max-w-2xl rounded-xl border border-dark-700 bg-dark-800 text-dark-200">
+        <header className="flex items-center justify-between gap-3 border-b border-dark-700 px-5 py-3">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-dark-100">{t('social.title')}</h2>
+            <p className="truncate text-xs text-dark-400">{project?.name}</p>
           </div>
-        </DialogPanel>
+        </header>
+        <div className="space-y-4 overflow-y-auto px-5 py-4">
+          <nav className="flex items-center gap-2" aria-label={t('social.network')}>
+            {networks.map(name => (
+              <button
+                key={name}
+                aria-pressed={name === provider}
+                className={`${button} aria-pressed:border-indigo-400 aria-pressed:bg-indigo-500/15`}
+                onClick={() => setProvider(name)}
+              >
+                {networkNames[name]}
+              </button>
+            ))}
+            <button
+              className={`${button} ml-auto`}
+              aria-label={t('social.refresh')}
+              title={t('social.refresh')}
+              onClick={() => void load()}
+              disabled={loading}
+            >
+              <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            </button>
+          </nav>
+          {error && (
+            <p role="alert" className="text-sm text-red-400">
+              {error}
+            </p>
+          )}
+          {!channels && loading && (
+            <p role="status" className="text-sm text-dark-400">
+              {t('social.loading')}
+            </p>
+          )}
+          {channels && (
+            <Channel
+              key={provider}
+              projectId={projectId}
+              provider={provider}
+              channel={channels.find(channel => channel.provider === provider)}
+              canManage={canManage}
+              previewOnly={previewOnly}
+              load={load}
+              loading={loading}
+            />
+          )}
+        </div>
       </div>
-    </Dialog>
+    </section>
   );
 }
 

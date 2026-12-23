@@ -7,7 +7,7 @@ Renders: `frontend/src/components/TasksBoard.tsx` and components under `frontend
 
 ## 1. Purpose
 
-The Workflows tab is the **Kanban interface** for managing tasks across all the user's boards. Each board has its own customizable workflow (columns + transitions), its own permissions (share model), and its own set of OAuth-connected plugins.
+The Workflows tab displays Kanbans and project video campaigns side by side. Each Kanban has its own customizable workflow (columns + transitions), permissions and OAuth-connected plugins.
 
 A task is the unit of work an agent executes; tasks move between columns either by user drag-and-drop or by workflow transitions (some transitions trigger an agent automatically).
 
@@ -17,8 +17,8 @@ A task is the unit of work an agent executes; tasks move between columns either 
 
 The tab is split into:
 
-1. **Board tabs** (top) — one tab per board the user owns or has been shared. The default board is pinned and undeletable. A `+` button creates a new board.
-2. **Board toolbar** — search, filters (repo, agent), sort, mark-all-seen, create-task, deleted-tasks, workflow editor, share button.
+1. **Board tabs** (top) — one tab per accessible Kanban or project campaign. The `+` button opens the type picker even when the project has no boards.
+2. **Kanban toolbar** — search, filters (repo, agent), sort, mark-all-seen, create-task, deleted-tasks, workflow editor, share button.
 3. **Kanban columns** — one column per workflow state. Cards are draggable within and across columns.
 
 ---
@@ -28,14 +28,16 @@ The tab is split into:
 - Each tab shows the board name, optionally an indicator of the user's share permission level (read / edit / admin) when the board is shared from another user.
 - A numeric badge beside the board name counts tasks created via MCP or API that no human has opened yet. Opening a task detail in a visible browser tab acknowledges that task individually, including for read-only board members; simply opening the board, listing tasks or reading them through MCP/API does not. The first view is persisted and shared across board members. Counts include all columns regardless of UI filters, exclude deleted tasks and recurring rules, and disappear at zero. Existing MCP/API tasks start unseen when this tracking is introduced.
 - A **Mark all seen (n)** button appears in the board toolbar while the active board has unseen tasks. It acknowledges every unseen task of that board in one call — including tasks hidden by the current filters — so the badge next to the board name disappears. Available to read-only members too, and hidden again once the count is zero.
-- Plus button opens a board creation form: name, optional starting workflow (defaults to a stock 4-column flow: Backlog / In Progress / Review / Done).
+- **New board** offers **Kanban** and **Video campaign**. A new Kanban starts with Todo, In Progress and Done. Under a project filter it is attached on creation. Admin Settings uses the same picker and lets admins customize Kanban columns before saving.
+- Creating a campaign selects its project and opens the new tab. The picker offers projects the user administers and respects the current filter. If the campaign already exists, **Open campaign** selects it.
+- Both types support tab ordering. Only Kanbans can be assigned to agents or tasks, shared independently or managed through the Kanban menu.
 - Board context menu (`...`):
   - **Share** — opens `ShareBoardModal` (admin permission only).
   - **Workflow editor** — opens `WorkflowEditor` (edit permission).
   - **Plugins** — opens the `BoardPluginsTab` (edit permission).
   - **Delete** — confirms then DELETE. Hidden for the default board and for non-owners.
 
-Switching tabs persists the active board id in `localStorage`.
+Switching tabs persists the selection in `localStorage`. A separate key for project boards preserves the last Kanban selection for the Agents filter.
 
 ---
 
@@ -239,7 +241,7 @@ Long-running agent executions also surface live status on the card (e.g. running
 | Edit / move / delete a task | Edit or admin share |
 | Edit workflow | Edit or admin share |
 | Configure board plugins | Edit or admin share |
-| View video campaign status and publication history | Any member of a board in the project |
+| View video campaign status and publication history | Project reader |
 | Configure, pause, disconnect or reconcile a video campaign | Project owner or system admin |
 | Share board / change shares | Admin share |
 | Delete board | Owner (with admin) |
@@ -248,7 +250,7 @@ Long-running agent executions also surface live status on the card (e.g. running
 
 ## Video campaigns
 
-Video campaigns belong to a project: every board of the project shows the same campaigns. Open **Video campaigns** from the board toolbar; the button only appears when the board is attached to a project. Select Instagram Reels or YouTube. Each network has its own catalog URL, cadence, connection and publication history. Configure the catalog and hours between releases. Enter clip IDs already published on that network before enabling the schedule.
+The **Video campaign** tab displays the project name and opens the campaign directly. Each project can have one campaign even if it has no Kanbans. Existing campaigns appear automatically. Select Instagram Reels or YouTube. Each network has its own catalog URL, cadence, connection and publication history. Configure the catalog and hours between releases. Enter clip IDs already published on that network before enabling the schedule.
 
 In production, enter the Instagram professional account’s long-lived token or the Google desktop OAuth credentials and refresh token for the chosen channel. Pausing keeps the connection and history. Disconnecting removes the credentials and pauses the schedule. In preview environments the campaign checks the next video without requesting credentials or publishing.
 

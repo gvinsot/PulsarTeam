@@ -142,7 +142,8 @@ export async function createBoard(
   name: unknown,
   workflow = {},
   filters = {},
-  skillLoading: 'eager' | 'lazy' = 'lazy'
+  skillLoading: 'eager' | 'lazy' = 'lazy',
+  projectId: string | null = null
 ) {
   const pool = getPool();
   if (!pool) throw new Error('Database not connected');
@@ -155,10 +156,18 @@ export async function createBoard(
 
     const boardName = normalizeBoardName(name);
     const result = await pool.query(
-      `INSERT INTO boards (user_id, name, workflow, filters, position, skill_loading)
-       VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6)
+      `INSERT INTO boards (user_id, name, workflow, filters, position, skill_loading, project_id)
+       VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7)
        RETURNING id, user_id, name, workflow, filters, position, is_default, plugins, mcp_auth, skill_loading AS "skillLoading", project_id, created_at, updated_at`,
-      [userId, boardName, JSON.stringify(workflow), JSON.stringify(filters), position, skillLoading]
+      [
+        userId,
+        boardName,
+        JSON.stringify(workflow),
+        JSON.stringify(filters),
+        position,
+        skillLoading,
+        projectId,
+      ]
     );
     return result.rows[0];
   } catch (err) {

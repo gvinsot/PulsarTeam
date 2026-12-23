@@ -510,6 +510,18 @@ const MIGRATIONS: Migration[] = [
   sqlMigration('202612200004_azure_cli_on_demand', 'Azure CLI plugin loads on demand', [
     "UPDATE skills SET data = data - 'pinned' WHERE id = 'skill-azure-cli'",
   ]),
+  // These boards inherit project access. Keep them out of the Kanban table,
+  // whose IDs are also valid task, agent and plugin assignment targets.
+  sqlMigration('202612230001_project_boards', 'Typed project boards and existing campaigns', [
+    `CREATE TABLE project_boards (
+       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+       project_id UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+       type TEXT NOT NULL CHECK (type IN ('video_campaign')),
+       UNIQUE (project_id, type)
+     )`,
+    `INSERT INTO project_boards (project_id, type)
+     SELECT DISTINCT project_id, 'video_campaign' FROM social_channels WHERE project_id IS NOT NULL`,
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

@@ -142,6 +142,10 @@ export type {
 
 // ── board (also owns the workflow AND the task-status vocabulary) ──────────
 export type {
+  BoardTab,
+  NewBoard,
+  KanbanTab,
+  ProjectBoard,
   BoardPermission,
   AgentMode,
   PersistedAgentMode,

@@ -12,7 +12,6 @@ import {
   Puzzle,
   Repeat,
   CheckCheck,
-  Video,
 } from 'lucide-react';
 import {
   api,
@@ -25,8 +24,10 @@ import {
 import type {
   Agent,
   AppUser,
-  Board,
-  BoardListItem,
+  BoardTab,
+  KanbanTab,
+  NewBoard,
+  Project,
   BoardWorkflow,
   BoardWorkflowColumn,
   GitHubActivityTarget,
@@ -39,7 +40,7 @@ import GitHubActivityModal from './GitHubActivityModal';
 import ShareBoardModal from './ShareBoardModal';
 import { getSocket } from '../socket';
 import { WsEvents } from '../socketEvents';
-import { safeGet, safeSet } from '../lib/safeStorage';
+import { safeGet, safeSet, safeRemove } from '../lib/safeStorage';
 import { errorMessage } from '../utils/errors';
 
 import { buildColumns, buildStatusOptions, sortTasks, SORT_OPTIONS } from './tasks/taskConstants';
@@ -52,6 +53,8 @@ import KanbanColumn from './tasks/KanbanColumn';
 import WorkflowEditor from './tasks/WorkflowEditor';
 import DeletedTasksPanel from './tasks/DeletedTasksPanel';
 import RecurringTasksPanel from './tasks/RecurringTasksPanel';
+import CreateBoardDialog from './tasks/CreateBoardDialog';
+import { visibleBoardTabs } from './tasks/boardTypes';
 import BoardTabs from './tasks/BoardTabs';
 import BoardPluginsTab from './tasks/BoardPluginsTab';
 import SocialCampaignPanel from './tasks/SocialCampaignPanel';
@@ -59,19 +62,6 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { useUnseenTaskCounts } from '../hooks/useUnseenTaskCounts';
 
 // ── TasksBoard (multi-board) ────────────────────────────────────────────────
-
-/**
- * What the `boards` state actually holds.
- *
- * GET /boards returns `BoardListItem` — a board row plus the two sharing columns
- * its UNION adds. But createBoard, updateBoard and updateBoardWorkflow all return
- * a BARE `Board`, and this component splices those responses straight back into
- * the same array (handleCreateBoard, handleRenameBoard, handleSaveWorkflow). So an
- * entry may or may not carry the sharing columns — and that absence is not
- * cosmetic: it is exactly why renaming a shared board makes `boardPermission`
- * below fall back to 'admin' (documented at `Board` in types/board.ts).
- */
-type BoardEntry = Board & Partial<Pick<BoardListItem, 'share_permission' | 'owner_username'>>;
 
 /**
  * A board workflow known to carry its `columns` array. `BoardWorkflow.columns` is
@@ -92,6 +82,8 @@ const hasColumns = (workflow?: BoardWorkflow): workflow is ActiveWorkflow => !!w
  *  instead of leaning on `new Date(undefined)`. */
 const createdAtMs = (t: TaskSocketPayload) => (t.createdAt ? new Date(t.createdAt).getTime() : 0);
 
+const projectBoardViews = { video_campaign: SocialCampaignPanel };
+
 interface TasksBoardProps {
   agents: Agent[];
   onRefresh: () => void;
@@ -99,6 +91,7 @@ interface TasksBoardProps {
   user?: AppUser | null;
   onNavigateToAgent: (agentId: string) => void;
   onBoardChange?: (boardId: string) => void;
+  projects: Project[];
   projectFilter?: string;
 }
 
@@ -108,10 +101,11 @@ function TasksBoard({
   user,
   onNavigateToAgent,
   onBoardChange,
+  projects,
   projectFilter = '',
 }: TasksBoardProps) {
   const { t } = useLanguage();
-  const [showSocialCampaigns, setShowSocialCampaigns] = useState(false);
+  const [creatingBoard, setCreatingBoard] = useState(false);
   const [repoFilter, setRepoFilter] = useState(() => safeGet('tasks_repoFilter') || '');
   const [agentFilter, setAgentFilter] = useState(() => safeGet('tasks_agentFilter') || '');
   const [search, setSearch] = useState(() => safeGet('tasks_search') || '');
@@ -129,15 +123,18 @@ function TasksBoard({
   // Recurring RULES live off the board (the API filters them out of every task
   // listing), so this panel is the only way to reach them.
   const [showRecurringTasks, setShowRecurringTasks] = useState(false);
-  const [shareBoard, setShareBoard] = useState<BoardEntry | null>(null);
+  const [shareBoard, setShareBoard] = useState<KanbanTab | null>(null);
   const [activityTarget, setActivityTarget] = useState<GitHubActivityTarget | null>(null);
   const [showBoardPlugins, setShowBoardPlugins] = useState(false);
   const [markingAllViewed, setMarkingAllViewed] = useState(false);
   const boardScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Multi-board state
-  const [boards, setBoards] = useState<BoardEntry[]>([]);
-  const [activeBoardId, setActiveBoardId] = useState<string | null>(null);
+  const [tabs, setTabs] = useState<BoardTab[]>([]);
+  const boards = useMemo(() => tabs.filter(tab => tab.type === 'kanban'), [tabs]);
+  const [selectedTabId, setSelectedTabId] = useState(
+    () => safeGet('tasks_projectBoardId') || safeGet('activeBoardId')
+  );
   const [boardsLoaded, setBoardsLoaded] = useState(false);
   const { counts: unseenTaskCounts, refresh: refreshUnseenTaskCounts } = useUnseenTaskCounts();
 
@@ -146,20 +143,13 @@ function TasksBoard({
     let cancelled = false;
     async function loadBoards() {
       try {
-        const boardList = await api.getBoards();
+        const boardList = await api.getBoardTabs();
         if (cancelled) return;
-        if (boardList.length > 0) {
-          setBoards(boardList);
-          // Restore last active board from localStorage or use first
-          const lastBoardId = safeGet('activeBoardId');
-          const validBoard = boardList.find(b => b.id === lastBoardId);
-          setActiveBoardId(validBoard ? validBoard.id : boardList[0].id);
+        if (boardList.length) {
+          setTabs(boardList);
         } else {
-          // No boards yet — create with clean default (backend provides Todo/In Progress/Done)
-          const board = await api.createBoard('My board', undefined, undefined);
-          if (cancelled) return;
-          setBoards([board]);
-          setActiveBoardId(board.id);
+          const board = await api.createBoard('My board');
+          if (!cancelled) setTabs([{ ...board, type: 'kanban' }]);
         }
       } catch (err) {
         console.error('Failed to load boards:', err);
@@ -172,14 +162,6 @@ function TasksBoard({
       cancelled = true;
     };
   }, []);
-
-  // Persist active board selection and notify parent
-  useEffect(() => {
-    if (activeBoardId) {
-      safeSet('activeBoardId', activeBoardId);
-      onBoardChange?.(activeBoardId);
-    }
-  }, [activeBoardId, onBoardChange]);
 
   // Persist filter state
   useEffect(() => {
@@ -205,17 +187,27 @@ function TasksBoard({
     }
   });
 
-  // When a global project filter is set, only show boards attached to that project
-  const visibleBoards = useMemo(() => {
-    const filtered = projectFilter
-      ? (boards || []).filter(b => b.project_id === projectFilter)
-      : boards || [];
-    const rank = (id: string) => {
-      const i = boardOrder.indexOf(id);
-      return i === -1 ? Number.MAX_SAFE_INTEGER : i;
-    };
-    return [...filtered].sort((a, b) => rank(a.id) - rank(b.id));
-  }, [boards, projectFilter, boardOrder]);
+  const visibleBoards = useMemo(
+    () => visibleBoardTabs(tabs, projectFilter, boardOrder),
+    [tabs, projectFilter, boardOrder]
+  );
+  const activeTab = visibleBoards.find(b => b.id === selectedTabId) ?? visibleBoards[0];
+  const activeTabId = activeTab?.id;
+  const activeBoard = activeTab?.type === 'kanban' ? activeTab : null;
+  const activeBoardId = activeBoard?.id ?? null;
+
+  // Keep the dashboard's agent filter and task queries scoped to Kanban IDs.
+  useEffect(() => {
+    if (!activeTabId) return;
+    setSelectedTabId(activeTabId);
+    if (activeBoardId) {
+      safeRemove('tasks_projectBoardId');
+      safeSet('activeBoardId', activeBoardId);
+      onBoardChange?.(activeBoardId);
+    } else {
+      safeSet('tasks_projectBoardId', activeTabId);
+    }
+  }, [activeTabId, activeBoardId, onBoardChange]);
 
   const handleMoveBoard = (boardId: string, dir: -1 | 1) => {
     const ids = visibleBoards.map(b => b.id);
@@ -228,26 +220,6 @@ function TasksBoard({
     setBoardOrder(next);
     safeSet('tasks_boardOrder', JSON.stringify(next));
   };
-
-  // If the currently active board is hidden by the project filter, jump to the
-  // first visible board (or clear if none).
-  useEffect(() => {
-    if (!boardsLoaded) return;
-    if (visibleBoards.length === 0) {
-      if (activeBoardId !== null) setActiveBoardId(null);
-      return;
-    }
-    if (!visibleBoards.some(b => b.id === activeBoardId)) {
-      setActiveBoardId(visibleBoards[0].id);
-    }
-  }, [visibleBoards, activeBoardId, boardsLoaded]);
-
-  // Active board data — resolved against the full boards list so we keep state
-  // even if a board is temporarily hidden by the filter.
-  const activeBoard = useMemo(
-    () => boards.find(b => b.id === activeBoardId) || null,
-    [boards, activeBoardId]
-  );
 
   // Permission checks for shared boards
   const boardPermission = activeBoard?.share_permission || 'admin';
@@ -377,9 +349,9 @@ function TasksBoard({
       if (document.visibilityState === 'visible') {
         loadTasks();
         api
-          .getBoards()
+          .getBoardTabs()
           .then(boardList => {
-            if (boardList.length > 0) setBoards(boardList);
+            setTabs(boardList);
           })
           .catch(() => {});
       }
@@ -858,27 +830,16 @@ function TasksBoard({
   const activeFilters = [agentFilter, repoFilter, search].filter(Boolean).length;
 
   // ── Board management handlers ──
-  const handleCreateBoard = useCallback(async () => {
-    try {
-      // New boards always start with a clean 3-column workflow
-      const board = await api.createBoard(`Board ${boards.length + 1}`, undefined, undefined);
-      // When a project is selected (Workflows filtered by project), attach the
-      // new board to it so it stays visible under the active filter instead of
-      // being created unattached and immediately hidden by visibleBoards.
-      if (projectFilter) {
-        try {
-          await api.attachBoardToProject(projectFilter, board.id);
-          board.project_id = projectFilter;
-        } catch (err) {
-          console.error('Failed to attach board to project:', errorMessage(err));
-        }
-      }
-      setBoards(prev => [...prev, board]);
-      setActiveBoardId(board.id);
-    } catch (err) {
-      console.error('Failed to create board:', errorMessage(err));
-    }
-  }, [boards.length, projectFilter]);
+  const handleCreateBoard = async (input: NewBoard) => {
+    const existing =
+      input.type !== 'kanban'
+        ? tabs.find(b => b.type === input.type && b.project_id === input.projectId)
+        : undefined;
+    const tab = existing ?? (await api.createBoardTab(input));
+    setTabs(prev => (prev.some(b => b.id === tab.id) ? prev : [...prev, tab]));
+    setSelectedTabId(tab.id);
+    setAgentFilter('');
+  };
 
   const handleRenameBoard = useCallback(async (boardId: string, newName: string) => {
     try {
@@ -887,7 +848,11 @@ function TasksBoard({
       // with no guard (api/src/routes/boards.ts:190), so a board deleted under
       // the rename yields null. Keep the existing entry rather than splicing a
       // null into the array every later read dereferences — see realBugs.
-      setBoards(prev => prev.map(b => (b.id === boardId && updated ? updated : b)));
+      setTabs(prev =>
+        prev.map(b =>
+          b.type === 'kanban' && b.id === boardId && updated ? { ...b, ...updated } : b
+        )
+      );
     } catch (err) {
       console.error('Failed to rename board:', errorMessage(err));
     }
@@ -898,18 +863,12 @@ function TasksBoard({
       if (boards.length <= 1) return;
       try {
         await api.deleteBoard(boardId);
-        setBoards(prev => {
-          const remaining = prev.filter(b => b.id !== boardId);
-          if (activeBoardId === boardId && remaining.length > 0) {
-            setActiveBoardId(remaining[0].id);
-          }
-          return remaining;
-        });
+        setTabs(prev => prev.filter(b => b.id !== boardId));
       } catch (err) {
         console.error('Failed to delete board:', errorMessage(err));
       }
     },
-    [boards.length, activeBoardId]
+    [boards.length]
   );
 
   const handleSaveWorkflow = useCallback(
@@ -918,7 +877,13 @@ function TasksBoard({
       const updatedBoard = await api.updateBoardWorkflow(activeBoardId, updated);
       // Same unguarded `rows[0] || null` as the rename above
       // (api/src/routes/boards.ts:214) — keep the existing entry when it is null.
-      setBoards(prev => prev.map(b => (b.id === activeBoardId && updatedBoard ? updatedBoard : b)));
+      setTabs(prev =>
+        prev.map(b =>
+          b.type === 'kanban' && b.id === activeBoardId && updatedBoard
+            ? { ...b, ...updatedBoard }
+            : b
+        )
+      );
     },
     [activeBoardId]
   );
@@ -950,9 +915,11 @@ function TasksBoard({
         version: workflow.version,
       };
       // Optimistic update on local boards state
-      setBoards(prev =>
+      setTabs(prev =>
         prev.map(b =>
-          b.id === activeBoardId ? { ...b, workflow: { ...(b.workflow || {}), ...updated } } : b
+          b.type === 'kanban' && b.id === activeBoardId
+            ? { ...b, workflow: { ...(b.workflow || {}), ...updated } }
+            : b
         )
       );
       try {
@@ -961,8 +928,8 @@ function TasksBoard({
         console.error('[TasksBoard] Column reorder failed:', errorMessage(err));
         // Reload boards on failure
         try {
-          const list = await api.getBoards();
-          if (list.length > 0) setBoards(list);
+          const list = await api.getBoardTabs();
+          if (list.length > 0) setTabs(list);
         } catch {
           /* no-op */
         }
@@ -1052,44 +1019,60 @@ function TasksBoard({
     );
   }
 
+  const navigation = (
+    <div className="w-full max-w-[1800px] mx-auto flex-shrink-0">
+      <BoardTabs
+        unseenTaskCounts={unseenTaskCounts}
+        boards={visibleBoards}
+        activeBoardId={activeTabId ?? null}
+        onSelect={id => {
+          setSelectedTabId(id);
+          setAgentFilter('');
+        }}
+        onCreate={() => setCreatingBoard(true)}
+        onRename={handleRenameBoard}
+        onDelete={handleDeleteBoard}
+        onShare={setShareBoard}
+        onMove={handleMoveBoard}
+      />
+      {creatingBoard && (
+        <CreateBoardDialog
+          tabs={tabs}
+          projects={projects}
+          projectFilter={projectFilter}
+          user={user}
+          onCreate={handleCreateBoard}
+          onClose={() => setCreatingBoard(false)}
+        />
+      )}
+      {shareBoard && (
+        <ShareBoardModal
+          board={shareBoard}
+          onClose={() => setShareBoard(null)}
+          currentUserId={user?.userId}
+        />
+      )}
+    </div>
+  );
+
+  if (!activeTab || activeTab.type !== 'kanban') {
+    const Panel = activeTab && projectBoardViews[activeTab.type];
+    return (
+      <div className="flex flex-col h-full min-h-0 overflow-hidden">
+        {navigation}
+        {activeTab && Panel ? (
+          <Panel key={activeTab.id} projectId={activeTab.project_id} user={user} />
+        ) : (
+          <p className="px-4 py-8 text-center text-sm text-dark-400">{t('boards.empty')}</p>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col h-full min-h-0 overflow-hidden">
-      {/* Header (tabs + toolbar) keeps the app's standard centred width */}
+      {navigation}
       <div className="w-full max-w-[1800px] mx-auto flex-shrink-0">
-        {/* Board Tabs */}
-        {visibleBoards.length > 0 && (
-          <BoardTabs
-            unseenTaskCounts={unseenTaskCounts}
-            boards={visibleBoards}
-            activeBoardId={activeBoardId}
-            onSelect={id => {
-              setActiveBoardId(id);
-              setAgentFilter('');
-            }}
-            onCreate={handleCreateBoard}
-            onRename={handleRenameBoard}
-            onDelete={handleDeleteBoard}
-            onShare={setShareBoard}
-            onMove={handleMoveBoard}
-          />
-        )}
-        {projectFilter && visibleBoards.length === 0 && boardsLoaded && (
-          <div className="px-4 py-8 flex flex-col items-center gap-3 text-center">
-            <p className="text-sm text-dark-400">No boards attached to the selected project yet.</p>
-            <button
-              onClick={handleCreateBoard}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-medium
-              bg-indigo-500/15 text-indigo-400 border border-indigo-500/30 hover:bg-indigo-500/25 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Create board for this project
-            </button>
-            <p className="text-xs text-dark-500">
-              Or attach an existing board from the Projects view.
-            </p>
-          </div>
-        )}
-
         {/* Toolbar */}
         <div className="flex items-center gap-2 px-4 py-1.5 border-b border-dark-700 bg-dark-900/30 overflow-x-auto scrollbar-hide">
           {/* Search */}
@@ -1258,17 +1241,6 @@ function TasksBoard({
             </div>
           )}
 
-          {activeBoard?.project_id && (
-            <button
-              onClick={() => setShowSocialCampaigns(true)}
-              title={t('social.title')}
-              aria-label={t('social.title')}
-              className="flex flex-shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-dark-400 hover:bg-dark-700 hover:text-dark-200"
-            >
-              <Video className="h-3.5 w-3.5" />
-              {t('social.title')}
-            </button>
-          )}
           {/* Board plugins */}
           {canEdit && activeBoard && (
             <button
@@ -1468,15 +1440,6 @@ function TasksBoard({
         />
       )}
 
-      {/* Share board modal */}
-      {shareBoard && (
-        <ShareBoardModal
-          board={shareBoard}
-          onClose={() => setShareBoard(null)}
-          currentUserId={user?.userId}
-        />
-      )}
-
       {/* Commit diff modal from card badge */}
       {/* `commits` is `TaskCommit[]` on a GET /tasks row but absent on a socket
           frame, so the length test is spelled out rather than optional-chained —
@@ -1514,14 +1477,6 @@ function TasksBoard({
       )}
 
       {/* Board Plugins modal */}
-      {showSocialCampaigns && activeBoard?.project_id && (
-        <SocialCampaignPanel
-          key={activeBoard.project_id}
-          projectId={activeBoard.project_id}
-          user={user}
-          onClose={() => setShowSocialCampaigns(false)}
-        />
-      )}
       {showBoardPlugins && activeBoard && (
         <BoardPluginsTab board={activeBoard} onClose={() => setShowBoardPlugins(false)} />
       )}

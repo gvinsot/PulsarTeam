@@ -16,6 +16,8 @@ import type {
   AvailableStorage,
   Board,
   BoardListItem,
+  BoardTab,
+  NewBoard,
   BoardPermission,
   BoardPluginsResponse,
   BoardShare,
@@ -1245,6 +1247,12 @@ export const api = {
 
   // Boards (per-user multi-board)
   getBoards: () => get<BoardListItem[]>('/boards'),
+  getBoardTabs: async () => {
+    const tabs = await get<(BoardTab | BoardListItem)[]>('/boards?includeProjectBoards=true');
+    // During a rolling upgrade the previous server returns only untyped Kanbans.
+    return tabs.map((tab): BoardTab => ('type' in tab ? tab : { ...tab, type: 'kanban' }));
+  },
+  createBoardTab: (input: NewBoard) => post<BoardTab>('/boards', input),
 
   getUnseenTaskCounts: () => get<Record<string, number>>('/boards/unseen-task-counts'),
 
@@ -1277,7 +1285,7 @@ export const api = {
 
   deleteBoard: (id: string) => del<SuccessAck>(`/boards/${id}`),
 
-  // Video campaigns are scoped to a project (shared by all of its boards).
+  // Campaign publishing and access are scoped to the project.
   getSocialChannels: (projectId: string) =>
     get<{ channels: SocialChannel[]; previewOnly: boolean }>(`/projects/${projectId}/social`),
   updateSocialChannel: (projectId: string, provider: SocialProvider, update: SocialChannelUpdate) =>
