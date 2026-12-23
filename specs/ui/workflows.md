@@ -77,7 +77,7 @@ A card displays:
 - Title
 - Truncated description preview
 - Priority chip (if set)
-- Assignee agent avatar + name (clickable → opens agent detail in Agents tab)
+- Assignee agent avatar + name. Clicking the name on a card or in task details opens the agent’s chat. The mobile Back button, desktop close button and browser Back return to the board. Closing a chat opened from the Agents list stays in Agents.
 - Repository badge (`owner/repo`) and/or storage badge (`/Drive/path`)
 - Recurring-run badge (`#N`) when the card is one run of a recurring rule
 - Commit count badge (links to commit modal)

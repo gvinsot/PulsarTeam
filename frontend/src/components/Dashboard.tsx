@@ -30,6 +30,7 @@ import { WsEvents } from '../socketEvents';
 import AgentCard from './AgentCard';
 import { sortAgents, type AgentSortMode } from './agentSort';
 import { filterAgents } from './agentSearch';
+import { dashboardRoute, openTaskAgent } from './dashboardNavigation';
 import BatchAgentCard from './BatchAgentCard';
 import AgentDetail, { CLI_RUNNERS } from './AgentDetail';
 import SwarmOverview from './SwarmOverview';
@@ -59,17 +60,7 @@ const ProjectDrawer = lazy(() => import('./ProjectDrawer'));
 const AnalyticsDashboard = lazy(() => import('./AnalyticsDashboard'));
 const AdminPanel = lazy(() => import('./AdminPanel'));
 
-// Hash views the render switch actually handles. Used by both the useState
-// initializer and the hashchange effect so the two lists can never drift.
-// Projects are no longer a peer view — they live in the left ProjectDrawer.
-const VALID_VIEWS: string[] = ['agents', 'tasks', 'analytics'];
-
-// The Analytics view used to be called "Budget": keep old #budget links working.
-const VIEW_ALIASES: Record<string, string> = { budget: 'analytics' };
-const viewFromHash = () => {
-  const hash = window.location.hash.replace('#', '').toLowerCase();
-  return VIEW_ALIASES[hash] || hash;
-};
+const readRoute = () => dashboardRoute(window.location.hash, window.history.state);
 
 // Top-nav items, shared by the mobile dropdown and the desktop view-switcher.
 // Only the DATA is shared; the two render maps stay separate (different markup).
@@ -134,7 +125,11 @@ export default function Dashboard({
   loadMcpServers,
   onAgentCreated,
 }: DashboardProps) {
-  const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
+  const [{ view: activeView, taskAgentId }, setRoute] = useState(
+    () => readRoute() ?? { view: 'tasks', taskAgentId: null }
+  );
+  const [listAgentId, setListAgentId] = useState<string | null>(null);
+  const selectedAgent = taskAgentId ?? listAgentId;
   const [showAddModal, setShowAddModal] = useState(false);
   const [showBroadcast, setShowBroadcast] = useState(false);
   const [viewMode, setViewMode] = useState('grid'); // grid | list
@@ -148,14 +143,18 @@ export default function Dashboard({
     setAgentSortRaw(val);
     safeSet('agentSort', val);
   }, []);
-  const [activeView, setActiveViewRaw] = useState(() => {
-    const hash = viewFromHash();
-    return VALID_VIEWS.includes(hash) ? hash : 'tasks';
-  });
   const setActiveView = useCallback((view: string) => {
-    setActiveViewRaw(view);
     window.history.replaceState(null, '', `#${view}`);
+    setRoute({ view, taskAgentId: null });
   }, []);
+  const setSelectedAgent = useCallback(
+    (id: string | null) => {
+      // Selecting another agent directly ends the visit from the board.
+      if (taskAgentId) setActiveView('agents');
+      setListAgentId(id);
+    },
+    [taskAgentId, setActiveView]
+  );
   const [detailActiveTab, setDetailActiveTab] = useState('chat');
   const [requestedTab, setRequestedTab] = useState<string | null>(null);
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
@@ -271,33 +270,41 @@ export default function Dashboard({
   }, [activeView, loadProjects, loadSkills]);
 
   useEffect(() => {
-    const onHashChange = () => {
-      const hash = viewFromHash();
-      if (VALID_VIEWS.includes(hash)) setActiveViewRaw(hash);
+    const syncRoute = () => {
+      const route = readRoute();
+      if (route) setRoute(route);
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
   }, []);
 
   useClickOutside(mobileMenuRef, () => setMobileMenuOpen(false), mobileMenuOpen);
   useClickOutside(userMenuRef, () => setUserMenuOpen(false), userMenuOpen);
 
-  const handleNavigateToVoiceAgent = useCallback((agentId: string) => {
-    setSelectedAgent(agentId);
-    setRequestedTab('chat');
-    // Clear requestedTab after it's consumed
-    setTimeout(() => setRequestedTab(null), 100);
-  }, []);
-
-  const handleNavigateToAgent = useCallback(
+  const handleNavigateToVoiceAgent = useCallback(
     (agentId: string) => {
-      setActiveView('agents');
       setSelectedAgent(agentId);
       setRequestedTab('chat');
+      // Clear requestedTab after it's consumed
       setTimeout(() => setRequestedTab(null), 100);
     },
-    [setActiveView]
+    [setSelectedAgent]
   );
+
+  const handleNavigateToAgent = useCallback((agentId: string) => {
+    // Keep the board behind the chat for both the panel and browser Back buttons.
+    setRoute(openTaskAgent(window.history, agentId));
+    setListAgentId(null);
+  }, []);
+
+  const handleCloseAgent = () => {
+    if (taskAgentId) window.history.back();
+    else setListAgentId(null);
+  };
 
   // Sort agents with 'Swarm Leaders' role first. Memoized: a fresh array on
   // every render (each streamed chunk re-renders Dashboard) would defeat the
@@ -837,7 +844,7 @@ export default function Dashboard({
                 thinking={thinkingMap[selectedAgentData.id]}
                 streamBuffer={streamBuffers[selectedAgentData.id]}
                 socket={socket}
-                onClose={() => setSelectedAgent(null)}
+                onClose={handleCloseAgent}
                 onSelectAgent={setSelectedAgent}
                 onRefresh={onRefresh}
                 onActiveTabChange={setDetailActiveTab}
