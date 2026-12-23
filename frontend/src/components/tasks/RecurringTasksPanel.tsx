@@ -18,7 +18,13 @@ import {
   type TaskTemplate,
 } from '../../api';
 import { errorMessage } from '../../utils/errors';
-import { buildRecurrence, recurrenceLabel, RECURRENCE_PERIODS } from './taskConstants';
+import { useLanguage } from '../../contexts/LanguageContext';
+import {
+  buildRecurrence,
+  buildTemplateUpdate,
+  recurrenceEditorPeriod,
+  recurrenceLabel,
+} from './taskConstants';
 import RecurrenceFields from './RecurrenceFields';
 import type { TaskRecurrencePeriod } from '../../types';
 
@@ -60,6 +66,7 @@ export default function RecurringTasksPanel({
   onClose,
   onChanged,
 }: RecurringTasksPanelProps) {
+  const { t } = useLanguage();
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +78,7 @@ export default function RecurringTasksPanel({
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   // Editor state — seeded from the rule when the pencil is clicked.
+  const [description, setDescription] = useState('');
   const [period, setPeriod] = useState<TaskRecurrencePeriod>('daily');
   const [customInterval, setCustomInterval] = useState(60);
   const [retentionDays, setRetentionDays] = useState(0);
@@ -94,10 +102,8 @@ export default function RecurringTasksPanel({
 
   const startEditing = (template: TaskTemplate) => {
     const rec = template.recurrence;
-    // A stored interval that matches no preset is a custom one, whatever the
-    // `period` field says — the presets are the only values the select offers.
-    const preset = RECURRENCE_PERIODS.find(p => p.minutes === rec?.intervalMinutes);
-    setPeriod(preset ? (preset.value as TaskRecurrencePeriod) : 'custom');
+    setDescription(template.text);
+    setPeriod(recurrenceEditorPeriod(rec));
     setCustomInterval(rec?.intervalMinutes || 60);
     setRetentionDays(rec?.historyRetentionDays || 0);
     setKeepLast(rec?.keepLastOccurrences || 0);
@@ -105,16 +111,19 @@ export default function RecurringTasksPanel({
     setEditingId(template.id);
   };
 
-  const handleSave = async (templateId: string) => {
-    setBusyId(templateId);
+  const handleSave = async (template: TaskTemplate) => {
+    const changes = buildTemplateUpdate(
+      template,
+      description,
+      buildRecurrence(period, customInterval, retentionDays, keepLast, onOverlap)
+    );
+    setBusyId(template.id);
     try {
-      await updateTaskTemplate(templateId, {
-        recurrence: buildRecurrence(period, customInterval, retentionDays, keepLast, onOverlap),
-      });
+      if (Object.keys(changes).length) await updateTaskTemplate(template.id, changes);
       setEditingId(null);
       await load();
     } catch (err) {
-      setError(errorMessage(err) || 'Failed to save the schedule');
+      setError(errorMessage(err) || t('recurringTasks.saveError'));
     } finally {
       setBusyId(null);
     }
@@ -261,9 +270,8 @@ export default function RecurringTasksPanel({
                         <button
                           onClick={() => (isEditing ? setEditingId(null) : startEditing(template))}
                           className="px-2.5 py-1.5 text-xs text-dark-300 bg-dark-700 rounded-lg hover:bg-dark-600 transition-colors"
-                          title="Edit the schedule"
                         >
-                          {isEditing ? 'Close' : 'Edit'}
+                          {isEditing ? t('recurringTasks.close') : t('recurringTasks.edit')}
                         </button>
                         {confirmDelete === template.id ? (
                           <div className="flex items-center gap-1">
@@ -297,6 +305,17 @@ export default function RecurringTasksPanel({
 
                     {isEditing && (
                       <div className="px-4 pb-4 space-y-3 border-t border-dark-700/60 pt-3">
+                        <label className="block text-xs text-dark-400">
+                          {t('recurringTasks.description')}
+                          <textarea
+                            value={description}
+                            onChange={e => setDescription(e.target.value)}
+                            rows={5}
+                            maxLength={20000}
+                            disabled={isBusy}
+                            className="block w-full mt-1 px-3 py-2 resize-y bg-dark-800 border border-dark-700 rounded-lg text-sm text-dark-200 focus:outline-none focus:border-teal-500"
+                          />
+                        </label>
                         <RecurrenceFields
                           period={period}
                           onPeriodChange={setPeriod}
@@ -312,7 +331,7 @@ export default function RecurringTasksPanel({
                         />
                         <div className="flex justify-end">
                           <button
-                            onClick={() => handleSave(template.id)}
+                            onClick={() => handleSave(template)}
                             disabled={isBusy}
                             className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white
                               bg-teal-600 hover:bg-teal-500 rounded-lg transition-colors disabled:opacity-50"
@@ -322,7 +341,7 @@ export default function RecurringTasksPanel({
                             ) : (
                               <Save className="w-3 h-3" />
                             )}
-                            Save schedule
+                            {t('recurringTasks.save')}
                           </button>
                         </div>
                       </div>

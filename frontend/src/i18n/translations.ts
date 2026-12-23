@@ -1,6 +1,17 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'recurringTasks.edit': { en: 'Edit', fr: 'Modifier' },
+  'recurringTasks.close': { en: 'Close', fr: 'Fermer' },
+  'recurringTasks.description': {
+    en: 'Description for future runs',
+    fr: 'Description des prochaines occurrences',
+  },
+  'recurringTasks.save': { en: 'Save', fr: 'Enregistrer' },
+  'recurringTasks.saveError': {
+    en: 'Could not save the recurring task.',
+    fr: 'Impossible d’enregistrer la tâche récurrente.',
+  },
   'skillLoading.label': { en: 'Plugin loading', fr: 'Chargement des plugins' },
   'skillLoading.inherit': { en: 'Use board setting', fr: 'Hériter du tableau' },
   'skillLoading.eager': { en: 'All at startup', fr: 'Tous au démarrage' },

@@ -109,6 +109,7 @@ Modal with two main areas:
 - **Repository** — picker of repos accessible via the board's GitHub plugin (`getBoardAvailableRepos`).
 - **Storage** — picker of OneDrive/Drive roots accessible via the board's OneDrive plugin (`getBoardAvailableStorages`).
 - **Recurrence** — ticking it turns this card into the first run of a recurring rule (period, overlap policy, run retention). The rule itself lives off the board, in the **Recurring tasks** panel (toolbar ↻); each period spawns a NEW card rather than resetting this one.
+  - In **Recurring tasks**, select **Edit** to change the description, schedule or both. Saving a new or empty description applies to future runs only. Existing cards keep their descriptions.
 - **Manual flag** — when set, the workflow will not auto-route this task.
 - **Transfer to another agent** — POST `/api/agents/:id/tasks/:taskId/transfer`.
 - **Commits panel** — list of linked commit hashes. Each commit row opens `AllCommitsDiffModal` to display the diff fetched via `GET /api/tasks/:id/commits/:hash/diff`.

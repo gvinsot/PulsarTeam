@@ -2,6 +2,7 @@ import { Bug, Sparkles, Wrench, ArrowUpCircle, BookOpen, HelpCircle } from 'luci
 import type { TaskRecurrenceInput } from '../../api';
 import type {
   BoardWorkflowColumn,
+  Task,
   TaskPriority,
   TaskRecurrence,
   TaskSource,
@@ -341,6 +342,30 @@ export function buildRecurrence(
     historyRetentionDays: retentionDays > 0 ? retentionDays : null,
     keepLastOccurrences: keepLast > 0 ? keepLast : null,
     onOverlap,
+  };
+}
+
+// The select can only show a preset when its interval matches the stored one.
+export function recurrenceEditorPeriod(rec: Task['recurrence']) {
+  return RECURRENCE_PERIODS.find(p => p.minutes === rec?.intervalMinutes)?.value ?? 'custom';
+}
+
+/** Leave untouched fields out of the PUT, including the schedule on text-only edits. */
+export function buildTemplateUpdate(
+  template: Pick<Task, 'text' | 'recurrence'>,
+  description: string,
+  recurrence: TaskRecurrenceInput
+) {
+  const prev = template.recurrence;
+  const scheduleChanged =
+    recurrence.period !== recurrenceEditorPeriod(prev) ||
+    recurrence.intervalMinutes !== (prev?.intervalMinutes || 60) ||
+    recurrence.historyRetentionDays !== (prev?.historyRetentionDays || null) ||
+    recurrence.keepLastOccurrences !== (prev?.keepLastOccurrences || null) ||
+    recurrence.onOverlap !== (prev?.onOverlap ?? 'skip');
+  return {
+    ...(description !== template.text && { description }),
+    ...(scheduleChanged && { recurrence }),
   };
 }
 
