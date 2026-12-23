@@ -617,6 +617,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         logger.debug(f"Command: {' '.join(cmd)} (cwd={cwd})")
 
         proc = None
+        auth_task = auth.watch_headless() if auth else None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -660,7 +661,8 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
                     pass
             raise
         finally:
-            if auth:
+            if auth_task:
+                auth_task.cancel()
                 await run_blocking(auth.finish)
 
         stdout = stdout_bytes.decode("utf-8", errors="replace").strip()
@@ -721,6 +723,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + TIMEOUT
         timed_out = False
+        auth_task = auth.watch_headless() if auth else None
         try:
             if self.pass_prompt_via_stdin:
                 if CLI_PREP_DELAY_S > 0:
@@ -791,7 +794,8 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
             except asyncio.CancelledError:
                 pass
 
-            if auth:
+            if auth_task:
+                auth_task.cancel()
                 await run_blocking(auth.finish)
 
         if timed_out:

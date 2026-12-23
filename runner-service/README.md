@@ -29,11 +29,18 @@ encrypted in `runner_configs` under the user scope. The API checks the current
 agent owner and rejects writes from superseded sessions.
 
 The runner restores credentials into each agent's private HOME before starting
-the CLI. It watches terminal logins and sign-outs and saves token changes after
-headless runs. Only provider keys and native auth data are shared. Model choices,
+the CLI. It watches for token changes during terminal and headless runs and
+checks again on exit. Only provider keys and native auth data are shared. Model choices,
 MCP configuration, project trust and other environment settings stay with the
 agent. Existing agent-scoped credentials are imported when that agent first
 starts if the owner has no login record. A recorded sign-out prevents reimport.
+
+Vibe stores its OIDC tokens in files. If two agents refresh the same session,
+Vibe can discard the rejected tokens in one HOME while leaving its OIDC
+selection in place. The runner ignores that incomplete state so the other
+agent can save the renewed tokens. Signing out clears the selection too.
+If the saved tokens were already lost or revoked, sign in again once from
+a Vibe terminal.
 
 ## Endpoints
 

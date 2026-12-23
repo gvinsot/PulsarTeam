@@ -20,6 +20,7 @@ from backends.hermes import HermesBackend
 from backends.openclaw import OpenClawBackend
 from backends.opencode import OpenCodeBackend
 from backends.vibe import VibeBackend
+from pty_session import PtySession
 
 
 @pytest.fixture
@@ -90,7 +91,15 @@ def test_owner_login_and_logout(backend, path, value, homes, api):
     source = Path(homes("a")["home"]) / path
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text(value)
-    asyncio.run(watcher.poll_once())
+    # A deploy can stop the terminal before its first scheduled poll.
+    session = PtySession(agent_id="a", cmd=[], cwd=homes("a")["home"], env={}, _creds_watcher=watcher)
+    asyncio.run(session.close())
+    fresh = homes("replacement")
+    restored = backend()._restore_persisted_config(fresh, "a")
+    source = Path(fresh["home"]) / path
+    assert source.read_text() == value
+    watcher = restored.watcher()
+    watcher.capture_baseline()
     backend()._restore_persisted_config(homes("b"), "b")
     target = Path(homes("b")["home"]) / path
     assert target.read_text() == value
@@ -196,6 +205,7 @@ def test_headless_hydrates_and_saves_rotation(stream, api, homes, monkeypatch):
 
     monkeypatch.setattr(cli_backend, "ensure_agent_user", ensure)
     monkeypatch.setattr(cli_backend, "CLI_PREP_DELAY_S", 0)
+    monkeypatch.setattr("pty_session.CREDS_SYNC_INTERVAL_SEC", 0.02)
     if os.getuid() == 0:
         monkeypatch.setattr(cli_backend, "get_subprocess_kwargs", lambda user: {})
     monkeypatch.setattr(backend, "_resolve_cwd", lambda _: homes("a")["home"])
@@ -207,11 +217,29 @@ def test_headless_hydrates_and_saves_rotation(stream, api, homes, monkeypatch):
         "_configure_azure",
     ):
         monkeypatch.setattr(backend, name, lambda *_: None)
+    # Keep the CLI running until its rotation has reached the store. A
+    # forced replacement could discard the private HOME before process exit.
+    request = httpx.request
+    saved = Path(homes("a")["home"]) / "saved"
+
+    def signal_save(method, url, **kwargs):
+        response = request(method, url, **kwargs)
+        if method == "PUT" and response.is_success:
+            saved.touch()
+        return response
+
+    monkeypatch.setattr(httpx, "request", signal_save)
     script = """
 import json
+import time
 from pathlib import Path
 path = Path.home() / '.vibe/oidc_tokens.json'
 assert json.loads(path.read_text()) == {'token':'original'}
+path.write_text(json.dumps({'token':'mid-run'}))
+deadline = time.monotonic() + 3
+while not (Path.home() / 'saved').exists():
+    assert time.monotonic() < deadline
+    time.sleep(0.01)
 path.write_text(json.dumps({'token':'rotated'}))
 print('ok')
 """
@@ -241,3 +269,84 @@ def test_incomplete_json_does_not_replace_valid_auth(api, homes):
     path.write_text('{"token": "rotated"}')
     auth.sync()
     assert records["opencode", "owner"]["files"]["auth.json"] == '{"token": "rotated"}'
+
+
+def _vibe_oidc_files(label):
+    # Vibe 3.x's file store wraps the serialized OIDC bundle in a named slot.
+    bundle = json.dumps({"refresh_token": label, "session_id": "test-session"})
+    return {
+        "auth_mechanism.json": json.dumps({"version": 1, "mechanism": "oidc", "source": "explicit"}),
+        "oidc_tokens.json": json.dumps({"version": 1, "entries": {"cli-oidc:v1:tokens": bundle}}),
+    }
+
+
+@pytest.mark.parametrize("rejected_first", [True, False])
+def test_vibe_rejected_refresh_cannot_erase_peer_rotation_on_redeploy(
+    homes, api, rejected_first
+):
+    records, _ = api
+    records["vibe", "owner"] = {"version": str(uuid.uuid4()), "files": _vibe_oidc_files("old")}
+    backend = VibeBackend()
+    first = backend._restore_persisted_config(homes("a"), "a")
+    second = backend._restore_persisted_config(homes("b"), "b")
+    rotated = _vibe_oidc_files("rotated")
+    # The successful refresh and a peer's invalid_grant can reach the API
+    # in either order. Vibe leaves the OIDC selector on refresh rejection.
+    (Path(homes("a")["home"]) / ".vibe/oidc_tokens.json").write_text(rotated["oidc_tokens.json"])
+    (Path(homes("b")["home"]) / ".vibe/oidc_tokens.json").unlink()
+    for auth in ([second, first] if rejected_first else [first, second]):
+        auth.finish()
+
+    # Same agent ID after replacement, no files from the previous runner.
+    fresh = homes("replacement")
+    VibeBackend()._restore_persisted_config(fresh, "a")
+    folder = Path(fresh["home"]) / ".vibe"
+    for name, value in rotated.items():
+        assert (folder / name).read_text() == value
+    assert not first.stale
+
+
+def test_vibe_explicit_logout_still_persists_across_separate_file_changes(homes, api):
+    records, _ = api
+    key = "vibe", "owner"
+    records[key] = {"version": str(uuid.uuid4()), "files": _vibe_oidc_files("original")}
+    auth = VibeBackend()._restore_persisted_config(homes("a"), "a")
+    watcher = auth.watcher()
+    watcher.capture_baseline()
+    folder = Path(homes("a")["home"]) / ".vibe"
+    before = records[key]
+    (folder / "oidc_tokens.json").unlink()
+    asyncio.run(watcher.poll_once())
+    assert records[key] == before
+    (folder / "auth_mechanism.json").unlink()
+    asyncio.run(watcher.poll_once())
+    assert records[key]["files"] == {}
+    assert records[key]["version"] != before["version"]
+
+
+@pytest.mark.parametrize("peer_logout", [False, True])
+def test_lost_save_response_resumes_sync_only_for_matching_login(homes, api, monkeypatch, peer_logout):
+    records, _ = api
+    key = "opencode", "owner"
+    request = httpx.request
+    dropped = False
+
+    def drop_first_response(method, url, **kwargs):
+        nonlocal dropped
+        response = request(method, url, **kwargs)
+        if method == "PUT" and not dropped:
+            dropped = True
+            if peer_logout:
+                records[key] = {"version": str(uuid.uuid4()), "files": {}}
+            raise httpx.ReadTimeout("Lost reply after commit")
+        return response
+
+    monkeypatch.setattr(httpx, "request", drop_first_response)
+    auth = OpenCodeBackend()._restore_persisted_config(homes("a"), "a")
+    path = Path(homes("a")["home"]) / ".local/share/opencode/auth.json"
+    path.parent.mkdir(parents=True)
+    for token in ("first", "rotated"):
+        path.write_text(json.dumps({"token": token}))
+        auth.sync()
+        assert auth.stale == peer_logout
+        assert records[key]["files"] == ({} if peer_logout else {"auth.json": path.read_text()})

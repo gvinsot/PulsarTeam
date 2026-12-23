@@ -4,6 +4,7 @@ A session mirrors only changes made since its own spawn. The API checks both
 ownership and the version that was hydrated, including for logout.
 """
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,20 @@ from command_security import sanitize_env
 from config import logger
 from . import cli_auth_files as native
 from .claude_token_store import get_subprocess_kwargs
+
+
+def _vibe_oidc_without_tokens(files):
+    """Vibe keeps the OIDC selector on invalid_grant, but removes it on sign-out.
+
+    Two isolated HOMEs can race to refresh the same session. Publishing the
+    loser's selector alone would consume the owner's version and prevent the
+    winner from saving the rotated token. Wait for the next file change instead.
+    """
+    selector = json.loads(files.get("auth_mechanism.json", "{}"))
+    if not isinstance(selector, dict) or selector.get("mechanism") != "oidc":
+        return False
+    tokens = json.loads(files.get("oidc_tokens.json", "{}"))
+    return not tokens or (isinstance(tokens, dict) and tokens.get("entries") == {})
 
 
 class OwnerAuth:
@@ -92,6 +107,12 @@ class OwnerAuth:
                     raise
             time.sleep(0.5 * (attempt + 1))
         if method == "PUT" and response.status_code == 409:
+            if attempt:
+                # The first PUT may have committed before its response was
+                # lost. Resume only if the owner still has that exact login.
+                current = self._request("GET")
+                if current["version"] and current["files"] == kwargs["json"]["files"]:
+                    return current
             self.stale = True
             logger.info("[%s] Superseded login, keeping newer owner credentials", self.runner)
             return None
@@ -129,11 +150,18 @@ class OwnerAuth:
                 return
             files = self._exchange()
             if files != self.baseline:
-                self._save(files)
+                if self.runner == "vibe" and _vibe_oidc_without_tokens(files):
+                    logger.info("[vibe] OIDC selector without tokens, skipping incomplete login")
+                else:
+                    self._save(files)
             self.signature = signature
 
+    def watch_headless(self):
+        """A long-running CLI can rotate at startup and outlive a deployment."""
+        return asyncio.create_task(self.watcher().run(lambda: self.stale))
+
     def finish(self):
-        """Headless commands can also rotate credentials."""
+        """Flush changes since the last poll, serialized with any in-flight sync."""
         try:
             self.sync()
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, httpx.HTTPError):
