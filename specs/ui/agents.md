@@ -51,6 +51,7 @@ The detail panel has six tabs. The Settings and Permissions tabs are **hidden** 
 Direct conversation with the agent.
 
 - Renders the agent's `conversationHistory` plus the live streaming buffer.
+- New Sandbox user messages show estimated message and total context tokens beside the time. The total covers the first request after trimming, including the message, system instructions, history and tool definitions. Estimates count text only and stay fixed across tool rounds. Older messages without measurements keep their timestamp alone.
 - Tool-call syntax (e.g. `@read_file(...)`) is rendered with dedicated chrome via `cleanToolSyntax` and the `ToolResultMessage` component.
 - Input area supports text and image attachments (image types accepted, ~10 MB max per file).
 - Controls:

@@ -18,7 +18,7 @@ import type { SessionClaims } from '../../middleware/session.js';
 import type { SecurityFlag, TaskTrustLevel } from '../../lib/taskTrust.js';
 
 import { lifecycleMethods } from './lifecycle.js';
-import { chatMethods } from './chat.js';
+import { chatMethods, type StreamOptions } from './chat.js';
 import { toolsMethods } from './tools.js';
 import { parsingMethods } from './parsing.js';
 import { tasksMethods } from './tasks.js';
@@ -293,7 +293,7 @@ export interface AgentManager {
     streamCallback: any,
     abortController: AbortController,
     activeTaskId?: string | null,
-    options?: { toolsEnabled?: boolean; maxTokens?: number; lazySkills?: boolean }
+    options?: StreamOptions
   ): Promise<{
     fullResponse: string;
     thinkingBuffer: string;

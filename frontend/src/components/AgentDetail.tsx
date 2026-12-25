@@ -266,6 +266,28 @@ export default function AgentDetail({
   }, [agent?.id, agent?.conversationHistory]);
 
   useEffect(() => {
+    if (!socket) return;
+    const onInputTokens = ({
+      agentId,
+      messageId,
+      inputEstimate,
+    }: {
+      agentId: string;
+      messageId: string;
+      inputEstimate: NonNullable<ConversationMessage['inputEstimate']>;
+    }) => {
+      if (agentId !== liveAgent.id || !messageId) return;
+      setHistory(prev =>
+        prev.map(m => (m._clientMessageId === messageId ? { ...m, inputEstimate } : m))
+      );
+    };
+    socket.on(WsEvents.STREAM_INPUT_TOKENS, onInputTokens);
+    return () => {
+      socket.off(WsEvents.STREAM_INPUT_TOKENS, onInputTokens);
+    };
+  }, [socket, liveAgent.id]);
+
+  useEffect(() => {
     const isStreaming = streamBuffer !== undefined;
     if (isStreaming) {
       hadStreamRef.current = true;
@@ -337,11 +359,11 @@ export default function AgentDetail({
 
       // Optimistically add the user message to history. If the ack reports
       // an error we roll it back so the user sees something is wrong.
-      const histEntry: any = {
+      const histEntry: ConversationMessage = {
         role: 'user',
         content: msg,
         timestamp: new Date().toISOString(),
-        _pendingMessageId: messageId,
+        _clientMessageId: messageId,
       };
       if (imagePreviewsForHistory) histEntry.images = imagePreviewsForHistory;
       setHistory(prev => [...prev, histEntry]);
@@ -350,7 +372,7 @@ export default function AgentDetail({
         // Drop the optimistic entry by its tag (so concurrent sends don't
         // accidentally remove the wrong one). Restore the input so the user
         // can retry without retyping.
-        setHistory(prev => prev.filter((m: any) => m._pendingMessageId !== messageId));
+        setHistory(prev => prev.filter(m => m._clientMessageId !== messageId));
         setMessage(prev => prev || msg);
         if (imagesToSend) setPendingImages(prev => (prev.length ? prev : pendingImages));
         sendingRef.current = false;
@@ -374,12 +396,7 @@ export default function AgentDetail({
 
         const status = ackResp?.status;
         if (status === 'accepted' || status === 'duplicate') {
-          // Strip the pending tag — the message is now real history.
-          setHistory(prev =>
-            prev.map((m: any) =>
-              m._pendingMessageId === messageId ? { ...m, _pendingMessageId: undefined } : m
-            )
-          );
+          // Keep the id for the input estimate, which arrives after acceptance.
           // sending/sendingRef are released when status flips off 'busy'
           return;
         }

@@ -1,6 +1,12 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'chat.messageTokens': { en: 'Message', fr: 'Message' },
+  'chat.contextTokens': { en: 'Context', fr: 'Contexte' },
+  'chat.inputEstimate': {
+    en: 'Estimated text tokens for the first request. Context includes the message, instructions, history and tool definitions. Images are excluded.',
+    fr: 'Estimation des tokens de texte du premier appel. Le contexte comprend le message, les instructions, l’historique et les définitions des outils. Les images sont exclues.',
+  },
   'recurringTasks.edit': { en: 'Edit', fr: 'Modifier' },
   'recurringTasks.close': { en: 'Close', fr: 'Fermer' },
   'recurringTasks.description': {

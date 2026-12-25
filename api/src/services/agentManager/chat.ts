@@ -1,4 +1,5 @@
 import type { AgentManager } from './index.js';
+import { WsEvents } from '../../ws/events.js';
 import { NATIVE_TOOL_RULES } from '../../data/skills.js';
 import { cancellable, throwIfStopped } from './cancellation.js';
 import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
@@ -84,6 +85,13 @@ const OUTPUT_FLOOR_TOKENS = 1024;
 const MIN_USEFUL_OUTPUT_TOKENS = 8192;
 
 const MAX_TOOL_IMAGES_PER_ROUND = 4;
+
+export interface StreamOptions {
+  toolsEnabled?: boolean;
+  maxTokens?: number;
+  lazySkills?: boolean;
+  onInputEstimate?: (estimate: { messageTokens: number; contextTokens: number }) => void;
+}
 
 /** A tool result as stored in history: images replaced by their count. */
 function withoutImages<T extends { images?: unknown }>(
@@ -393,7 +401,24 @@ export const chatMethods = {
         streamCallback,
         abortController,
         activeTaskId,
-        { lazySkills: skills.lazy }
+        {
+          lazySkills: skills.lazy,
+          // Only the first request describes the user's send. Later rounds
+          // include the model's own tool calls and their results.
+          onInputEstimate: isTopLevel
+            ? inputEstimate => {
+                historyEntry.inputEstimate = inputEstimate;
+                const messageId = this._activeStreams?.get(id)?.userMessageId;
+                if (messageId) {
+                  this._emit(WsEvents.STREAM_INPUT_TOKENS, {
+                    agentId: id,
+                    messageId,
+                    inputEstimate,
+                  });
+                }
+              }
+            : undefined,
+        } satisfies StreamOptions
       );
       loopMetrics?.recordModelCall(streamResult, messages);
       fullResponse = streamResult.fullResponse;
@@ -1810,7 +1835,7 @@ export const chatMethods = {
     streamCallback: any,
     abortController: AbortController,
     activeTaskId: string | null = null,
-    options: { toolsEnabled?: boolean; maxTokens?: number; lazySkills?: boolean } = {}
+    options: StreamOptions = {}
   ): Promise<{
     fullResponse: string;
     thinkingBuffer: string;
@@ -1925,6 +1950,17 @@ export const chatMethods = {
       useCliRunner || options.toolsEnabled === false
         ? []
         : nativeToolsForChat(options.lazySkills ?? agent.skillLoading === 'lazy');
+    if (!useCliRunner && options.onInputEstimate) {
+      // Use the same text estimator as compaction, after truncation. Tool
+      // schemas travel alongside messages. Image bytes aren't text tokens.
+      const schemaTokens = tools.length
+        ? this._estimateTokens([{ content: JSON.stringify(tools) }])
+        : 0;
+      options.onInputEstimate({
+        messageTokens: this._estimateTokens(messages.slice(-1)),
+        contextTokens: estimatedContextTokens + schemaTokens,
+      });
+    }
     const first = await consume({
       agent,
       id,

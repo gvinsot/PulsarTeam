@@ -26,6 +26,7 @@ Events are split into:
 | Event | Payload | Effect |
 |---|---|---|
 | `agent:stream:start` | `{ agentId }` | A new assistant turn is starting; clients reset the streaming buffer. |
+| `agent:stream:input-tokens` | `{ agentId, messageId, inputEstimate: { messageTokens, contextTokens } }` | Sandbox text estimates for the initial request. The sender matches them to the optimistic user message by ID. |
 | `agent:stream:chunk` | `{ agentId, chunk }` | A piece of the streamed reply. |
 | `agent:stream:end` | `{ agentId }` | End of the turn. Clients move the buffer into `conversationHistory` (via the next `agent:updated`). |
 | `agent:stream:error` | `{ agentId, error }` | Streaming failed; clients show a toast. |
@@ -74,7 +75,7 @@ These events are accepted by the server-side socket handlers. Most have an equiv
 
 | Event | Payload | Notes |
 |---|---|---|
-| `agent:chat` | `{ agentId, message, images? }` | Send a chat message (equiv. to `POST /api/agents/:id/chat`). |
+| `agent:chat` | `{ agentId, message, messageId?, images? }` | Send a chat message (equiv. to `POST /api/agents/:id/chat`). |
 | `broadcast:message` | `{ message, agentIds? }` | Broadcast (equiv. to `POST /api/agents/broadcast/all`). |
 | `agent:handoff` | `{ agentId, targetAgentId, context, taskId? }` | Handoff. |
 | `agents:refresh` | `{}` | Force a re-emission of `agents:list`. |

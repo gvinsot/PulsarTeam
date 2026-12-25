@@ -230,6 +230,8 @@ export interface ConversationMessage {
   fromAgent?: string;
   /** Key written only when the user attached images to that turn. */
   images?: ChatImage[];
+  /** Text sent in the first Sandbox request, including tool schemas in the total. */
+  inputEstimate?: { messageTokens: number; contextTokens: number };
   /** Assistant entries only, and only when > 0 — an instant reply has no key. */
   durationMs?: number;
   /** Assistant entries only, and only when > 0. */
@@ -240,10 +242,8 @@ export interface ConversationMessage {
    *  consumer reads it. Element shape is unknowable from the code, hence
    *  `unknown[]` rather than `any[]`. */
   delegationResults?: unknown[];
-  /** CLIENT-ONLY optimistic tag: never produced by the API, stripped on ack or
-   *  on rollback (AgentDetail.tsx:221-257). Declared here because the chat state
-   *  holds locally-pending entries in the same array. */
-  _pendingMessageId?: string;
+  /** Matches the optimistic entry to its live estimate until history refreshes. */
+  _clientMessageId?: string;
 }
 
 /** Redacted presence marker for a per-agent MCP server bearer token — RESPONSE

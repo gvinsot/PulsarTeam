@@ -2,6 +2,8 @@ import { deferred } from './helpers/deferred.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chatMethods } from '../agentManager/chat.js';
+import { compactionMethods } from '../agentManager/compaction.js';
+import { WsEvents } from '../../ws/events.js';
 import { statusMethods } from '../agentManager/status.js';
 
 function harness(rounds: any[][], terminal = false, runner = 'sandbox') {
@@ -84,6 +86,59 @@ const toolCalls = {
   type: 'tool_calls',
   toolCalls: [{ id: 'read-1', name: 'read_file', arguments: { path: 'README.md' } }],
 };
+
+test('Sandbox publishes and keeps the first trimmed request estimate across tool rounds', async () => {
+  const { agent, manager } = harness([]);
+  Object.assign(manager, compactionMethods);
+  manager._streamAndContinue = chatMethods._streamAndContinue;
+  manager.resolveLlmConfig = () => ({ provider: 'ollama', contextLength: 8192, maxTokens: 1024 });
+  manager._activeStreams = new Map([[agent.id, { userMessageId: 'message-1' }]]);
+  const events: unknown[] = [];
+  manager._emit = (event: string, payload: unknown) => {
+    if (event === WsEvents.STREAM_INPUT_TOKENS) events.push(payload);
+  };
+  const history = 'x'.repeat(24000);
+  manager._assembleMessages = async (_agent: unknown, messages: unknown[]) => {
+    messages.push({ role: 'assistant', content: history }, { role: 'user', content: 'Bonjour' });
+    return { managesContext: false, isTaskExecution: false };
+  };
+  let calls = 0;
+  manager._consumeStream = async (
+    _provider: unknown,
+    messages: { content: string }[],
+    { tools }: { tools: unknown[] }
+  ) => {
+    if (++calls === 1) {
+      assert.ok(messages[1].content.length < history.length);
+      assert.ok(tools.length > 0);
+      const inputEstimate = {
+        messageTokens: 3,
+        contextTokens:
+          Math.ceil(messages.map(m => m.content).join('').length / 3) +
+          Math.ceil(JSON.stringify(tools).length / 3),
+      };
+      assert.deepEqual(events, [{ agentId: agent.id, messageId: 'message-1', inputEstimate }]);
+    }
+    return {
+      text: calls === 1 ? '' : 'Done',
+      thinking: '',
+      finishReason: 'stop',
+      inputTokens: 1,
+      outputTokens: 1,
+      toolCalls: calls === 1 ? toolCalls.toolCalls : [],
+    };
+  };
+  await manager.sendMessage(agent.id, 'Bonjour', null);
+  assert.equal(calls, 2);
+  assert.equal(events.length, 1);
+  const [user, assistant] = JSON.parse(JSON.stringify(agent.conversationHistory));
+  assert.deepEqual(events[0], {
+    agentId: agent.id,
+    messageId: 'message-1',
+    inputEstimate: user.inputEstimate,
+  });
+  assert.equal(assistant.inputEstimate, undefined);
+});
 
 test('sandbox history retains all streamed prose, tool progress and reasoning across rounds', async () => {
   const { manager, agent } = harness([

@@ -98,6 +98,8 @@ Send a message to the agent.
 ### GET `/api/agents/:id/history`
 Full conversation history of the agent.
 
+Sandbox user entries can include `inputEstimate: { messageTokens, contextTokens }`. Both counts estimate text at three characters per token for the first model request after truncation. The total includes tool schemas and the message itself. Image data is excluded.
+
 ### DELETE `/api/agents/:id/history`
 Wipe history.
 

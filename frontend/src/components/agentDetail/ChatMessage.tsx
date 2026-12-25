@@ -4,6 +4,7 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ChevronDown, ChevronRight, ArrowRight, Clock, Scissors } from 'lucide-react';
 import type { ConversationMessage } from '../../types';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 const markdownRemarkPlugins = [remarkGfm];
 import { cleanToolSyntax } from './cleanToolSyntax';
@@ -226,6 +227,23 @@ function ThinkingDetails({ text, defaultOpen }: { text: string; defaultOpen: boo
   );
 }
 
+function InputEstimate({
+  messageTokens,
+  contextTokens,
+}: NonNullable<ConversationMessage['inputEstimate']>) {
+  const { t, lang } = useLanguage();
+  return (
+    <span className="flex flex-wrap gap-x-2" title={t('chat.inputEstimate')}>
+      <span>
+        {t('chat.messageTokens')} ≈ {messageTokens.toLocaleString(lang)} tok
+      </span>
+      <span>
+        {t('chat.contextTokens')} ≈ {contextTokens.toLocaleString(lang)} tok
+      </span>
+    </span>
+  );
+}
+
 function ChatMessage({
   message,
   index,
@@ -341,6 +359,7 @@ function ChatMessage({
               <Clock className="w-2.5 h-2.5" />
               {new Date(message.timestamp).toLocaleTimeString()}
             </span>
+            {isUser && message.inputEstimate && <InputEstimate {...message.inputEstimate} />}
             {!isUser && (message.durationMs != null || message.outputTokens != null) && (
               <>
                 <span className="text-dark-600">·</span>

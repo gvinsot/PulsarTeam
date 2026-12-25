@@ -2,19 +2,39 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { LanguageProvider } from '../../../contexts/LanguageContext.js';
 import ChatMessage, { RichAssistantContent } from '../ChatMessage.js';
 import { sameRenderedMessage } from '../chatWindow.js';
 import type { ConversationMessage } from '../../../types/agent.js';
 
 function render(message: Partial<ConversationMessage>) {
   return renderToStaticMarkup(
-    createElement(ChatMessage, {
-      message: { role: 'assistant', content: '', timestamp: '2026-10-08T10:00:00Z', ...message },
-      index: 0,
-      isLast: true,
+    createElement(LanguageProvider, {
+      children: createElement(ChatMessage, {
+        message: { role: 'assistant', content: '', timestamp: '2026-10-08T10:00:00Z', ...message },
+        index: 0,
+        isLast: true,
+      }),
     })
   );
 }
+
+test('Sandbox shows both input estimates beside the timestamp only for measured user messages', () => {
+  const inputEstimate = { messageTokens: 7, contextTokens: 12345 };
+  const user: ConversationMessage = {
+    role: 'user',
+    content: 'Hello',
+    timestamp: '2026-10-08T10:00:00Z',
+  };
+  const html = render({ ...user, inputEstimate });
+  assert.match(
+    html,
+    /text-\[10px\][^>]*>.*lucide-clock.*Message ≈ 7 tok.*Context[e]? ≈ 12.345 tok.*<\/p>/u
+  );
+  assert.equal(sameRenderedMessage(user, { ...user, inputEstimate }), false);
+  assert.doesNotMatch(render(user), /≈/);
+  assert.doesNotMatch(render({ role: 'assistant', inputEstimate }), /≈/);
+});
 
 test('completed sandbox messages keep the transcript instead of the tool-only placeholder', () => {
   const html = render({

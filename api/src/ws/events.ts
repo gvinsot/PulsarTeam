@@ -11,6 +11,7 @@ export const WsEvents = {
 
   // Streaming
   STREAM_START: 'agent:stream:start',
+  STREAM_INPUT_TOKENS: 'agent:stream:input-tokens',
   STREAM_CHUNK: 'agent:stream:chunk',
   STREAM_END: 'agent:stream:end',
   STREAM_ERROR: 'agent:stream:error',
