@@ -127,8 +127,19 @@ function linkifyRawUrls(text: string) {
   return reconstructed.replace(/(https?:\/\/[^\s,)"']+)/g, url => `[${url}](${url})`);
 }
 
-// Make all links open in a new tab
-const markdownLinkNewTab: Components = {
+const assistantMarkdown: Components = {
+  p: ({ node, children }) => {
+    // Older Sandbox transcripts put progress and prose in the same paragraph.
+    // Preserve those line breaks and multiline commands, without changing prose elsewhere.
+    const progress = node?.children.some(
+      child => child.type === 'text' && /^[✓✗] (?:Running:|MCP:)/m.test(child.value)
+    );
+    return (
+      <p className={progress ? 'whitespace-pre-line [overflow-wrap:anywhere]' : undefined}>
+        {children}
+      </p>
+    );
+  },
   a: ({ href, children }) => (
     <a href={href} target="_blank" rel="noopener noreferrer">
       {children}
@@ -143,7 +154,7 @@ export function RichAssistantContent({ text }: { text: string }) {
   // If there are no delegation blocks, fast-path to plain markdown
   if (segments.length === 1 && segments[0].type === 'text') {
     return (
-      <ReactMarkdown remarkPlugins={markdownRemarkPlugins} components={markdownLinkNewTab}>
+      <ReactMarkdown remarkPlugins={markdownRemarkPlugins} components={assistantMarkdown}>
         {linkifyRawUrls(segments[0].content)}
       </ReactMarkdown>
     );
@@ -157,7 +168,7 @@ export function RichAssistantContent({ text }: { text: string }) {
           <ReactMarkdown
             key={i}
             remarkPlugins={markdownRemarkPlugins}
-            components={markdownLinkNewTab}
+            components={assistantMarkdown}
           >
             {linkifyRawUrls(seg.content)}
           </ReactMarkdown>

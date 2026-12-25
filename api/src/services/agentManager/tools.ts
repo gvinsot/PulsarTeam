@@ -11,6 +11,7 @@ import { checkToolHooks } from '../toolHooks.js';
 import { restrictedToolRefusal } from '../security/externalRunProfile.js';
 import { getTaskCommitRun, reconcileTaskCommits } from './tools/gitReconcile.js';
 import { HANDLERS, appendTaskNote, HandlerCtx } from './tools/handlers.js';
+import { toolProgress } from './tools/progress.js';
 import { enrichAssignee } from '../taskMutations.js';
 import { errorMessage } from '../../lib/errors.js';
 
@@ -508,10 +509,7 @@ export const toolsMethods = {
           };
         }
 
-        if (streamCallback) {
-          const statusIcon = result.success ? '✓' : '✗';
-          streamCallback(`\n${statusIcon} ${toolLabel}\n`);
-        }
+        streamCallback?.(toolProgress(result.success, toolLabel));
 
         if (result.success) {
           this._emit('agent:tool:result', {

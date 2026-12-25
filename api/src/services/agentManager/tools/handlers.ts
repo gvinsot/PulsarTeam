@@ -45,6 +45,7 @@ import {
 import { renderTaskPlan } from '../promptSections.js';
 import { gateDeferredSkill, loadSkill, mcpAccess } from '../skillLoading.js';
 import { checkTerminalUpdate } from '../completionGuard.js';
+import { mcpToolTarget, toolProgress } from './progress.js';
 
 export interface HandlerCtx {
   mgr: any;
@@ -1181,7 +1182,8 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
     if (streamCallback) streamCallback(`\n📘 Skill loaded for ${serverName}\n`);
     return { tool: 'mcp_call', args: call.args, success: false, error: skillText };
   }
-  const mcpLabel = `MCP: ${serverName} → ${toolName}`;
+  const target = mcpToolTarget(_resolvedServerId, toolName, nativeArguments);
+  const mcpLabel = `MCP: ${serverName} → ${toolName}${target ? ' ' + target : ''}`;
   agent.currentThinking = mcpLabel;
   mgr._emit('agent:thinking', { agentId, thinking: mcpLabel });
   mgr._emit('agent:tool:start', {
@@ -1210,10 +1212,7 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
       agent.boardId || null
     );
 
-    if (streamCallback) {
-      const icon = mcpResult.success ? '✓' : '✗';
-      streamCallback(`\n${icon} ${mcpLabel}\n`);
-    }
+    streamCallback?.(toolProgress(mcpResult.success, mcpLabel));
 
     mgr._emit('agent:tool:result', {
       agentId,
@@ -1227,7 +1226,7 @@ const handleMcpCall: ToolHandler = async ({ mgr, agent, agentId, call, streamCal
     return { tool: 'mcp_call', args: call.args, ...mcpResult };
   } catch (mcpErr: any) {
     console.error(`❌ [MCP] Agent "${agent.name}" mcp_call failed: ${mcpErr.message}`);
-    if (streamCallback) streamCallback(`\n✗ ${mcpLabel}: ${mcpErr.message}\n`);
+    streamCallback?.(toolProgress(false, `${mcpLabel}: ${mcpErr.message}`));
     mgr._emit('agent:tool:error', {
       agentId,
       agentName: agent.name,

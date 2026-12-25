@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import ChatMessage from '../ChatMessage.js';
+import ChatMessage, { RichAssistantContent } from '../ChatMessage.js';
 import { sameRenderedMessage } from '../chatWindow.js';
 import type { ConversationMessage } from '../../../types/agent.js';
 
@@ -33,6 +33,31 @@ test('existing messages and final model responses remain visible', () => {
   assert.ok(
     render({ content: 'Answer', displayContent: '✓ read_file\nAnswer' }).includes('Answer')
   );
+});
+
+test('Sandbox commands and MCP targets stay separate from the next model paragraph', () => {
+  const text =
+    '✓ Running: docker version\ndocker buildx version\n\n✓ MCP: Web Browser → crawl https://example.org/docs\n\nLes tests passent.';
+  const live = renderToStaticMarkup(createElement(RichAssistantContent, { text }));
+  for (const html of [live, render({ displayContent: text })]) {
+    assert.match(
+      html,
+      /whitespace-pre-line[^>]*>✓ Running: docker version\ndocker buildx version<\/p>/
+    );
+    assert.match(html, /href="https:\/\/example.org\/docs"/);
+    assert.match(html, /<\/a><\/p>\s*<p>Les tests passent\.<\/p>/);
+  }
+});
+
+test('older single-newline Sandbox transcripts retain line breaks without changing ordinary prose', () => {
+  const html = render({
+    displayContent: '✓ Running: docker version\nLes tests passent.\n\nOne\ntwo',
+  });
+  assert.match(
+    html,
+    /whitespace-pre-line[^>]*>✓ Running: docker version\nLes tests passent\.<\/p>/
+  );
+  assert.match(html, /<p>One\ntwo<\/p>/);
 });
 
 test('reasoning-only responses remain accessible after completion', () => {
