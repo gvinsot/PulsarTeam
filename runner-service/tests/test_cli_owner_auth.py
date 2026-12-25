@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import uuid
 
 import httpx
@@ -158,14 +159,12 @@ def test_mixed_files_share_only_auth(backend, path, raw, local, homes, api):
     assert local not in agents["a"][Path(path).name]
 
 
-def test_vibe_recipe_shares_oidc_without_service_override(homes, api, monkeypatch):
-    _, agents = api
-
+@pytest.fixture
+def vibe_backend(homes, monkeypatch):
     async def ensure(agent_id, owner_id):
         return homes(agent_id, owner_id)
 
     monkeypatch.setattr(cli_backend, "ensure_agent_user", ensure)
-    monkeypatch.setenv("MISTRAL_API_KEY", "fallback")
     backend = VibeBackend()
     for name in (
         "_configure_mcp",
@@ -175,6 +174,13 @@ def test_vibe_recipe_shares_oidc_without_service_override(homes, api, monkeypatc
     ):
         monkeypatch.setattr(backend, name, lambda *_: None)
     monkeypatch.setattr(backend, "_get_llm_config", lambda _: None)
+    return backend
+
+
+def test_vibe_recipe_shares_oidc_without_service_override(vibe_backend, api, monkeypatch):
+    _, agents = api
+    backend = vibe_backend
+    monkeypatch.setenv("MISTRAL_API_KEY", "fallback")
     recipe = asyncio.run(backend.prepare_interactive("a", "owner"))
     assert recipe["env"]["VIBE_TOKEN_STORE"] == "file"
     watcher = recipe["creds_watcher"]
@@ -271,13 +277,77 @@ def test_incomplete_json_does_not_replace_valid_auth(api, homes):
     assert records["opencode", "owner"]["files"]["auth.json"] == '{"token": "rotated"}'
 
 
-def _vibe_oidc_files(label):
+def _vibe_oidc_files(label, **fields):
     # Vibe 3.x's file store wraps the serialized OIDC bundle in a named slot.
-    bundle = json.dumps({"refresh_token": label, "session_id": "test-session"})
+    bundle = json.dumps({"refresh_token": label, "session_id": "test-session", **fields})
     return {
         "auth_mechanism.json": json.dumps({"version": 1, "mechanism": "oidc", "source": "explicit"}),
         "oidc_tokens.json": json.dumps({"version": 1, "entries": {"cli-oidc:v1:tokens": bundle}}),
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("logout", [False, True])
+async def test_vibe_cold_start_waits_for_owner_rotation(vibe_backend, api, logout):
+    records, _ = api
+    old = _vibe_oidc_files("old", expires_at=time.time() - 60)
+    fresh = _vibe_oidc_files("new", expires_at=time.time() + 3600)
+    for owner in ("owner", "other"):
+        records["vibe", owner] = {"version": str(uuid.uuid4()), "files": old}
+    start = vibe_backend.prepare_interactive
+    first = await start("a", "owner")
+    watcher = first["creds_watcher"]
+    watcher.capture_baseline()
+    peer = asyncio.create_task(start("b", "owner"))
+    # Waiting for the first CLI to rotate must not stall unrelated owners.
+    await asyncio.wait_for(start("c", "other"), timeout=2)
+    done, _ = await asyncio.wait({peer}, timeout=0.1)
+    assert not done
+
+    tokens = Path(first["env"]["HOME"]) / ".vibe/oidc_tokens.json"
+    if logout:
+        tokens.unlink()
+        tokens.with_name("auth_mechanism.json").unlink()
+    else:
+        tokens.write_text(fresh["oidc_tokens.json"])
+    await watcher.poll_once()
+    second = await asyncio.wait_for(peer, timeout=2)
+    restored = Path(second["env"]["HOME"]) / ".vibe/oidc_tokens.json"
+    assert records["vibe", "other"]["files"] == old
+    if logout:
+        assert not restored.exists()
+        assert not restored.with_name("auth_mechanism.json").exists()
+        return
+    assert restored.read_text() == fresh["oidc_tokens.json"]
+    # The waiting session must also have adopted the new API version.
+    rotated = _vibe_oidc_files("next", expires_at=time.time() + 7200)
+    restored.write_text(rotated["oidc_tokens.json"])
+    await second["creds_watcher"].poll_once()
+    assert records["vibe", "owner"]["files"] == rotated
+
+
+@pytest.mark.asyncio
+async def test_vibe_stalled_refresh_does_not_block_recovery(vibe_backend, api, monkeypatch):
+    records, _ = api
+    records["vibe", "owner"] = {
+        "version": str(uuid.uuid4()),
+        "files": _vibe_oidc_files("old", expires_at=time.time() + 10),
+    }
+    monkeypatch.setattr("backends.vibe._REFRESH_WAIT_SECONDS", 0.3)
+    await vibe_backend.prepare_interactive("a", "owner")
+    # No CLI starts for a. Allow b to launch and sign in if necessary.
+    await asyncio.wait_for(vibe_backend.prepare_interactive("b", "owner"), timeout=2)
+
+
+def test_vibe_only_coordinates_refreshable_oidc_sessions():
+    from backends.vibe import _needs_oidc_refresh
+
+    assert _needs_oidc_refresh(_vibe_oidc_files("old", expires_at=time.time() + 10))
+    assert not _needs_oidc_refresh(_vibe_oidc_files("fresh", expires_at=time.time() + 3600))
+    assert not _needs_oidc_refresh(_vibe_oidc_files(None, expires_at=0))
+    assert not _needs_oidc_refresh({".env": "MISTRAL_API_KEY=example"})
+    assert not _needs_oidc_refresh({"auth_mechanism.json": '{"mechanism":"oidc"}'})
+    assert not _needs_oidc_refresh(_vibe_oidc_files("unknown"))
 
 
 @pytest.mark.parametrize("rejected_first", [True, False])

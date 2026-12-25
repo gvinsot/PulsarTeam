@@ -32,13 +32,17 @@ Base instructions go to ~/.vibe/AGENTS.md, Vibe's documented user-level
 instructions file.
 """
 
+import asyncio
 import json
 import os
+import time
 from typing import Optional
 
 from dotenv import dotenv_values
 
 from config import logger
+from .claude_token_store import run_blocking
+from .cli_auth import OwnerAuth
 from .cli_backend import CliBackend
 from .runner_mcp_config import fetch_vibe_mcp_servers
 from .runner_instructions_config import configure_vibe_instructions
@@ -46,6 +50,24 @@ from .runner_instructions_config import configure_vibe_instructions
 # Files under ~/.vibe that the user configures in the terminal (/model,
 # `vibe --setup`) and that we persist/restore across stateless restarts.
 _VIBE_PERSISTED_FILES = ("config.toml", ".env")
+
+# Allow the first CLI to start and its credentials watcher to publish a
+# refresh (normally polled every 5 s). A failed spawn must not block login.
+_REFRESH_WAIT_SECONDS = 12.0
+
+
+def _needs_oidc_refresh(files: dict) -> bool:
+    """Mirror Vibe's 30-second access token leeway for its v1 file store."""
+    try:
+        selector = json.loads(files["auth_mechanism.json"])
+        if selector["mechanism"] != "oidc":
+            return False
+        store = json.loads(files["oidc_tokens.json"])
+        bundle = json.loads(store["entries"]["cli-oidc:v1:tokens"])
+        return bool(bundle["refresh_token"]) and bundle["expires_at"] <= time.time() + 30
+    except (KeyError, TypeError, ValueError):
+        # Leave unknown formats and non-OIDC logins to the CLI.
+        return False
 
 
 class VibeBackend(CliBackend):
@@ -69,6 +91,31 @@ class VibeBackend(CliBackend):
         # Kept across a failed fetch so a transient team-api outage doesn't
         # strip the agent's tools for that spawn.
         self._mcp_env: dict[str, str] = {}
+        self._refreshing: dict[tuple[str, str], OwnerAuth] = {}
+
+    async def _restore_for_spawn(self, agent_user, agent_id):
+        auth = await super()._restore_for_spawn(agent_user, agent_id)
+        if not auth or not auth.version or not _needs_oidc_refresh(auth.baseline):
+            return auth
+
+        # Vibe locks refreshes within one HOME. After a redeploy many isolated
+        # HOMEs can start with the same single-use refresh token. Let one CLI
+        # use it first, without occupying the workers needed to start that CLI.
+        key = (auth.user["owner_id"], auth.version)
+        first = self._refreshing.get(key)
+        if first is None:
+            self._refreshing[key] = auth
+            asyncio.get_running_loop().call_later(
+                _REFRESH_WAIT_SECONDS, self._refreshing.pop, key, None
+            )
+            return auth
+
+        while self._refreshing.get(key) is first and first.version == auth.version and not first.stale:
+            await asyncio.sleep(0.1)
+        # Re-read through this agent's owner check, including the new version
+        # for future saves. A concurrent logout must also reach this HOME.
+        await run_blocking(auth.restore, {})
+        return auth
 
     def _configure_mcp(self, agent_user, agent_id) -> None:
         if not agent_id:

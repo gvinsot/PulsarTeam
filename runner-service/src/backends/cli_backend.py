@@ -532,6 +532,10 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
             }
         }
 
+    async def _restore_for_spawn(self, agent_user, agent_id):
+        """Restore preferences and credentials before starting any CLI process."""
+        return await run_blocking(self._restore_persisted_config, agent_user, agent_id)
+
     async def prepare_interactive(self, agent_id, owner_id=None) -> dict:
         """Spawn recipe for the shared interactive PTY (see pty_session).
 
@@ -549,7 +553,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         # Restore the user's own CLI config (model picked in the terminal, …)
         # BEFORE the MCP/instruction writers, so their managed blocks merge on
         # top of the restored file instead of into a blank one.
-        auth = await run_blocking(self._restore_persisted_config, effective_user, agent_id)
+        auth = await self._restore_for_spawn(effective_user, agent_id)
         await run_blocking(self._configure_mcp, effective_user, agent_id)
         await run_blocking(self._configure_instructions, effective_user, agent_id)
         await run_blocking(self._configure_github, effective_user, agent_id)
@@ -599,7 +603,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         # Restore the user's own CLI config (model picked in the terminal, …)
         # BEFORE the MCP/instruction writers, so their managed blocks merge on
         # top of the restored file instead of into a blank one.
-        auth = await run_blocking(self._restore_persisted_config, effective_user, agent_id)
+        auth = await self._restore_for_spawn(effective_user, agent_id)
         await run_blocking(self._configure_mcp, effective_user, agent_id)
         # Materialize the agent's base instructions into the CLI's native global
         # instructions file (CLAUDE.md / AGENTS.md) so they're in context even
@@ -694,7 +698,7 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
         # Restore the user's own CLI config (model picked in the terminal, …)
         # BEFORE the MCP/instruction writers, so their managed blocks merge on
         # top of the restored file instead of into a blank one.
-        auth = await run_blocking(self._restore_persisted_config, effective_user, agent_id)
+        auth = await self._restore_for_spawn(effective_user, agent_id)
         await run_blocking(self._configure_mcp, effective_user, agent_id)
         await run_blocking(self._configure_instructions, effective_user, agent_id)
         await run_blocking(self._configure_github, effective_user, agent_id)

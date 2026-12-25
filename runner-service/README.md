@@ -35,7 +35,13 @@ MCP configuration, project trust and other environment settings stay with the
 agent. Existing agent-scoped credentials are imported when that agent first
 starts if the owner has no login record. A recorded sign-out prevents reimport.
 
-Vibe stores its OIDC tokens in files. If two agents refresh the same session,
+Vibe stores its OIDC tokens in files and locks refreshes within each HOME.
+When several agents start on one runner with the same expired OIDC session,
+the first gets up to 12 seconds to renew it. The others then reload the
+owner's credentials from the API before launching. This also applies to
+tokens expiring within Vibe's 30-second refresh window.
+
+If two agents refresh the same session,
 Vibe can discard the rejected tokens in one HOME while leaving its OIDC
 selection in place. The runner ignores that incomplete state so the other
 agent can save the renewed tokens. Signing out clears the selection too.
