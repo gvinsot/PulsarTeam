@@ -1,4 +1,5 @@
 import express from 'express';
+import { isUtf8 } from 'node:buffer';
 import { asyncHandler } from '../lib/asyncHandler.js';
 import { requireRole } from '../middleware/auth.js';
 import { authorizeBoardAccess, authorizeProjectAccess } from '../middleware/authz.js';
@@ -28,6 +29,8 @@ import {
   ProjectImportAuthorizationError,
 } from '../services/projectTransfer.js';
 import { errorMessage } from '../lib/errors.js';
+import { BodyTooLargeError, readBodyCapped } from '../services/providerFetch.js';
+import { isValidRepoFullName } from '../services/taskRepos.js';
 import { registerSocialRoutes } from './projectSocial.js';
 import type { AgentManager } from '../services/agentManager/index.js';
 import type { SkillManager } from '../services/skillManager.js';
@@ -38,6 +41,7 @@ const ACTIVITY_CACHE_TTL = 60 * 1000;
 const BRANCHES_CACHE_TTL = 15 * 60 * 1000;
 const TREE_CACHE_TTL = 5 * 60 * 1000;
 const FILE_CACHE_TTL = 5 * 60 * 1000;
+const MAX_PREVIEW_BYTES = 1024 * 1024;
 const CODE_GRAPH_CACHE_TTL = 10 * 60 * 1000;
 const _activityCache = new Map<string, { data: any; time: number }>();
 const _branchesCache = new Map<string, { data: any; time: number }>();
@@ -635,6 +639,57 @@ export function projectRoutes(
     })
   );
 
+  // The tree already identifies each file by its immutable blob SHA. Sending
+  // the repository path as a web route can trip edge rules for e.g. .sh files.
+  router.get(
+    '/github-blob/:owner/:repo/:sha',
+    authorizeBoardAccess('read', 'boardId'),
+    asyncHandler(async (req, res) => {
+      const { owner, repo, sha } = req.params;
+      const fullName = `${owner}/${repo}`;
+      if (
+        !isValidRepoFullName(fullName) ||
+        [owner, repo].some(part => part === '.' || part === '..') ||
+        !/^[a-f0-9]{40}$/i.test(sha)
+      ) {
+        res.status(400).json({ error: 'Invalid GitHub repository or blob SHA' });
+        return;
+      }
+      const auth = await resolveBoardGitHubAuth(req, res);
+      if (!auth.ok) return;
+
+      await serveCached(res, {
+        cache: _fileCache,
+        key: `blob:${req.query.boardId}:${fullName}:${sha}`,
+        ttl: FILE_CACHE_TTL,
+        maxEntries: 1000,
+        logContext: `blob ${sha} for ${fullName}`,
+        responseError: 'Failed to fetch file content',
+        build: async () => {
+          const response = await fetch(
+            `https://api.github.com/repos/${fullName}/git/blobs/${sha}`,
+            {
+              headers: { ...auth.headers, Accept: 'application/vnd.github.raw+json' },
+              signal: AbortSignal.timeout(15_000),
+            }
+          );
+          if (!response.ok) throw new Error(`GitHub API ${response.status}`);
+          // Unlike the contents endpoint, raw blobs can be up to 100 MB.
+          // Preserve the explorer's download-only fallback above 1 MiB.
+          try {
+            const bytes = await readBodyCapped(response, MAX_PREVIEW_BYTES);
+            if (!bytes.includes(0) && isUtf8(bytes)) {
+              return { content: bytes.toString('utf8'), isBinary: false };
+            }
+          } catch (error) {
+            if (!(error instanceof BodyTooLargeError)) throw error;
+          }
+          return { content: null, isBinary: true };
+        },
+      });
+    })
+  );
+
   router.get(
     '/github-file/:owner/:repo/:ref/*',
     authorizeBoardAccess('read', 'boardId'),
@@ -660,7 +715,7 @@ export function projectRoutes(
         responseError: 'Failed to fetch file content',
         build: async () => {
           const ghRes = await fetch(
-            `https://api.github.com/repos/${owner}/${repo}/contents/${filePath}?ref=${encodeURIComponent(ref)}`,
+            `https://api.github.com/repos/${owner}/${repo}/contents/${filePath.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`,
             { headers: auth.headers }
           );
           if (!ghRes.ok) throw new Error(`GitHub API ${ghRes.status}`);

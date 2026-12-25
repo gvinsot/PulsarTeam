@@ -264,6 +264,10 @@ const ROUTE_POLICY: Readonly<Record<string, RoutePolicy>> = {
     'authenticateToken',
     'authorizeBoardAccess(read)',
   ],
+  'GET /api/projects/github-blob/:owner/:repo/:sha': [
+    'authenticateToken',
+    'authorizeBoardAccess(read)',
+  ],
   'GET /api/projects/github-file/:owner/:repo/:ref/*': [
     'authenticateToken',
     'authorizeBoardAccess(read)',

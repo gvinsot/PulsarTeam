@@ -114,7 +114,7 @@ export interface GitHubTreeEntry {
   /** `item.size || 0` — GitHub omits size on tree entries, so the API coerces it
    *  and the key is always present. */
   size: number;
-  /** Produced but never read by the explorer UI. */
+  /** Blob identifier used for file previews, or the tree/commit SHA. */
   sha: string;
 }
 
@@ -131,42 +131,24 @@ export interface GitHubTreeResponse {
 }
 
 /**
- * GET /api/projects/github-file/:owner/:repo/:ref/* — one file's decoded content
- * plus its GitHub links. Produced by api/src/routes/projects.ts:604-613.
+ * GET /api/projects/github-blob/:owner/:repo/:sha returns content and isBinary.
+ * The client adds links using the selected branch and the entry's original path.
+ * The path-based github-file endpoint still handles non-blob entries.
  *
- * SIX of the eight keys are UNMAPPED PASSTHROUGHS (`name: data.name`,
- * `path: data.path`, `size: data.size`, `type: data.type`,
- * `htmlUrl: data.html_url`, `downloadUrl: data.download_url`) with no `|| null`
- * tail anywhere. The route also forwards the DIRECTORY response of the same
- * GitHub endpoint, where `data` is an ARRAY — so on that branch all six read
- * `undefined` off the array and JSON.stringify DROPS the keys. They are optional,
- * not nullable-with-a-present-key.
- *
- * Only `content` and `isBinary` are computed locally and therefore guaranteed.
- *
- * There is NO `error` key on a 200 body; see RepoExplorerFileState for where the
- * one the UI reads actually comes from.
+ * Only the path-based response can include GitHub's file metadata, which
+ * is also absent for directory listings. Errors live in RepoExplorerFileState.
  */
 export interface GitHubFileContent {
-  /** ABSENT on a directory response (see above). */
   name?: string;
-  /** ABSENT on a directory response. */
   path?: string;
-  /** ABSENT on a directory response. */
   size?: number;
-  /** ABSENT on a directory response. */
   type?: GitHubContentType;
-  /** Initialised to null and only assigned on a successful base64 decode, so it
-   *  is null for binary files and for directory responses. Always PRESENT. */
+  /** null when there is no inline preview. An empty text file returns ''. */
   content: string | null;
-  /** true when the base64 decode threw, or when GitHub returned a download_url
-   *  instead of inline content. Always present. */
+  /** Binary or too large to preview inline. */
   isBinary: boolean;
-  /** OPTIONAL *and* nullable: absent on the directory branch, and GitHub itself
-   *  documents html_url as nullable on the file branch. */
+  /** GitHub may omit the links or return null for non-blob entries. */
   htmlUrl?: string | null;
-  /** Same two cases as htmlUrl: absent on the directory branch, and GitHub sends
-   *  an explicit null download_url for submodules and symlinks. */
   downloadUrl?: string | null;
 }
 

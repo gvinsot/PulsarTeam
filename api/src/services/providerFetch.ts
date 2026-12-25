@@ -96,6 +96,8 @@ export function createProviderFetch(cfg: ProviderFetchConfig) {
   };
 }
 
+export class BodyTooLargeError extends Error {}
+
 /**
  * Read a fetch Response body with a hard byte cap as a backstop — upstream
  * size metadata can be stale or absent, and an unbounded read of a huge file
@@ -108,7 +110,7 @@ export async function readBodyCapped(res: Response, maxBytes: number): Promise<B
   if (!reader) {
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length > maxBytes) {
-      throw new Error(
+      throw new BodyTooLargeError(
         `File too large to read (${(buf.length / 1024 / 1024).toFixed(1)} MB; max ${(maxBytes / 1024 / 1024).toFixed(1)} MB).`
       );
     }
@@ -128,7 +130,9 @@ export async function readBodyCapped(res: Response, maxBytes: number): Promise<B
         } catch {
           /* ignore */
         }
-        throw new Error(`File too large to read (>${(maxBytes / 1024 / 1024).toFixed(1)} MB).`);
+        throw new BodyTooLargeError(
+          `File too large to read (>${(maxBytes / 1024 / 1024).toFixed(1)} MB).`
+        );
       }
       chunks.push(value);
     }

@@ -43,6 +43,7 @@ import type {
   GitHubActivityResponse,
   GitHubBranch,
   GitHubFileContent,
+  GitHubTreeEntry,
   GitHubTreeResponse,
   ImpersonateResponse,
   LlmConfig,
@@ -1169,10 +1170,34 @@ export const api = {
       `/projects/github-tree/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}?boardId=${encodeURIComponent(boardId)}`
     ),
 
-  getGitHubFile: (owner: string, repo: string, ref: string, filePath: string, boardId: string) =>
-    get<GitHubFileContent>(
-      `/projects/github-file/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/${filePath}?boardId=${encodeURIComponent(boardId)}`
-    ),
+  getGitHubFile: async (
+    owner: string,
+    repo: string,
+    ref: string,
+    entry: GitHubTreeEntry,
+    boardId: string
+  ): Promise<GitHubFileContent> => {
+    const repository = `${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+    const path = entry.path.split('/').map(encodeURIComponent).join('/');
+    const query = new URLSearchParams({ boardId });
+    // Submodules point to commits, not blobs. Keep their contents lookup.
+    if (entry.type !== 'blob') {
+      return get<GitHubFileContent>(
+        `/projects/github-file/${repository}/${encodeURIComponent(ref)}/${path}?${query}`
+      );
+    }
+
+    const preview = await get<Pick<GitHubFileContent, 'content' | 'isBinary'>>(
+      `/projects/github-blob/${repository}/${encodeURIComponent(entry.sha)}?${query}`
+    );
+    // Identical files share a blob, but each has its own location on GitHub.
+    const location = `${ref.split('/').map(encodeURIComponent).join('/')}/${path}`;
+    return {
+      ...preview,
+      htmlUrl: `https://github.com/${repository}/blob/${location}`,
+      downloadUrl: `https://github.com/${repository}/raw/${location}`,
+    };
+  },
 
   // Code call-graph analysis (UI → services or services → UI), on-demand.
   analyzeCodeGraph: (

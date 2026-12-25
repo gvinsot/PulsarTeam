@@ -69,6 +69,7 @@ These routes proxy GitHub queries using the board's GitHub plugin token, with se
 | `GET /api/projects/github-activity/:owner/:repo` | 1 min | Commits & tags within the last 30 days. |
 | `GET /api/projects/github-branches/:owner/:repo` | 15 min | List of branches. |
 | `GET /api/projects/github-tree/:owner/:repo/:ref` | 5 min | Recursive file tree of a ref. |
+| `GET /api/projects/github-blob/:owner/:repo/:sha` | 5 min | Explorer preview by blob SHA from the tree. Requires board read access via `?boardId=`. Returns `{ content, isBinary }` with null content for binary files or files over 1 MiB. |
 | `GET /api/projects/github-file/:owner/:repo/:ref/*` | 5 min | File content; binary files are flagged. |
 
 ## Publication vidéo

@@ -442,12 +442,12 @@ function RepoExplorer({ owner, repo, boardId }: { owner: string; repo: string; b
   }, []);
 
   const openFile = useCallback(
-    (filePath: string) => {
-      setSelectedFile(filePath);
+    (entry: GitHubTreeEntry) => {
+      setSelectedFile(entry.path);
       setFileContent(null);
       setLoadingFile(true);
       api
-        .getGitHubFile(owner, repo, selectedBranch, filePath, boardId)
+        .getGitHubFile(owner, repo, selectedBranch, entry, boardId)
         .then(data => setFileContent(data))
         .catch(err => setFileContent({ error: err.message }))
         .finally(() => setLoadingFile(false));
@@ -673,7 +673,7 @@ interface FileTreeViewProps {
   nodes: RepoFileTreeNode[];
   expandedDirs: Set<string>;
   toggleDir: (path: string) => void;
-  openFile: (path: string) => void;
+  openFile: (entry: GitHubTreeEntry) => void;
   depth: number;
 }
 
@@ -713,7 +713,7 @@ function FileTreeNode({
       <button
         className="w-full flex items-center gap-2 py-1.5 px-2 hover:bg-dark-800 transition-colors text-left group"
         style={{ paddingLeft: `${paddingLeft}px` }}
-        onClick={() => (isDir ? toggleDir(node.path) : openFile(node.path))}
+        onClick={() => (isDir ? toggleDir(node.path) : openFile(node))}
       >
         {isDir ? (
           <>
