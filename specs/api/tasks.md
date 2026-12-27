@@ -162,6 +162,12 @@ blocked task the dependency applies to; `null` (default) means every column.
 - A dependency that is deleted or moved to another board stops blocking. An errored one
   keeps blocking. Tasks in `done` or `error` are never blocked themselves.
 - "Parents" are the tasks whose `dependencies` name this one: edit them on the parent.
+- **MCP**: every `update_task` (Management, Swarm API, and the gateway given to CLI agents) takes
+  `set_dependencies: [{ task_id, required_status, applies_to? }]`, which adds an entry or
+  replaces the one on the same task, and `remove_dependencies: [task_id]`. Unnamed entries
+  are kept, steps may be column labels, and the rules above apply. Agents are limited to
+  their boards, and refused while confined to an external task. `create_task` (Admin,
+  Management) takes `dependencies` in the same format; `get_task` returns the list.
 - Column renames are applied to dependencies. Recurring rules and runs do not inherit them.
 
 ### Reasoning effort per task

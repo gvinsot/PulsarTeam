@@ -20,6 +20,9 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getProjectById } from '../database.js';
+import { resolveMcpDependencies } from '../workflow/dependencies.js';
+import { mcpDependenciesSchema } from '../../schemas/tasks.js';
+import type { TaskDependency } from '../../lib/taskDependencies.js';
 import { resolveWorkflowStatus } from '../workflow/columnIds.js';
 import { normalizeRepoFullName, normalizeStoragePath } from '../taskRepos.js';
 import type { AgentManager } from '../agentManager/index.js';
@@ -120,6 +123,7 @@ export function registerCreateTask(
     {
       board_id: z.string().describe('REQUIRED. Board UUID — see list_boards.'),
       ...createTaskFieldsShape,
+      dependencies: mcpDependenciesSchema.optional().describe('Tasks this one waits for.'),
       project: z
         .string()
         .max(200)
@@ -128,15 +132,22 @@ export function registerCreateTask(
           'Optional consistency check: must match the board project. The project is inherited from the board.'
         ),
     },
-    async ({ board_id, ...fields }) => {
+    async ({ board_id, dependencies = [], ...fields }) => {
       // 'edit' on the board, i.e. the same level POST /api/tasks demands.
       const board = await scopedBoard(actor, board_id, 'edit');
       if (!board.ok) return board.error ?? notFound('Board');
 
-      const created = await createBoardTask(agentManager, actor, board.value, fields, {
-        type: 'mcp',
-        scope,
-      });
+      const deps = await resolveMcpDependencies(null, board.value.id, dependencies);
+      if (!deps.ok) return jsonError(deps.error);
+
+      const created = await createBoardTask(
+        agentManager,
+        actor,
+        board.value,
+        fields,
+        { type: 'mcp', scope },
+        { dependencies: deps.dependencies }
+      );
       if (!created.ok) return jsonError(created.error || 'Failed to create task.');
       return jsonOk({ success: true, task: created.task });
     }
@@ -149,6 +160,11 @@ export interface CreateBoardTaskOptions {
    * null/undefined = every column of the board.
    */
   allowedColumns?: string[] | null;
+  /**
+   * Already validated (resolveMcpDependencies). Not a field of
+   * `createTaskFieldsShape`: an insert key may not reference existing tasks.
+   */
+  dependencies?: TaskDependency[];
 }
 
 /**
@@ -260,6 +276,7 @@ export async function createBoardTask(
     repoProvider: repoFullName ? repo_provider || 'github' : null,
     storagePath,
     storageProvider: storagePath ? storage_provider || 'onedrive' : null,
+    dependencies: options.dependencies,
     skipAutoRefine: true,
     ...(external ? { trustLevel: 'untrusted' as const, securityFlags } : {}),
   });

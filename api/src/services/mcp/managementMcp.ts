@@ -164,7 +164,7 @@ export function createManagementMcpServer(agentManager: AgentManager, actor: Mcp
   // ── update_task ─────────────────────────────────────────────────────────
   server.tool(
     'update_task',
-    'Edit task metadata (title, description, priority, due_date, task_type, is_manual), move its column, change repository/storage, or record completion. Omit fields to preserve them; null clears optional metadata. Recurring rules use set_task_recurrence and update_task_template.',
+    'Edit task metadata (title, description, priority, due_date, task_type, is_manual), move its column, change repository/storage, add, modify or remove dependencies (set_dependencies, remove_dependencies), or record completion. Omit fields to preserve them; null clears optional metadata. Recurring rules use set_task_recurrence and update_task_template.',
     {
       task_id: z.string().describe('Task UUID to update'),
       ...taskMutationSharedShape,
@@ -191,6 +191,8 @@ export function createManagementMcpServer(agentManager: AgentManager, actor: Mcp
         rest.status !== undefined ||
         rest.repo_full_name !== undefined ||
         rest.storage_path !== undefined ||
+        !!rest.set_dependencies?.length ||
+        !!rest.remove_dependencies?.length ||
         !!rest.comment ||
         !!rest.commits ||
         !!rest.done;

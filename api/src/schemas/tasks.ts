@@ -25,6 +25,29 @@ export const taskDependenciesSchema = z
   .max(MAX_TASK_DEPENDENCIES)
   .refine(deps => new Set(deps.map(d => d.taskId)).size === deps.length, 'Duplicate dependency');
 
+/** The same dependency as MCP tools take it. Steps accept a column label or id. */
+export const mcpDependenciesSchema = z
+  .array(
+    z.object({
+      task_id: z.string().uuid().toLowerCase().describe('Full UUID of a task of the same board.'),
+      required_status: z
+        .string()
+        .min(1)
+        .max(100)
+        .describe('Column that task must have reached (or a later one).'),
+      applies_to: z
+        .string()
+        .min(1)
+        .max(100)
+        .nullable()
+        .optional()
+        .describe('Only block in this column of the dependent task. Default: every column.'),
+    })
+  )
+  .max(MAX_TASK_DEPENDENCIES);
+
+export type McpDependencyInput = z.infer<typeof mcpDependenciesSchema>;
+
 /** Fields common to task creation (both doors) and PUT /tasks/:id. */
 export const taskPlacementSchema = z.object({
   dependencies: taskDependenciesSchema.optional(),

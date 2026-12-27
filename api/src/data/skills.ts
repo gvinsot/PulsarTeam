@@ -121,7 +121,7 @@ This plugin uses /api/mcp/management. Connect a management-scoped or admin-scope
 1. Use list_boards to discover board IDs and workflow columns, and list_agents to discover executors.
 2. Use create_task with board_id and task. Tasks are created unassigned; use delegate_task with task_id and agent_id to assign one.
 3. Use start_task or resume_task to request execution and get_task to monitor asynchronous progress. Use stop_task to interrupt a task.
-4. Use update_task for metadata, status and completion; use list_tasks and search_tasks to inspect work and history.
+4. Use update_task for metadata, status, dependencies and completion (set_dependencies adds or modifies the tasks this one waits for, remove_dependencies removes them; get_task lists them); use list_tasks and search_tasks to inspect work and history.
 5. Use set_task_recurrence and the task-template tools to manage recurring work.
 
 Board and agent configuration belongs to the Admin plugin. Never use the legacy Swarm API add_task or get_agent_status names on this server.`,

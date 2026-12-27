@@ -34,6 +34,8 @@ mock.module('../database.js', {
   namedExports: {
     getBoardById: async (id: string) => BOARDS[id] || null,
     getAllBoards: async () => Object.values(BOARDS),
+    // workflow/dependencies.js → configManager.js
+    getPool: () => null,
     searchTasks: async () => ({ total: 0, returned: 0, tasks: [] }),
     // resolveCurrentTaskId reads these from database.js
     getTaskById: taskDbFake.getTaskById,

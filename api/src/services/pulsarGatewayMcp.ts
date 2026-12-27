@@ -247,7 +247,7 @@ export function createPulsarGatewayMcpServer(
   // is optional.
   server.tool(
     'update_task',
-    'Move or finish your current task. Commit and push changes first, then pass the next column as status and a summary as comment.',
+    'Move or finish your current task. Commit and push changes first, then pass the next column as status and a summary as comment. Also edits task dependencies.',
     {
       ...taskMutationSharedShape,
       task_id: z
@@ -264,6 +264,8 @@ export function createPulsarGatewayMcpServer(
       repo_provider,
       storage_path,
       storage_provider,
+      set_dependencies,
+      remove_dependencies,
       task_id,
     }) => {
       if (!callerAgentId) {
@@ -281,6 +283,13 @@ export function createPulsarGatewayMcpServer(
             'Only the external task being worked on can be updated (restricted security profile).'
           );
         }
+        // Dependencies reach other tasks of the board, and removing one would
+        // lift a hold somebody put on this task.
+        if (set_dependencies?.length || remove_dependencies?.length) {
+          return jsonError(
+            'Dependencies cannot be changed while working on an external task (restricted security profile).'
+          );
+        }
         resolvedTaskId = confinedTo;
       }
       if (!resolvedTaskId) {
@@ -293,18 +302,24 @@ export function createPulsarGatewayMcpServer(
         resolvedTaskId = current;
       }
 
-      const r = await applyTaskUpdate(agentManager, {
-        agent_id: callerAgentId,
-        task_id: resolvedTaskId,
-        status,
-        comment,
-        commits,
-        done,
-        repo_full_name,
-        repo_provider,
-        storage_path,
-        storage_provider,
-      });
+      const r = await applyTaskUpdate(
+        agentManager,
+        {
+          agent_id: callerAgentId,
+          task_id: resolvedTaskId,
+          status,
+          comment,
+          commits,
+          done,
+          repo_full_name,
+          repo_provider,
+          storage_path,
+          storage_provider,
+          set_dependencies,
+          remove_dependencies,
+        },
+        { callerAgentId }
+      );
       if (r.ok) {
         return jsonOk({
           success: true,

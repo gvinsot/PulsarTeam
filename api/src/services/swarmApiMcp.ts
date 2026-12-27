@@ -5,6 +5,9 @@ import { createMcpHttpHandler } from './mcpHttpHandler.js';
 import { getTaskByIdPrefix, getTasksByAgent } from './database/tasks.js';
 import { emitTaskUpdated, clearExecutionOnMove, addTaskComment } from './taskMutations.js';
 import { getReposForBoard } from './database/boardRepos.js';
+import { mergeMcpDependencies } from './workflow/dependencies.js';
+import type { TaskDependency } from '../lib/taskDependencies.js';
+import type { McpDependencyInput } from '../schemas/tasks.js';
 import { resolveWorkflowStatus } from './workflow/columnIds.js';
 import { normalizeRepoFullName, normalizeStoragePath } from './taskRepos.js';
 import { jsonOk, jsonError, taskMutationSharedShape } from './mcpResponses.js';
@@ -243,6 +246,7 @@ export function taskUpdateSummary(
     repoProvider?: string | null;
     storagePath?: string | null;
     storageProvider?: string | null;
+    dependencies?: TaskDependency[];
     commits?: unknown;
   } | null
 ) {
@@ -256,6 +260,7 @@ export function taskUpdateSummary(
     repoProvider: task.repoProvider ?? null,
     storagePath: task.storagePath ?? null,
     storageProvider: task.storageProvider ?? null,
+    dependencies: task.dependencies ?? [],
     commits: Array.isArray(task.commits) ? task.commits.length : 0,
   };
 }
@@ -274,6 +279,8 @@ export async function applyTaskUpdate(
     comment,
     commits,
     done,
+    set_dependencies,
+    remove_dependencies,
   }: {
     agent_id?: string;
     agent_name?: string;
@@ -286,10 +293,17 @@ export async function applyTaskUpdate(
     comment?: string;
     commits?: string;
     done?: boolean;
+    set_dependencies?: McpDependencyInput;
+    remove_dependencies?: string[];
   },
   // Internal callers with a typed decision already selected an exact column ID.
   // MCP arguments never populate this option (labels remain supported there).
-  { statusIsId = false }: { statusIsId?: boolean } = {}
+  // `callerAgentId`: the authenticated agent behind the call, whose board scope
+  // bounds dependency edits. Omitted when the caller already authorized the task.
+  {
+    statusIsId = false,
+    callerAgentId = null,
+  }: { statusIsId?: boolean; callerAgentId?: string | null } = {}
 ): Promise<{
   ok: boolean;
   task?: any;
@@ -310,8 +324,12 @@ export async function applyTaskUpdate(
     return { ok: false, error: `Task not found: ${task_id}` };
   }
 
+  const editsDependencies = Boolean(set_dependencies?.length || remove_dependencies?.length);
   const hasMutation =
-    status !== undefined || repo_full_name !== undefined || storage_path !== undefined;
+    editsDependencies ||
+    status !== undefined ||
+    repo_full_name !== undefined ||
+    storage_path !== undefined;
   const wantsCompletion = Boolean(
     (comment && comment.trim()) || (commits && commits.trim()) || done
   );
@@ -322,7 +340,7 @@ export async function applyTaskUpdate(
     return {
       ok: false,
       error:
-        'Nothing to update. Provide a status, repo_full_name, storage_path, a comment, or done:true.',
+        'Nothing to update. Provide a status, repo_full_name, storage_path, set_dependencies, remove_dependencies, a comment, or done:true.',
     };
   }
 
@@ -380,6 +398,22 @@ export async function applyTaskUpdate(
     }
   }
 
+  let dependencies: TaskDependency[] | undefined;
+  if (editsDependencies) {
+    const scope = await callerScope(agentManager, callerAgentId);
+    if (scope && !(task.boardId && scope.boardIds.has(task.boardId))) {
+      return { ok: false, error: `Task not found: ${task_id}` };
+    }
+    const merged = await mergeMcpDependencies(task, {
+      set: set_dependencies,
+      remove: remove_dependencies,
+    });
+    if (!merged.ok) return { ok: false, error: merged.error };
+    if (JSON.stringify(merged.dependencies) !== JSON.stringify(task.dependencies || [])) {
+      dependencies = merged.dependencies;
+    }
+  }
+
   console.log(
     `📝 [SwarmMCP] update_task — task ${task_id}, status: ${resolvedStatus ?? '(unchanged)'}, repo: ${repoUpdate ? (repoUpdate.value ?? '(cleared)') : '(unchanged)'}, storage: ${storageUpdate ? (storageUpdate.value ?? '(cleared)') : '(unchanged)'}, completion: ${wantsCompletion ? 'yes' : 'no'}`
   );
@@ -395,6 +429,23 @@ export async function applyTaskUpdate(
   // an agent moving a task it doesn't own had its summary attributed to the
   // owner (e.g. the comment showed the DevOps agent instead of the mover).
   const callerAgent = findAgent(agentManager, { agent_id, agent_name }) || agent;
+  // Before the status move: the workflow of the new column must already see them.
+  if (dependencies) {
+    const persisted = await updateTaskFields(task.id, {
+      dependencies,
+      historyAppend: [
+        {
+          at: new Date().toISOString(),
+          by: callerAgent?.name || 'mcp',
+          type: 'edit',
+          fields: ['dependencies'],
+        },
+      ],
+    });
+    if (!persisted) return { ok: false, error: 'Failed to save the task dependencies' };
+    Object.assign(task, persisted);
+    emitTaskUpdated(agentManager, task, { emitAgent: false, stampUpdatedAt: false });
+  }
   let completed = false;
   if (wantsCompletion) {
     if (callerAgent) {
@@ -748,7 +799,7 @@ export function createSwarmApiMcpServer(
   // record a summary and link commits.
   server.tool(
     'update_task',
-    'Update a task AND/OR mark it finished. Change its status (board column), repository, or storage path, and/or record completion by passing a `comment` summary (plus optional `commits`). To finish a task: move it to the next column with a comment — e.g. update_task({ task_id, status: "Done", comment: "what you did" }). To clear a repo/storage binding, pass an empty string. At least one of status, repo_full_name, storage_path, comment, or done must be provided.',
+    'Update a task AND/OR mark it finished. Change its status (board column), repository, or storage path, and/or record completion by passing a `comment` summary (plus optional `commits`). To finish a task: move it to the next column with a comment — e.g. update_task({ task_id, status: "Done", comment: "what you did" }). To clear a repo/storage binding, pass an empty string. Dependencies are edited with set_dependencies / remove_dependencies. At least one field to change, comment, or done must be provided.',
     {
       agent_id: z.string().optional().describe('Agent UUID owning the task'),
       agent_name: z.string().optional().describe('Agent name (alternative to agent_id)'),
@@ -767,20 +818,28 @@ export function createSwarmApiMcpServer(
       repo_provider,
       storage_path,
       storage_provider,
+      set_dependencies,
+      remove_dependencies,
     }) => {
-      const r = await applyTaskUpdate(agentManager, {
-        agent_id,
-        agent_name,
-        task_id,
-        status,
-        comment,
-        commits,
-        done,
-        repo_full_name,
-        repo_provider,
-        storage_path,
-        storage_provider,
-      });
+      const r = await applyTaskUpdate(
+        agentManager,
+        {
+          agent_id,
+          agent_name,
+          task_id,
+          status,
+          comment,
+          commits,
+          done,
+          repo_full_name,
+          repo_provider,
+          storage_path,
+          storage_provider,
+          set_dependencies,
+          remove_dependencies,
+        },
+        { callerAgentId }
+      );
       if (r.ok) {
         return jsonOk({
           success: true,

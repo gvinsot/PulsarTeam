@@ -135,6 +135,11 @@ export const TASK_VIEW_PROPERTIES: Record<(typeof TASK_VIEW_KEYS)[number], JsonO
   templateId: nullable('string', 'Recurring rule this task is a run of.'),
   occurrenceSeq: nullable('integer', 'Run number within its rule.'),
   recurrence: { type: ['object', 'null'], description: 'Recurrence configuration (rules only).' },
+  dependencies: {
+    type: ['array', 'null'],
+    description:
+      'Tasks this one waits for: `{ taskId, requiredStatus, appliesTo }`. `appliesTo` null blocks in every column.',
+  },
   commits: { type: ['array', 'null'], description: 'Linked commits.' },
   storageChanges: {
     type: ['array', 'null'],

@@ -38,6 +38,8 @@ mock.module('../database.js', {
     getBoardById: async (id: string) =>
       id === 'board-1' ? { id: 'board-1', name: 'Default', workflow: BOARD_WORKFLOW } : null,
     getBoardWithMostTasksForProject: async () => null,
+    // workflow/dependencies.js → configManager.js
+    getPool: () => null,
     searchTasks: async (opts: any) => {
       searchTasksCalls.push(opts);
       return searchTasksResponse;

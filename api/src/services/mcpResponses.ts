@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mcpDependenciesSchema } from '../schemas/tasks.js';
 
 /**
  * Shared MCP response-envelope helpers.
@@ -76,4 +77,13 @@ export const taskMutationSharedShape = {
     .string()
     .optional()
     .describe('Storage provider — defaults to "onedrive" when storage_path is set.'),
+  set_dependencies: mcpDependenciesSchema
+    .optional()
+    .describe(
+      'Add dependencies, or modify those already on the same task_id: this task waits for them. Others are kept.'
+    ),
+  remove_dependencies: z
+    .array(z.string().uuid().toLowerCase())
+    .optional()
+    .describe('UUIDs of the tasks this one must no longer depend on.'),
 };

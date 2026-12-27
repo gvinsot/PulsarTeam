@@ -5,10 +5,13 @@ import {
   applicableDependencies,
   blockingDependencies,
   createsCycle,
+  MAX_TASK_DEPENDENCIES,
   normalizeDependencies,
   type TaskDependency,
 } from '../../lib/taskDependencies.js';
 import { errorMessage } from '../../lib/errors.js';
+import type { McpDependencyInput } from '../../schemas/tasks.js';
+import { resolveWorkflowStatus } from './columnIds.js';
 import type { WorkflowConfig } from './taskStateMachine.js';
 
 type DependentTask = {
@@ -90,6 +93,63 @@ export async function validateDependencies(
   }
   if (taskId && createsCycle(taskId, dependencies, await getBoardDependencyEdges(boardId))) {
     return { ok: false, error: 'These dependencies would make the task depend on itself' };
+  }
+  return { ok: true, dependencies };
+}
+
+/** Validate dependencies given to an MCP tool, whose steps may be column labels. */
+export async function resolveMcpDependencies(
+  taskId: string | null,
+  boardId: string | null | undefined,
+  input: McpDependencyInput
+): ReturnType<typeof validateDependencies> {
+  if (input.length === 0) return { ok: true, dependencies: [] };
+  if (new Set(input.map(d => d.task_id)).size !== input.length) {
+    return { ok: false, error: 'Duplicate dependency' };
+  }
+  const columns = boardId ? (await getWorkflowForBoard(boardId)).columns : [];
+  // An unknown step is passed through: validateDependencies names it.
+  const step = (value: string) => resolveWorkflowStatus(columns, value)?.id ?? value;
+  return validateDependencies(
+    taskId,
+    boardId,
+    input.map(d => ({
+      taskId: d.task_id,
+      requiredStatus: step(d.required_status),
+      appliesTo: d.applies_to ? step(d.applies_to) : null,
+    }))
+  );
+}
+
+/**
+ * The dependency list of `task` after an MCP edit. Only the entries being set
+ * are validated: an old one whose task was deleted since must not prevent
+ * editing the others.
+ */
+export async function mergeMcpDependencies(
+  task: DependentTask & { isTemplate?: boolean },
+  { set = [], remove = [] }: { set?: McpDependencyInput; remove?: string[] }
+): ReturnType<typeof validateDependencies> {
+  if (task.isTemplate) return { ok: false, error: 'A recurring rule cannot have dependencies' };
+  const current = task.dependencies || [];
+  const removed = new Set(remove);
+  if (set.some(d => removed.has(d.task_id))) {
+    return { ok: false, error: 'The same dependency cannot be both set and removed' };
+  }
+  const missing = remove.find(id => !current.some(d => d.taskId === id));
+  if (missing) {
+    const known = current.map(d => d.taskId).join(', ') || 'none';
+    return { ok: false, error: `Not a dependency: ${missing}. Current dependencies: ${known}` };
+  }
+  const changes = await resolveMcpDependencies(task.id, task.boardId, set);
+  if (!changes.ok) return changes;
+  // Later entries win, in the position of the one they replace.
+  const dependencies = normalizeDependencies([
+    ...current.filter(d => !removed.has(d.taskId)),
+    ...changes.dependencies,
+  ]);
+  if (dependencies.length > MAX_TASK_DEPENDENCIES) {
+    return { ok: false, error: `A task can have at most ${MAX_TASK_DEPENDENCIES} dependencies` };
   }
   return { ok: true, dependencies };
 }

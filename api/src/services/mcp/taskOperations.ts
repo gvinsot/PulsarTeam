@@ -64,6 +64,8 @@ export const TASK_VIEW_KEYS = [
   'templateId',
   'occurrenceSeq',
   'recurrence',
+  // What holds the task back (lib/taskDependencies.ts).
+  'dependencies',
   'commits',
   // Drive/OneDrive items written during the task's runs (services/taskStorageChanges.ts).
   'storageChanges',

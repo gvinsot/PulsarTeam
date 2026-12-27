@@ -79,9 +79,9 @@ Streamable-HTTP MCP. Everything here is about **tasks**: a key handed to a plann
 | `list_agents` | Agents visible to the owner, `project` / `status` filters. |
 | `list_tasks` | Tasks on reachable boards; optional `board_id`, `status`, `limit`. |
 | `get_task` | One task plus its history. Read-level. |
-| `create_task` | `board_id` mandatory; requires **edit** on it. Created unassigned. Supports title, description, priority, due_date, task_type and is_manual. |
+| `create_task` | `board_id` mandatory; requires **edit** on it. Created unassigned. Supports title, description, priority, due_date, task_type, is_manual and `dependencies` (not on the insert surface). |
 | `delegate_task` | Assign to an agent. **Both** the task and the agent must be reachable at edit level. |
-| `update_task` | Metadata (title, description, priority, due_date, task_type, is_manual), status / repo / storage and/or completion (`comment`, `commits`, `done`). |
+| `update_task` | Metadata (title, description, priority, due_date, task_type, is_manual), status / repo / storage and/or completion (`comment`, `commits`, `done`). `set_dependencies` / `remove_dependencies` edit dependencies, see [tasks.md](tasks.md#dependencies). |
 | `delete_task` | Soft delete. Refuses a task a busy agent is executing, exactly as `DELETE /api/tasks/:id` does. |
 | `restore_task` | Requires the **admin role** on the key owner, mirroring `POST /api/tasks/:id/restore`. |
 | `search_tasks` | Bound to the owner's boards in SQL; naming another tenant's board answers "not found". |
