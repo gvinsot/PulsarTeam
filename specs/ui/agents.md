@@ -57,7 +57,7 @@ Direct conversation with the agent.
 - Controls:
   - **Send** — POST to `/api/agents/:id/chat`
   - **Stop** — emits `req:stop` over WebSocket (visible only while busy)
-  - **Clear history** — DELETE `/api/agents/:id/history`
+  - **New conversation** — after confirmation, POST `/api/agents/:id/reload-context`: clears the history and runner sessions, closes CLI sessions and MCP connections, and reloads the configuration and file tree, so the next message starts from a fresh context. Disabled while the agent is busy (stop it first); sending is held until the reload completes
   - **Truncate after this message** — DELETE `/api/agents/:id/history/after/:index`
   - **Auto-scroll** toggle — local, pauses auto-scroll when the user scrolls up
 - Voice agents: a dedicated `VoiceChatTab` replaces the chat tab for agents that have voice enabled.

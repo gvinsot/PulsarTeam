@@ -3,7 +3,7 @@ import type { RefObject } from 'react';
 import {
   MessageSquare,
   Send,
-  RotateCcw,
+  MessageSquarePlus,
   StopCircle,
   ArrowDownToLine,
   ImagePlus,
@@ -19,6 +19,7 @@ import ChatMessage from './ChatMessage';
 import { RichAssistantContent } from './ChatMessage';
 import { CHAT_WINDOW_SIZE, chatWindowStart, terminalTail } from './chatWindow';
 import { api } from '../../api';
+import { useLanguage } from '../../contexts/LanguageContext';
 import { SttSession, TtsPlayer } from '../../lib/externalVoiceClient';
 import type { Agent, ChatImage, ConversationMessage } from '../../types';
 
@@ -78,7 +79,8 @@ export default function ChatTab({
   isBusy,
   onSend,
   onStop,
-  onClear,
+  onNewConversation,
+  startingConversation,
   onReload,
   onTruncate,
   chatEndRef,
@@ -102,7 +104,9 @@ export default function ChatTab({
    *  and Enter key call it with none. */
   onSend: (text?: string) => void;
   onStop: () => void;
-  onClear: () => void;
+  onNewConversation: () => void;
+  /** True while the context reload is in flight. */
+  startingConversation: boolean;
   onReload?: () => void | Promise<void>;
   onTruncate?: (index: number) => void;
   chatEndRef: RefObject<HTMLDivElement | null>;
@@ -116,6 +120,7 @@ export default function ChatTab({
   onRemoveImage?: (index: number) => void;
   agent: Agent;
 }) {
+  const { t } = useLanguage();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [reloading, setReloading] = useState(false);
   const [visibleCount, setVisibleCount] = useState(CHAT_WINDOW_SIZE);
@@ -533,11 +538,19 @@ export default function ChatTab({
         )}
         <div className="flex items-center gap-2">
           <button
-            onClick={onClear}
-            className="p-2 text-dark-500 hover:text-red-400 hover:bg-dark-700 rounded-lg transition-colors flex-shrink-0"
-            title="Clear history"
+            onClick={onNewConversation}
+            disabled={sending || isBusy}
+            className="p-2 text-dark-500 hover:text-indigo-400 hover:bg-dark-700 rounded-lg transition-colors flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+            title={t(
+              isBusy && !startingConversation ? 'chat.newConversationBusy' : 'chat.newConversation'
+            )}
+            aria-label={t('chat.newConversation')}
           >
-            <RotateCcw className="w-4 h-4" />
+            {startingConversation ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <MessageSquarePlus className="w-4 h-4" />
+            )}
           </button>
           {onReload && (
             <button

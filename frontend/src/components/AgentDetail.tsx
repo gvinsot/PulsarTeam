@@ -13,6 +13,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { api } from '../api';
+import { useLanguage } from '../contexts/LanguageContext';
 import { WsEvents } from '../socketEvents';
 import { useBoardRepos } from '../hooks/useBoardResources';
 import { refreshChatHistory } from '../hooks/refreshChatHistory';
@@ -36,6 +37,7 @@ const CHAT_ACK_TIMEOUT_MS = 8000;
 import VoiceChatTab from './VoiceChatTab';
 import ExternalVoiceChatTab from './ExternalVoiceChatTab';
 import ChatTab from './agentDetail/ChatTab';
+import { startNewConversation } from './agentDetail/newConversation';
 import TerminalTab from './agentDetail/TerminalTab';
 import PluginsTab from './agentDetail/PluginsTab';
 
@@ -130,6 +132,7 @@ export default function AgentDetail({
   showToast,
   activeProjectId = '',
 }: AgentDetailProps) {
+  const { t } = useLanguage();
   const [fullAgent, setFullAgent] = useState<Agent | null>(null);
   const agent = useMemo(() => {
     if (!fullAgent || fullAgent.id !== liveAgent.id) return liveAgent;
@@ -166,6 +169,12 @@ export default function AgentDetail({
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false); // Ref-based guard to prevent double-sends
+  // Agent whose context reload is in flight. A message sent to it meanwhile
+  // would be wiped, so sending is held until the reload settles.
+  const startingRef = useRef<string | null>(null);
+  const [startingId, setStartingId] = useState<string | null>(null);
+  const liveAgentIdRef = useRef(liveAgent.id);
+  liveAgentIdRef.current = liveAgent.id;
   const [history, setHistory] = useState<ConversationMessage[]>(agent?.conversationHistory || []);
   const [pendingImages, setPendingImages] = useState<ChatImage[]>([]);
   const chatEndRef = useRef<HTMLDivElement>(null);
@@ -333,6 +342,7 @@ export default function AgentDetail({
     const hasImages = text === undefined && pendingImages.length > 0;
     const outgoing = text ?? message;
     if ((!outgoing.trim() && !hasImages) || sendingRef.current) return;
+    if (startingRef.current === agent.id) return;
     sendingRef.current = true;
     setSending(true);
     const msg = outgoing.trim() || (hasImages ? '(image)' : '');
@@ -430,14 +440,33 @@ export default function AgentDetail({
     }
   };
 
-  const handleClearHistory = async () => {
-    if (!confirm('Clear all conversation history?')) return;
-    await api.clearHistory(agent.id);
-    setHistory([]);
-    setFullAgent(prev =>
-      prev && prev.id === agent.id ? { ...prev, conversationHistory: [] } : prev
-    );
-    onRefresh();
+  const handleNewConversation = async () => {
+    if (startingRef.current) return;
+    const agentId = agent.id;
+    try {
+      const outcome = await startNewConversation({
+        isBusy: agent.status === 'busy' || sendingRef.current,
+        confirm: () => confirm(t('chat.newConversationConfirm')),
+        reloadContext: () => {
+          startingRef.current = agentId;
+          setStartingId(agentId);
+          return api.reloadContext(agentId);
+        },
+      });
+      if (outcome !== 'started') return;
+      // The user may have opened another agent meanwhile: leave its chat alone.
+      if (liveAgentIdRef.current === agentId) setHistory([]);
+      setFullAgent(prev =>
+        prev && prev.id === agentId ? { ...prev, conversationHistory: [] } : prev
+      );
+      onRefresh();
+    } catch (err) {
+      console.error('Failed to start a new conversation:', err);
+      showToast?.(t('chat.newConversationError'), 'error', 6000);
+    } finally {
+      startingRef.current = null;
+      setStartingId(null);
+    }
   };
 
   const handleReloadHistory = async () => {
@@ -660,11 +689,12 @@ export default function AgentDetail({
               streamBuffer={streamBuffer}
               message={message}
               setMessage={setMessage}
-              sending={sending || agent.status === 'busy'}
+              sending={sending || agent.status === 'busy' || startingId === agent.id}
               isBusy={agent.status === 'busy'}
               onSend={handleSend}
               onStop={() => socket?.emit(WsEvents.REQ_STOP, { agentId: agent.id })}
-              onClear={handleClearHistory}
+              onNewConversation={handleNewConversation}
+              startingConversation={startingId === agent.id}
               onReload={handleReloadHistory}
               onTruncate={handleTruncateHistory}
               chatEndRef={chatEndRef}

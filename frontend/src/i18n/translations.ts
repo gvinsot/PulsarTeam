@@ -1,6 +1,19 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'chat.newConversation': { en: 'New conversation', fr: 'Nouvelle conversation' },
+  'chat.newConversationBusy': {
+    en: 'Stop the agent before starting a new conversation',
+    fr: 'Arrêtez l’agent avant de démarrer une nouvelle conversation',
+  },
+  'chat.newConversationConfirm': {
+    en: 'Start a new conversation? The current history will be erased, and the agent will restart with a fresh context (sessions, MCP connections, configuration and file tree).',
+    fr: 'Démarrer une nouvelle conversation ? L’historique actuel sera effacé et l’agent repartira avec un contexte neuf (sessions, connexions MCP, configuration et arborescence).',
+  },
+  'chat.newConversationError': {
+    en: 'Could not start a new conversation.',
+    fr: 'Impossible de démarrer une nouvelle conversation.',
+  },
   'chat.messageTokens': { en: 'Message', fr: 'Message' },
   'chat.contextTokens': { en: 'Context', fr: 'Contexte' },
   'chat.inputEstimate': {

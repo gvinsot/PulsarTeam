@@ -103,6 +103,11 @@ Sandbox user entries can include `inputEstimate: { messageTokens, contextTokens 
 ### DELETE `/api/agents/:id/history`
 Wipe history.
 
+### POST `/api/agents/:id/reload-context`
+Start from a fresh context. Used by the "New conversation" action in chat.
+- **Response 200**: `{ success: true }`.
+- **Side effects**: stops any in-flight request, wipes the history and runner sessions, closes the CLI session and MCP connections, and reloads the LLM configuration and file tree.
+
 ### DELETE `/api/agents/:id/history/after/:index`
 Truncate history after `index` (exclusive). Used by the "rewind" action in chat.
 
