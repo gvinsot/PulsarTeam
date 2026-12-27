@@ -769,13 +769,61 @@ async def test_close_saves_a_token_rotated_while_the_cli_exits(tmp_path):
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
 async def test_close_keeps_mirroring_a_cli_too_slow_to_exit(tmp_path, monkeypatch):
     monkeypatch.setattr(pty_session_module, "CLI_EXIT_WAIT_SEC", 0.1)
-    monkeypatch.setattr(pty_session_module, "DETACHED_CREDS_SYNC_INTERVAL_SEC", 0.05)
+    monkeypatch.setattr(pty_session_module, "CREDS_SYNC_INTERVAL_SEC", 0.05)
     pushed = []
     session = await _late_writer_session(tmp_path, pushed, delay=0.8)
     await session.close()
     assert pushed == []
     await asyncio.wait_for(pty_session_module._DETACHED_CREDS_WATCHERS[session.agent_id], 5)
     assert pushed == [{"tokens": {"access_token": "at-2"}}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
+async def test_shutdown_saves_the_login_of_a_cli_still_exiting(tmp_path, monkeypatch):
+    # The detached watcher's own tick comes too late: the event loop stops as
+    # soon as close_all_sessions() returns.
+    monkeypatch.setattr(pty_session_module, "CLI_EXIT_WAIT_SEC", 0.1)
+    monkeypatch.setattr(pty_session_module, "CREDS_SYNC_INTERVAL_SEC", 60)
+    monkeypatch.setattr(pty_session_module, "SHUTDOWN_BUDGET_SEC", 3)
+    pushed = []
+    session = await _late_writer_session(tmp_path, pushed, delay=0.8)
+    monkeypatch.setattr(pty_session_module, "_SESSIONS", {session.agent_id: session})
+    await pty_session_module.close_all_sessions()
+    assert pushed == [{"tokens": {"access_token": "at-2"}}]
+    pty_session_module.cancel_detached_creds_watcher(session.agent_id)
+
+
+class _FakeSession:
+    def __init__(self, agent_id, seconds, log):
+        self.agent_id, self.seconds, self.log = agent_id, seconds, log
+        self._creds_watcher = self
+
+    async def close(self):
+        self.log.append(f"close {self.agent_id}")
+        await asyncio.sleep(self.seconds)
+        self.log.append(f"closed {self.agent_id}")
+
+    async def poll_once(self):
+        self.log.append(f"save {self.agent_id}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seconds,ordered", [(0.01, True), (30, False)])
+async def test_shutdown_is_sequential_but_never_exceeds_its_budget(monkeypatch, seconds, ordered):
+    log = []
+    monkeypatch.setattr(pty_session_module, "SHUTDOWN_BUDGET_SEC", 1)
+    monkeypatch.setattr(
+        pty_session_module, "_SESSIONS", {a: _FakeSession(a, seconds, log) for a in "abcdef"}
+    )
+    started = time.monotonic()
+    await pty_session_module.close_all_sessions()
+    assert time.monotonic() - started < 1.5
+    if ordered:
+        assert log[:4] == ["close a", "closed a", "close b", "closed b"]
+    # Every session was asked to close, and every login got its last save.
+    assert {f"close {a}" for a in "abcdef"} <= set(log)
+    assert sorted(log[-6:]) == [f"save {a}" for a in "abcdef"]
 
 
 def test_status_reports_idle_seconds_since_last_output():

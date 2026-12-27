@@ -261,6 +261,7 @@ services:
     # Without an init there, python server.py never wait()s them and the container
     # slowly fills with [tmux: server] / [claude] <defunct> entries.
     init: true
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     build:
       context: ..
       dockerfile: runner-service/Dockerfile
@@ -417,6 +418,7 @@ services:
 
   openclaw-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     image: registry.methodinfo.fr/openclaw-service:latest
     build:
       context: ..
@@ -496,6 +498,7 @@ services:
 
   opencode-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     image: registry.methodinfo.fr/opencode-service:latest
     build:
       context: ..
@@ -573,6 +576,7 @@ services:
 
   aider-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     image: registry.methodinfo.fr/aider-service:latest
     build:
       context: ..
@@ -747,6 +751,7 @@ services:
 
   gemini-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     image: registry.methodinfo.fr/gemini-service:latest
     build:
       context: ..
@@ -829,6 +834,7 @@ services:
   codex-service:
     x-platforms: linux/amd64,linux/arm64
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     image: registry.methodinfo.fr/codex-service:latest
     build:
       context: ..
@@ -909,6 +915,7 @@ services:
 
   hermes-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     image: registry.methodinfo.fr/hermes-service:latest
     build:
       context: ..

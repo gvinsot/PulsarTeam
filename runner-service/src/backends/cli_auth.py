@@ -132,6 +132,16 @@ class OwnerAuth:
             self.version = saved["version"]
             self.baseline = files
 
+    def _install(self, files):
+        """Write `files` to the HOME and make them the state sync() compares to."""
+        self.baseline = self._exchange(files)
+        self.signature = self._signature()
+        # The CLI may have rotated the login between the write and the stat. The
+        # signature would then hide that change for good: forget it, so the next
+        # sync() saves the rotated token. A later change alters the signature.
+        if self.runner == "vibe" and self._exchange() != self.baseline:
+            self.signature = None
+
     def restore(self, legacy):
         record = self._request("GET")
         self.version = record["version"]
@@ -145,8 +155,7 @@ class OwnerAuth:
                 self.version = record["version"]
             else:
                 record = {"files": legacy}
-        self.baseline = self._exchange(record["files"])
-        self.signature = self._signature()
+        self._install(record["files"])
         if self.runner == "vibe":
             with _live_logins_lock:
                 _live_logins[self.user["home"]] = self
@@ -202,10 +211,12 @@ class OwnerAuth:
                 record = self._request("GET")
                 if record["version"] == self.version or not record["files"]:
                     return
-                self.baseline = self._exchange(record["files"])
+                # Before the files: once they are written, a rotation is saved
+                # on top of this version, even if checking them fails.
                 self.version = record["version"]
-                self.signature = self._signature()
                 self.stale = False
+                self.signature = None
+                self._install(record["files"])
             logger.info("[%s] Adopted newer owner login for agent %s", self.runner, self.agent_id[:12])
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, httpx.HTTPError):
             logger.warning("[%s] Could not adopt the newer owner login", self.runner)

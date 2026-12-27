@@ -157,6 +157,7 @@ services:
     # Without an init there, python server.py never wait()s them and the container
     # slowly fills with [tmux: server] / [claude] <defunct> entries.
     init: true
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     build:
       context: .
       dockerfile: runner-service/Dockerfile
@@ -231,6 +232,7 @@ services:
 
   openclaw-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     build:
       context: .
       dockerfile: runner-service/Dockerfile
@@ -296,6 +298,7 @@ services:
 
   opencode-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     build:
       context: .
       dockerfile: runner-service/Dockerfile
@@ -359,6 +362,7 @@ services:
 
   aider-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     build:
       context: .
       dockerfile: runner-service/Dockerfile
@@ -432,6 +436,7 @@ services:
     restart: unless-stopped
   vibe-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     build:
       context: .
       dockerfile: runner-service/Dockerfile
@@ -500,6 +505,7 @@ services:
 
   gemini-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     build:
       context: .
       dockerfile: runner-service/Dockerfile
@@ -566,6 +572,7 @@ services:
 
   codex-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     build:
       context: .
       dockerfile: runner-service/Dockerfile
@@ -637,6 +644,7 @@ services:
 
   hermes-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    stop_grace_period: 60s # time to save the CLI logins (SHUTDOWN_BUDGET_SEC)
     build:
       context: .
       dockerfile: runner-service/Dockerfile

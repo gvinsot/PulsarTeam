@@ -75,6 +75,11 @@ DETACHED_CREDS_SYNC_INTERVAL_SEC = float(
 # sync. Vibe gives its app server 10 s to wind down.
 CLI_EXIT_WAIT_SEC = float(os.getenv("TERMINAL_CLI_EXIT_WAIT_SEC", "12.0"))
 
+# Total time close_all_sessions() may take. With uvicorn's own 5 s, it must stay
+# below the runner services' stop_grace_period (60 s): past it Docker kills the
+# container, along with any login not saved yet.
+SHUTDOWN_BUDGET_SEC = float(os.getenv("TERMINAL_SHUTDOWN_BUDGET_SEC", "50.0"))
+
 
 # Tunables — picked to be safe defaults, not necessarily optimal. Operators
 # can override via env if a deployment ever needs to.
@@ -622,6 +627,8 @@ class _FileWatcher:
 # the session with an OAuth call, so killing its terminal once the access token
 # has expired makes it rotate the refresh token AFTER tmux is gone.
 _DETACHED_CREDS_WATCHERS: dict[str, asyncio.Task] = {}
+# The watcher each of those tasks polls, for a save that cannot wait for a tick.
+_DETACHED_CREDS_SOURCES: dict[str, _FileWatcher] = {}
 
 
 def _running_processes() -> dict[int, tuple[int, str]]:
@@ -651,13 +658,14 @@ def _start_detached_creds_watcher(
     agent_id: str,
     watcher: _FileWatcher,
     still_alive: Callable[[], Awaitable[bool]],
+    interval: float,
 ) -> None:
     cancel_detached_creds_watcher(agent_id)
 
     async def _run() -> None:
         try:
             while await still_alive():
-                await asyncio.sleep(DETACHED_CREDS_SYNC_INTERVAL_SEC)
+                await asyncio.sleep(interval)
                 await watcher.poll_once()
             # The CLI is gone: one last look, in case it refreshed between the
             # previous tick and its exit.
@@ -667,15 +675,20 @@ def _start_detached_creds_watcher(
         except Exception as e:
             logger.warning(f"[Terminal] detached creds sync failed for {agent_id}: {e}")
         finally:
-            _DETACHED_CREDS_WATCHERS.pop(agent_id, None)
+            # A cancelled task ends after its successor is registered.
+            if _DETACHED_CREDS_WATCHERS.get(agent_id) is asyncio.current_task():
+                del _DETACHED_CREDS_WATCHERS[agent_id]
+                _DETACHED_CREDS_SOURCES.pop(agent_id, None)
 
     _DETACHED_CREDS_WATCHERS[agent_id] = asyncio.create_task(_run())
+    _DETACHED_CREDS_SOURCES[agent_id] = watcher
 
 
 def cancel_detached_creds_watcher(agent_id: str) -> None:
     """Stop the detached watcher for `agent_id`, if any. Called before a new
     session starts so the fresh watcher owns the file alone."""
     task = _DETACHED_CREDS_WATCHERS.pop(agent_id, None)
+    _DETACHED_CREDS_SOURCES.pop(agent_id, None)
     if task is not None and not task.done():
         task.cancel()
 
@@ -2223,6 +2236,7 @@ class PtySession:
             ):
                 await asyncio.sleep(0.1)
         still_alive = await alive()
+        exiting = not await self._tmux_session_alive()
         await self._creds_watcher.poll_once()
         if not still_alive:
             return
@@ -2230,7 +2244,11 @@ class PtySession:
             f"[Terminal] CLI of agent {self.agent_id} outlived its broker "
             f"— keeping the credentials mirror running while it is alive"
         )
-        _start_detached_creds_watcher(self.agent_id, self._creds_watcher, alive)
+        # A CLI on its way out rotates its login now, not in an hour.
+        _start_detached_creds_watcher(
+            self.agent_id, self._creds_watcher, alive,
+            CREDS_SYNC_INTERVAL_SEC if exiting else DETACHED_CREDS_SYNC_INTERVAL_SEC,
+        )
 
     async def close(self) -> None:
         """Best-effort shutdown: send SIGTERM, wait briefly, then SIGKILL.
@@ -2436,6 +2454,11 @@ async def get_or_create_session(
         # Either no session yet, or the previous one died — replace it.
         if existing is not None:
             await existing.close()
+        # factory() restores the stored login over the HOME's: save what a CLI
+        # that is still exiting wrote there first.
+        detached = _DETACHED_CREDS_SOURCES.get(agent_id)
+        if detached is not None:
+            await detached.poll_once()
         recipe = await factory()
         session = PtySession(
             agent_id=agent_id,
@@ -2491,12 +2514,39 @@ async def interrupt_session(agent_id: str) -> dict:
 async def close_all_sessions() -> None:
     """Shutdown hook — terminate every live session on service stop.
 
-    One at a time: agents of one owner share a login, and a refresh token works
-    once. The token the first CLI rotates while exiting must reach the others
-    before they exit too."""
-    sessions = list(_SESSIONS.values())
-    for s in sessions:
+    One at a time as long as possible: agents of one owner share a login, and a
+    refresh token works once. The token the first CLI rotates while exiting must
+    reach the others before they exit too.
+
+    Never longer than SHUTDOWN_BUDGET_SEC. Slow CLIs use up the first part, then
+    the remaining sessions close together. The last part is kept for a final
+    save of every login, including those of CLIs that are still exiting."""
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+
+    async def wait(tasks, share: float) -> None:
+        """Wait for `tasks` until that share of the budget is spent. Those left
+        keep running: cancelling a close would only lose its save."""
+        left = start + share * SHUTDOWN_BUDGET_SEC - loop.time()
+        if tasks and left > 0:
+            await asyncio.wait(tasks, timeout=left)
+
+    async def guard(agent_id: str, work: Awaitable) -> None:
         try:
-            await s.close()
+            await work
         except Exception as e:
-            logger.warning(f"[Terminal] close_all_sessions error on {s.agent_id}: {e}")
+            logger.warning(f"[Terminal] close_all_sessions error on {agent_id}: {e}")
+
+    watchers = {
+        s.agent_id: s._creds_watcher for s in _SESSIONS.values() if s._creds_watcher
+    }
+    closing = []
+    for session in list(_SESSIONS.values()):
+        closing.append(asyncio.create_task(guard(session.agent_id, session.close())))
+        await wait(closing, 0.4)
+    await wait(closing, 0.7)
+    await wait(list(_DETACHED_CREDS_WATCHERS.values()), 0.7)
+    watchers.update(_DETACHED_CREDS_SOURCES)
+    await wait(
+        [asyncio.create_task(guard(a, w.poll_once())) for a, w in watchers.items()], 1.0
+    )

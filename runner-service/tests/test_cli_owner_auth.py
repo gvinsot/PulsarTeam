@@ -412,6 +412,32 @@ def test_vibe_rotation_reaches_the_owners_other_open_sessions(homes, api):
     assert closed.baseline == old
 
 
+def test_vibe_rotation_right_after_adopting_a_login_is_saved(homes, api, monkeypatch):
+    records, _ = api
+    key = "vibe", "owner"
+    records[key] = {"version": str(uuid.uuid4()), "files": _vibe_oidc_files("T1")}
+    first = VibeBackend()._restore_persisted_config(homes("a"), "a")
+    second = VibeBackend()._restore_persisted_config(homes("b"), "b")
+    tokens = Path(homes("b")["home"]) / ".vibe/oidc_tokens.json"
+    exchange = second._exchange
+
+    def rotate_after_write(incoming=None):
+        files = exchange(incoming)
+        if incoming is not None:
+            # b's CLI uses T2 before the runner has recorded the file's state.
+            tokens.write_text(_vibe_oidc_files("T3")["oidc_tokens.json"])
+        return files
+
+    monkeypatch.setattr(second, "_exchange", rotate_after_write)
+    (Path(homes("a")["home"]) / ".vibe/oidc_tokens.json").write_text(
+        _vibe_oidc_files("T2")["oidc_tokens.json"]
+    )
+    first.sync()
+    asyncio.run(second.watcher().poll_once())
+    assert records[key]["files"] == _vibe_oidc_files("T3")
+    assert not second.stale
+
+
 def test_vibe_explicit_logout_still_persists_across_separate_file_changes(homes, api):
     records, _ = api
     key = "vibe", "owner"

@@ -52,7 +52,10 @@ Vibe's OIDC refresh token works once, and Vibe also refreshes it while exiting
 (to report the end of the session). So closing a terminal waits for the CLI to
 exit before the last save, a rotated login is passed on to the owner's other open
 Vibe terminals, terminals close one by one on shutdown, and `vibe-service` is
-deployed `stop-first` with a 60 s grace period. Vibe's shared app server is off:
+deployed `stop-first`. Shutdown has a 50 s budget
+(`TERMINAL_SHUTDOWN_BUDGET_SEC`), below the 60 s `stop_grace_period` of the
+runner services: slow terminals end up closing together, and every login gets a
+last save. Vibe's shared app server is off:
 it outlives its terminal.
 
 ## Endpoints
