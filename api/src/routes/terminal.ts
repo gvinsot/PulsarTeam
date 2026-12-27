@@ -47,6 +47,7 @@ import { ensureTerminalWorkspace } from '../services/execution/agentWorkspace.js
 import { isCliRunner } from '../services/runners.js';
 import { runnerServiceUrlFor } from '../services/execution/runnerRegistry.js';
 import { buildRunnerTerminalDial } from '../services/execution/runnerTerminalDial.js';
+import { createDialBuffer } from '../services/execution/terminalDialBuffer.js';
 import { isCursorOnlyOutput, noteCliActivity } from '../services/agentManager/cliActivity.js';
 
 // Which runners get a terminal is the single source of truth in runners.ts
@@ -324,8 +325,15 @@ function wireProxy(
 
   const connectionOpenedAt = Date.now();
 
+  // The browser's socket opens before the runner's: hold what the user types
+  // meanwhile instead of losing it, then release it in order.
+  const dialBuffer = createDialBuffer((data, binary) => runnerWs.send(data, { binary }));
   runnerWs.on('open', () => {
-    // No-op — we just start forwarding messages once both ends are alive.
+    try {
+      dialBuffer.open();
+    } catch {
+      closeBoth(1011, 'runner send failed');
+    }
   });
 
   // runner → client (binary bytes from PTY, occasional text JSON like {type:"exit"})
@@ -361,9 +369,9 @@ function wireProxy(
 
   // client → runner (keystrokes as binary, resize as text JSON)
   clientWs.on('message', (data, isBinary) => {
-    if (runnerWs.readyState !== WebSocket.OPEN) return;
+    if (runnerWs.readyState > WebSocket.OPEN) return; // closing: closeBoth follows
     try {
-      runnerWs.send(data, { binary: isBinary });
+      if (!dialBuffer.send(data, isBinary)) closeBoth(1009, 'too much input before connect');
     } catch {
       closeBoth(1011, 'runner send failed');
     }

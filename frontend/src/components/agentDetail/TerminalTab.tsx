@@ -68,6 +68,7 @@ import {
   reconstructClaudeOAuthUrlFromBuffer,
 } from './claudeOAuthLinks';
 import { extractLoopbackOAuthCallback } from './cliOAuthCallback';
+import { TerminalInputQueue } from './terminalInputQueue';
 import type { Agent } from '../../types';
 
 /**
@@ -266,6 +267,10 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
   const reconnectAttemptRef = useRef(0);
   const claimTimerRef = useRef<number | null>(null);
   const encoderRef = useRef(new TextEncoder());
+  // Socket whose runner has answered. An open socket only proves the API is
+  // there; input sent before the runner answers dies with a failed dial.
+  const runnerReadyRef = useRef<WebSocket | null>(null);
+  const inputQueueRef = useRef(new TerminalInputQueue());
   const suppressReconnectRef = useRef(false);
   // The authoritative PTY grid from the runner's last {type:"size"}; null
   // until the first one arrives (the xterm then shows this viewer's own
@@ -300,9 +305,19 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
 
   const sendToRunner = (data: string) => {
     const ws = wsOpen();
-    if (!ws) return false;
+    if (!ws || runnerReadyRef.current !== ws) {
+      inputQueueRef.current.push(data);
+      return;
+    }
     ws.send(encoderRef.current.encode(data));
-    return true;
+  };
+
+  // First frame from the runner: deliver what was typed while connecting.
+  const markRunnerReady = (ws: WebSocket) => {
+    if (runnerReadyRef.current === ws) return;
+    runnerReadyRef.current = ws;
+    const queued = inputQueueRef.current.take();
+    if (queued) ws.send(encoderRef.current.encode(queued));
   };
 
   // `null` clears; a settled notice fades on its own (errors stay longer).
@@ -752,6 +767,7 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
   useEffect(() => {
     if (!agent.id) return undefined;
     dispatchAuthNotice({ type: 'auth_error', message: null });
+    const inputQueue = inputQueueRef.current;
 
     const connect = () => {
       if (!aliveRef.current) return;
@@ -805,6 +821,8 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
           if (ctrl?.type === 'auth_error') {
             dispatchAuthNotice(ctrl);
           } else if (ctrl?.type === 'reset') {
+            // Always the runner's first frame once its session is up.
+            markRunnerReady(ws);
             t.reset();
             t.clear();
             setLoginUrl(null);
@@ -824,6 +842,7 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
             // on startup would spin) — latch exited and offer an explicit
             // relaunch (Relaunch button or any keypress).
             suppressReconnectRef.current = true;
+            inputQueueRef.current.clear();
             setExitedState(true);
             setConnected(false);
             const code =
@@ -894,6 +913,8 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
         reconnectTimerRef.current = null;
       }
       connectRef.current = null;
+      // Never deliver input meant for one agent to the next one.
+      inputQueue.clear();
       try {
         wsRef.current?.close();
       } catch {
