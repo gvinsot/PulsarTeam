@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 
 import httpx
 import yaml
@@ -20,6 +21,12 @@ from command_security import sanitize_env
 from config import logger
 from . import cli_auth_files as native
 from .claude_token_store import get_subprocess_kwargs
+
+# Logins restored in this process, to pass a rotated token on to the owner's
+# other open sessions. Keyed by HOME: a replaced session must not write to the
+# files its successor watches. Entries vanish with their session.
+_live_logins = weakref.WeakValueDictionary()
+_live_logins_lock = threading.Lock()
 
 
 def _vibe_oidc_without_tokens(files):
@@ -140,6 +147,9 @@ class OwnerAuth:
                 record = {"files": legacy}
         self.baseline = self._exchange(record["files"])
         self.signature = self._signature()
+        if self.runner == "vibe":
+            with _live_logins_lock:
+                _live_logins[self.user["home"]] = self
 
     def sync(self):
         with self.lock:
@@ -149,12 +159,56 @@ class OwnerAuth:
             if signature == self.signature:
                 return
             files = self._exchange()
+            previous = self.version
+            rejected = False
             if files != self.baseline:
                 if self.runner == "vibe" and _vibe_oidc_without_tokens(files):
                     logger.info("[vibe] OIDC selector without tokens, skipping incomplete login")
+                    rejected = True
                 else:
                     self._save(files)
             self.signature = signature
+            saved = self.version != previous
+        # Never hold two sessions' locks at once.
+        if rejected:
+            self._adopt_newer()
+        elif saved and self.runner == "vibe" and files.get("oidc_tokens.json"):
+            self._share()
+
+    def _share(self):
+        """Pass a rotated OIDC login on to the owner's other open Vibe sessions.
+
+        A refresh token works once: they hold the one that was just used, and
+        would be signed out at their next refresh. Vibe re-reads its token file
+        before refreshing, so replacing the file is enough."""
+        with _live_logins_lock:
+            peers = [
+                peer for peer in _live_logins.values()
+                if peer is not self
+                and peer.runner == self.runner
+                and peer.user["owner_id"] == self.user["owner_id"]
+            ]
+        for peer in peers:
+            peer._adopt_newer()
+
+    def _adopt_newer(self):
+        """Replace this HOME's login with a newer one from the owner store."""
+        try:
+            with self.lock:
+                # A change not saved yet is the CLI's or the user's: sync()
+                # decides. Once superseded, it can never be saved.
+                if not self.stale and self._signature() != self.signature:
+                    return
+                record = self._request("GET")
+                if record["version"] == self.version or not record["files"]:
+                    return
+                self.baseline = self._exchange(record["files"])
+                self.version = record["version"]
+                self.signature = self._signature()
+                self.stale = False
+            logger.info("[%s] Adopted newer owner login for agent %s", self.runner, self.agent_id[:12])
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, httpx.HTTPError):
+            logger.warning("[%s] Could not adopt the newer owner login", self.runner)
 
     def watch_headless(self):
         """A long-running CLI can rotate at startup and outlive a deployment."""

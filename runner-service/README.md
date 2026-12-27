@@ -48,6 +48,13 @@ agent can save the renewed tokens. Signing out clears the selection too.
 If the saved tokens were already lost or revoked, sign in again once from
 a Vibe terminal.
 
+Vibe's OIDC refresh token works once, and Vibe also refreshes it while exiting
+(to report the end of the session). So closing a terminal waits for the CLI to
+exit before the last save, a rotated login is passed on to the owner's other open
+Vibe terminals, terminals close one by one on shutdown, and `vibe-service` is
+deployed `stop-first` with a 60 s grace period. Vibe's shared app server is off:
+it outlives its terminal.
+
 ## Endpoints
 
 All backends expose the same HTTP surface; capabilities the active

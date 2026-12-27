@@ -71,6 +71,10 @@ DETACHED_CREDS_SYNC_INTERVAL_SEC = float(
     os.getenv("TERMINAL_DETACHED_CREDS_SYNC_INTERVAL_SEC", "60.0")
 )
 
+# How long close() waits for the CLI to finish exiting before its last creds
+# sync. Vibe gives its app server 10 s to wind down.
+CLI_EXIT_WAIT_SEC = float(os.getenv("TERMINAL_CLI_EXIT_WAIT_SEC", "12.0"))
+
 
 # Tunables — picked to be safe defaults, not necessarily optimal. Operators
 # can override via env if a deployment ever needs to.
@@ -613,7 +617,34 @@ class _FileWatcher:
 #
 # So when a session closes over a tmux session that is still alive, its
 # watcher is handed over here and keeps polling until tmux really goes away.
+#
+# The same applies to a CLI that is merely slow to exit: Vibe reports the end of
+# the session with an OAuth call, so killing its terminal once the access token
+# has expired makes it rotate the refresh token AFTER tmux is gone.
 _DETACHED_CREDS_WATCHERS: dict[str, asyncio.Task] = {}
+
+
+def _running_processes() -> dict[int, tuple[int, str]]:
+    """pid → (parent pid, start time) of every process that has not exited.
+    The start time tells a process from a later one reusing its pid."""
+    running = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry}/stat", encoding="utf-8", errors="replace") as f:
+                # The command name may hold spaces and parentheses.
+                fields = f.read().rpartition(")")[2].split()
+        except OSError:
+            continue  # exited meanwhile
+        if fields and fields[0] not in ("Z", "X"):
+            running[int(entry)] = (int(fields[1]), fields[19])
+    return running
+
+
+def _still_running(processes: dict[int, str]) -> bool:
+    running = _running_processes()
+    return any(running.get(pid, (0, ""))[1] == start for pid, start in processes.items())
 
 
 def _start_detached_creds_watcher(
@@ -727,6 +758,7 @@ class PtySession:
     # input until this session is closed. Never erase drafts to recover ownership.
     _codex_input_uncertain: bool = False
     _closed: bool = False
+    _close_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     exit_code: Optional[int] = None
     _auto_answer_buf: bytearray = field(default_factory=bytearray)
     # Monotonic count of bytes ever fed into _auto_answer_buf. The buffer is
@@ -2158,25 +2190,58 @@ class PtySession:
 
         self._idle_timer = asyncio.create_task(_reap_after_idle())
 
-    async def _maybe_detach_creds_watcher(self) -> None:
-        """Hand this session's creds watcher over to the module-level registry
-        when the CLI survived the close (see _start_detached_creds_watcher)."""
+    def _cli_processes(self) -> dict[int, str]:
+        """The CLI and its direct children (Vibe's app server holds the login),
+        as pid → start time. Deeper descendants are left out: they are the
+        agent's own commands, and a dev server may outlive the CLI for good."""
+        res = self._tmux_run(["list-panes", "-t", self._tmux_session, "-F", "#{pane_pid}"])
+        panes = {int(pid) for pid in res.stdout.split()} if res.returncode == 0 else set()
+        return {
+            pid: start
+            for pid, (parent, start) in _running_processes().items()
+            if pid in panes or parent in panes
+        }
+
+    async def _sync_creds_after_exit(self, processes: dict[int, str]) -> None:
+        """Save what the CLI wrote while exiting. If it is still running, hand
+        the watcher to the module-level registry (see
+        _start_detached_creds_watcher)."""
         if self._creds_watcher is None:
             return
+
+        async def alive() -> bool:
+            return await self._tmux_session_alive() or await asyncio.to_thread(
+                _still_running, processes
+            )
+
+        # A failed kill-session leaves nothing to wait for: the CLI was not
+        # asked to exit.
         if not await self._tmux_session_alive():
+            deadline = time.monotonic() + CLI_EXIT_WAIT_SEC
+            while time.monotonic() < deadline and await asyncio.to_thread(
+                _still_running, processes
+            ):
+                await asyncio.sleep(0.1)
+        still_alive = await alive()
+        await self._creds_watcher.poll_once()
+        if not still_alive:
             return
         logger.info(
-            f"[Terminal] tmux session for agent {self.agent_id} outlived its broker "
-            f"— keeping the credentials mirror running while the CLI is alive"
+            f"[Terminal] CLI of agent {self.agent_id} outlived its broker "
+            f"— keeping the credentials mirror running while it is alive"
         )
-        _start_detached_creds_watcher(
-            self.agent_id, self._creds_watcher, self._tmux_session_alive
-        )
+        _start_detached_creds_watcher(self.agent_id, self._creds_watcher, alive)
 
     async def close(self) -> None:
-        """Best-effort shutdown: send SIGTERM, wait briefly, then SIGKILL."""
-        if self._closed:
-            return
+        """Best-effort shutdown: send SIGTERM, wait briefly, then SIGKILL.
+
+        A concurrent caller waits for the shutdown under way: a new session
+        must not restore the login before the old CLI has saved its own."""
+        async with self._close_lock:
+            if not self._closed:
+                await self._close()
+
+    async def _close(self) -> None:
         # Final creds sync BEFORE we mark closed and tear the proc down — the
         # user may have done /login at the last moment and the polling
         # interval may not have fired yet. Safe even if no token is fresh:
@@ -2214,6 +2279,12 @@ class PtySession:
         # terminating the attach alone would orphan the CLI in tmux. kill-session
         # ends the CLI and makes the attach client exit cleanly.
         if self._tmux_session:
+            processes: dict[int, str] = {}
+            if self._creds_watcher is not None:
+                try:
+                    processes = await asyncio.to_thread(self._cli_processes)
+                except Exception as e:
+                    logger.debug(f"[Terminal] cannot list CLI processes for {self.agent_id}: {e}")
             try:
                 await asyncio.to_thread(
                     self._tmux_run, ["kill-session", "-t", self._tmux_session]
@@ -2221,10 +2292,12 @@ class PtySession:
             except Exception as e:
                 logger.debug(f"[Terminal] tmux kill-session failed for {self.agent_id}: {e}")
             # kill-session is best-effort (it can time out against a busy tmux
-            # server). When it didn't take, the CLI is still running with no
-            # session watching it — keep mirroring its credentials so a
-            # background token refresh isn't lost.
-            await self._maybe_detach_creds_watcher()
+            # server), and a CLI that got it may still refresh its token while
+            # exiting. Neither refresh may be lost.
+            try:
+                await self._sync_creds_after_exit(processes)
+            except Exception as e:
+                logger.warning(f"[Terminal] creds sync after exit failed for {self.agent_id}: {e}")
 
         # Try to terminate the subprocess. The runner container has
         # restricted capabilities so direct signals can EPERM when the
@@ -2416,7 +2489,11 @@ async def interrupt_session(agent_id: str) -> dict:
 
 
 async def close_all_sessions() -> None:
-    """Shutdown hook — terminate every live session on service stop."""
+    """Shutdown hook — terminate every live session on service stop.
+
+    One at a time: agents of one owner share a login, and a refresh token works
+    once. The token the first CLI rotates while exiting must reach the others
+    before they exit too."""
     sessions = list(_SESSIONS.values())
     for s in sessions:
         try:

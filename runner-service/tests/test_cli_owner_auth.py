@@ -183,6 +183,8 @@ def test_vibe_recipe_shares_oidc_without_service_override(vibe_backend, api, mon
     monkeypatch.setenv("MISTRAL_API_KEY", "fallback")
     recipe = asyncio.run(backend.prepare_interactive("a", "owner"))
     assert recipe["env"]["VIBE_TOKEN_STORE"] == "file"
+    # The shared app server would outlive the terminal and rotate the login.
+    assert recipe["env"]["VIBE_EXPERIMENTAL_SHARED_APP_SERVER"] == "0"
     watcher = recipe["creds_watcher"]
     watcher.capture_baseline()
     folder = Path(recipe["env"]["HOME"]) / ".vibe"
@@ -374,6 +376,40 @@ def test_vibe_rejected_refresh_cannot_erase_peer_rotation_on_redeploy(
     for name, value in rotated.items():
         assert (folder / name).read_text() == value
     assert not first.stale
+
+
+def test_vibe_rotation_reaches_the_owners_other_open_sessions(homes, api):
+    records, _ = api
+    old = _vibe_oidc_files("old")
+    for owner in ("owner", "other"):
+        records["vibe", owner] = {"version": str(uuid.uuid4()), "files": old}
+    # A closed session of b, not collected yet, must not disturb its successor.
+    closed = VibeBackend()._restore_persisted_config(homes("b"), "b")
+    first, second, late = (
+        VibeBackend()._restore_persisted_config(homes(name), name) for name in "abc"
+    )
+    stranger = VibeBackend()._restore_persisted_config(homes("d", "other"), "d")
+    tokens = {
+        name: Path(homes(name)["home"]) / ".vibe/oidc_tokens.json" for name in "abcd"
+    }
+    # c was refused its refresh, but its watcher has not looked yet.
+    tokens["c"].unlink()
+    fresh = _vibe_oidc_files("fresh")["oidc_tokens.json"]
+    tokens["a"].write_text(fresh)
+    first.sync()
+    assert tokens["b"].read_text() == fresh
+    assert tokens["d"].read_text() == old["oidc_tokens.json"]
+    assert not tokens["c"].exists()
+    late.sync()
+    assert tokens["c"].read_text() == fresh
+
+    # The next rotation can come from any of them.
+    tokens["b"].write_text(_vibe_oidc_files("next")["oidc_tokens.json"])
+    second.sync()
+    assert records["vibe", "owner"]["files"] == _vibe_oidc_files("next")
+    assert tokens["a"].read_text() == tokens["c"].read_text() == tokens["b"].read_text()
+    assert not (first.stale or second.stale or late.stale or stranger.stale)
+    assert closed.baseline == old
 
 
 def test_vibe_explicit_logout_still_persists_across_separate_file_changes(homes, api):

@@ -20,6 +20,8 @@ manages, so the user's own config.toml is never rewritten by us:
   - VIBE_BYPASS_TOOL_PERMISSIONS: mirrors the agent's "skip permissions" toggle.
   - VIBE_ENABLE_AUTO_UPDATE / VIBE_ENABLE_UPDATE_CHECKS: off — the image pins
     the CLI and a per-agent UID can't write the shared install anyway.
+  - VIBE_EXPERIMENTAL_SHARED_APP_SERVER: off — that server detaches from the
+    terminal, outlives it, and rotates the login with nobody saving it.
 
 Model selection is terminal-driven, like hermes: Vibe resolves its model from
 `active_model` in ~/.vibe/config.toml (set with /model in the TUI), persisted
@@ -110,7 +112,7 @@ class VibeBackend(CliBackend):
             )
             return auth
 
-        while self._refreshing.get(key) is first and first.version == auth.version and not first.stale:
+        while self._refreshing.get(key) is first and first.version == key[1] and not first.stale:
             await asyncio.sleep(0.1)
         # Re-read through this agent's owner check, including the new version
         # for future saves. A concurrent logout must also reach this HOME.
@@ -140,6 +142,8 @@ class VibeBackend(CliBackend):
         env["VIBE_TOKEN_STORE"] = "file"
         env["VIBE_ENABLE_AUTO_UPDATE"] = "false"
         env["VIBE_ENABLE_UPDATE_CHECKS"] = "false"
+        # Mistral turns this on remotely; the variable wins over the rollout.
+        env["VIBE_EXPERIMENTAL_SHARED_APP_SERVER"] = "0"
         # Key precedence: per-agent Settings config (already in env via
         # _PROVIDER_KEY_ENV) > key saved in the terminal (~/.vibe/.env, which
         # an env var would shadow) > the service-wide MISTRAL_API_KEY, which

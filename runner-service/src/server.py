@@ -79,4 +79,7 @@ if __name__ == "__main__":
         # /fs/* and /exec-shell helpers fails with EPERM on the agent UID drop.
         loop="asyncio",
         log_level=os.getenv("LOG_LEVEL", "info").lower(),
+        # An open terminal or stream must not hold back the lifespan shutdown,
+        # which saves the CLIs' logins, until the container is killed.
+        timeout_graceful_shutdown=5,
     )

@@ -658,6 +658,9 @@ services:
 
   vibe-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
+    # Vibe rotates its login while exiting. Closing the terminals one by one and
+    # saving that login needs more than the default 10 s.
+    stop_grace_period: 60s
     image: registry.methodinfo.fr/vibe-service:latest
     build:
       context: ..
@@ -728,7 +731,9 @@ services:
         delay: 5s
         max_attempts: 3
       update_config:
-        order: start-first
+        # Not start-first: a refresh token works once, so the new container must
+        # read the login only after the old one has saved its last rotation.
+        order: stop-first
         delay: 10s
         failure_action: rollback
       labels:

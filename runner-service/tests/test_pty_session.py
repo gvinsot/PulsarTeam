@@ -1,5 +1,6 @@
 import asyncio
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -712,6 +713,69 @@ async def test_close_detaches_nothing_when_the_tmux_session_is_gone(tmp_path, mo
     await session.close()
 
     assert "creds-agent" not in pty_session_module._DETACHED_CREDS_WATCHERS
+
+
+# A CLI that rotates its token while exiting, like Vibe: the app server is a
+# child of the terminal's process and writes after the terminal is gone.
+_LATE_WRITER = """
+import json, os, signal, subprocess, sys, time
+path, delay = sys.argv[1], float(sys.argv[2])
+if len(sys.argv) == 3:
+    subprocess.Popen([sys.executable, __file__, path, str(delay), "child"], start_new_session=True)
+    time.sleep(60)
+parent = os.getppid()
+open(path + ".ready", "w").close()
+while os.getppid() == parent:
+    time.sleep(0.02)
+time.sleep(delay)
+with open(path + ".new", "w") as f:
+    json.dump({"tokens": {"access_token": "at-2"}}, f)
+os.replace(path + ".new", path)
+"""
+
+
+async def _late_writer_session(tmp_path, pushed, delay):
+    script = tmp_path / "cli.py"
+    script.write_text(_LATE_WRITER)
+    session, path, _ = _creds_session(tmp_path, {"tokens": {"access_token": "at-1"}}, pushed)
+    session.agent_id = f"late-{os.getpid()}-{tmp_path.name}"
+    session.cmd = [sys.executable, str(script), str(path), str(delay)]
+    session.env = dict(os.environ)
+    await asyncio.to_thread(session._ensure_tmux_session)
+    for _ in range(250):
+        if Path(f"{path}.ready").exists():
+            break
+        await asyncio.sleep(0.02)
+    assert Path(f"{path}.ready").exists()
+    return session
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
+async def test_close_saves_a_token_rotated_while_the_cli_exits(tmp_path):
+    pushed = []
+    session = await _late_writer_session(tmp_path, pushed, delay=0.5)
+    # A new session restores the login after its own close() returns: it must
+    # wait for the shutdown under way.
+    first = asyncio.create_task(session.close())
+    await asyncio.sleep(0.05)
+    await session.close()
+    assert pushed == [{"tokens": {"access_token": "at-2"}}]
+    await first
+    assert session.agent_id not in pty_session_module._DETACHED_CREDS_WATCHERS
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
+async def test_close_keeps_mirroring_a_cli_too_slow_to_exit(tmp_path, monkeypatch):
+    monkeypatch.setattr(pty_session_module, "CLI_EXIT_WAIT_SEC", 0.1)
+    monkeypatch.setattr(pty_session_module, "DETACHED_CREDS_SYNC_INTERVAL_SEC", 0.05)
+    pushed = []
+    session = await _late_writer_session(tmp_path, pushed, delay=0.8)
+    await session.close()
+    assert pushed == []
+    await asyncio.wait_for(pty_session_module._DETACHED_CREDS_WATCHERS[session.agent_id], 5)
+    assert pushed == [{"tokens": {"access_token": "at-2"}}]
 
 
 def test_status_reports_idle_seconds_since_last_output():
