@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import threading
@@ -27,6 +28,50 @@ from .claude_token_store import get_subprocess_kwargs
 # files its successor watches. Entries vanish with their session.
 _live_logins = weakref.WeakValueDictionary()
 _live_logins_lock = threading.Lock()
+
+# Renew a Vibe login this long before it expires. Vibe itself waits for the last
+# 30 seconds: as all agents of an owner hold the same token, they would all use
+# the same single-use refresh token at once, and all but one be signed out.
+VIBE_RENEW_BEFORE_SECONDS = 180
+_VIBE_RENEW_RETRY_SECONDS = 60
+# Vibe's own code, so that its locks, checks and file format apply.
+_VIBE_RENEW = """
+import asyncio, sys
+from vibe.setup.auth._oidc_service import OidcService
+try:
+    asyncio.run(OidcService.from_env().access_tokens(force_refresh=True))
+except Exception as exc:
+    sys.exit(type(exc).__name__)
+"""
+_owner_locks = {}
+# owner → version of the login whose refresh token Mistral refused.
+_refused_logins = {}
+
+
+def _vibe_python():
+    """The interpreter of the environment Vibe is installed in."""
+    cli = shutil.which("vibe")
+    python = Path(cli).resolve().with_name("python") if cli else None
+    return str(python) if python and python.exists() else None
+
+
+def vibe_oidc_expires_within(files, seconds):
+    """Whether a renewable OIDC login (Vibe's v1 file store) is about to expire."""
+    try:
+        if json.loads(files["auth_mechanism.json"])["mechanism"] != "oidc":
+            return False
+        store = json.loads(files["oidc_tokens.json"])
+        bundle = json.loads(store["entries"]["cli-oidc:v1:tokens"])
+        if not bundle["refresh_token"]:
+            return False
+        now = time.time()
+        # The ID token authenticates model calls. One already expired next to a
+        # valid access token is one the issuer does not renew.
+        id_expiry = bundle.get("id_token_expires_at") or 0
+        return bundle["expires_at"] <= now + seconds or now < id_expiry <= now + seconds
+    except (KeyError, TypeError, ValueError):
+        # Leave unknown formats and non-OIDC logins to the CLI.
+        return False
 
 
 def _vibe_oidc_without_tokens(files):
@@ -57,6 +102,9 @@ class OwnerAuth:
                 self.paths.extend(Path(user["home"]) / (db + suffix) for suffix in ("", "-wal"))
         self.lock = threading.Lock()
         self.stale = False
+        self.version = None
+        self.baseline = {}
+        self.retry_at = 0
 
     def split(self, files):
         local = dict(files)
@@ -221,6 +269,58 @@ class OwnerAuth:
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, httpx.HTTPError):
             logger.warning("[%s] Could not adopt the newer owner login", self.runner)
 
+    def renewal_due(self):
+        return (
+            self.runner == "vibe"
+            and not self.stale
+            and time.monotonic() >= self.retry_at
+            and vibe_oidc_expires_within(self.baseline, VIBE_RENEW_BEFORE_SECONDS)
+            and _refused_logins.get(self.user["owner_id"]) != self.version
+        )
+
+    def renew(self):
+        """Renew the owner's Vibe login once, for all their open sessions."""
+        owner = self.user["owner_id"]
+        with _live_logins_lock:
+            lock = _owner_locks.setdefault(owner, threading.Lock())
+        with lock:
+            # Another session may have renewed it while this one waited.
+            self.sync()
+            python = _vibe_python()
+            if not python or not self.renewal_due():
+                return
+            self.retry_at = time.monotonic() + _VIBE_RENEW_RETRY_SECONDS
+            version = self.version
+            result = subprocess.run(
+                [python, "-I", "-c", _VIBE_RENEW],
+                env={**sanitize_env(os.environ, self.user), "VIBE_TOKEN_STORE": "file"},
+                cwd=self.user["home"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                # Above Vibe's own HTTP timeouts: stopping it between Mistral's
+                # answer and the save would lose the login.
+                timeout=90,
+                **get_subprocess_kwargs(self.user),
+            )
+            self.sync()
+            if not result.returncode:
+                logger.info("[vibe] Renewed the owner's login before it expired")
+                return
+            # Vibe removes the tokens Mistral refused. Do not try them again.
+            if self.version == version and _vibe_oidc_without_tokens(self._exchange()):
+                _refused_logins[owner] = version
+                logger.warning("[vibe] Mistral refused to renew the login: sign in again in a terminal")
+            else:
+                # Only the exception type: a message could hold a secret.
+                reason = (result.stderr.strip().splitlines() or ["unknown"])[-1][:60]
+                logger.warning("[vibe] Could not renew the login (%s), will retry", reason)
+
+    def _poll(self):
+        self.sync()
+        if self.renewal_due():
+            self.renew()
+
     def watch_headless(self):
         """A long-running CLI can rotate at startup and outlive a deployment."""
         return asyncio.create_task(self.watcher().run(lambda: self.stale))
@@ -241,10 +341,12 @@ class OwnerAuth:
             agent_id=self.agent_id,
             name="creds",
             probe_mtime=lambda: (
-                time.monotonic() if not self.stale and self._signature() != self.signature else 0
+                time.monotonic()
+                if not self.stale and self._signature() != self.signature or self.renewal_due()
+                else 0
             ),
             read=lambda: {},
             dedup_key=None,
-            on_change=lambda _: self.sync(),
+            on_change=lambda _: self._poll(),
             log_success=lambda _: f"[{self.runner}] Checked native login changes",
         )

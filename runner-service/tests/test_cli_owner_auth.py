@@ -14,7 +14,7 @@ import pytest
 os.environ.setdefault("RUNNER_TYPE", "vibe")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from backends import cli_backend, runner_config_store as store
+from backends import cli_auth, cli_backend, runner_config_store as store
 from backends.aider import AiderBackend
 from backends.gemini import GeminiBackend
 from backends.hermes import HermesBackend
@@ -22,6 +22,13 @@ from backends.openclaw import OpenClawBackend
 from backends.opencode import OpenCodeBackend
 from backends.vibe import VibeBackend
 from pty_session import PtySession
+
+
+@pytest.fixture(autouse=True)
+def no_real_vibe(monkeypatch):
+    # Never send test tokens to Mistral when Vibe is installed.
+    monkeypatch.setattr(cli_auth, "_vibe_python", lambda: None)
+    monkeypatch.setattr(cli_auth, "_refused_logins", {})
 
 
 @pytest.fixture
@@ -436,6 +443,79 @@ def test_vibe_rotation_right_after_adopting_a_login_is_saved(homes, api, monkeyp
     asyncio.run(second.watcher().poll_once())
     assert records[key]["files"] == _vibe_oidc_files("T3")
     assert not second.stale
+
+
+def _fake_vibe(monkeypatch, tmp_path, body):
+    """Stand in for Vibe's refresh code; each run appends to the returned log."""
+    log = tmp_path / "renewals"
+    log.touch()
+    monkeypatch.setattr(cli_auth, "_vibe_python", lambda: sys.executable)
+    monkeypatch.setattr(
+        cli_auth,
+        "_VIBE_RENEW",
+        "import sys, time\nfrom pathlib import Path\n"
+        f"open({str(log)!r}, 'a').write('x')\ntime.sleep(0.2)\n"
+        "tokens = Path.home() / '.vibe/oidc_tokens.json'\n" + body,
+    )
+    return log
+
+
+def test_vibe_login_is_renewed_once_for_all_open_sessions(homes, api, monkeypatch, tmp_path):
+    records, _ = api
+    key = "vibe", "owner"
+    old = _vibe_oidc_files("old", expires_at=time.time() + 100)
+    fresh = _vibe_oidc_files("fresh", expires_at=time.time() + 900)
+    records[key] = {"version": str(uuid.uuid4()), "files": old}
+    log = _fake_vibe(
+        monkeypatch, tmp_path, f"tokens.write_text({fresh['oidc_tokens.json']!r})"
+    )
+    sessions = [VibeBackend()._restore_persisted_config(homes(a), a) for a in "abc"]
+
+    async def tick():
+        await asyncio.gather(*(s.watcher().poll_once() for s in sessions))
+
+    asyncio.run(tick())
+    asyncio.run(tick())
+    assert log.read_text() == "x"
+    assert records[key]["files"] == fresh
+    for a in "abc":
+        folder = Path(homes(a)["home"]) / ".vibe"
+        assert (folder / "oidc_tokens.json").read_text() == fresh["oidc_tokens.json"]
+
+
+def test_vibe_refused_login_is_not_renewed_again_until_the_next_sign_in(
+    homes, api, monkeypatch, tmp_path
+):
+    records, _ = api
+    key = "vibe", "owner"
+    records[key] = {"version": "v", "files": _vibe_oidc_files("dead", expires_at=0)}
+    log = _fake_vibe(monkeypatch, tmp_path, "tokens.unlink(); sys.exit('OidcError')")
+    monkeypatch.setattr(cli_auth, "_VIBE_RENEW_RETRY_SECONDS", 0)
+    first, second = (VibeBackend()._restore_persisted_config(homes(a), a) for a in "ab")
+    for _ in range(2):
+        for session in (first, second):
+            asyncio.run(session.watcher().poll_once())
+    assert log.read_text() == "x"
+    # Signing in again in one terminal repairs the other.
+    login = _vibe_oidc_files("login", expires_at=time.time() + 900)
+    tokens = [Path(homes(a)["home"]) / ".vibe/oidc_tokens.json" for a in "ab"]
+    tokens[0].write_text(login["oidc_tokens.json"])
+    asyncio.run(first.watcher().poll_once())
+    assert records[key]["files"] == login
+    assert tokens[1].read_text() == login["oidc_tokens.json"]
+
+
+@pytest.mark.asyncio
+async def test_vibe_expired_login_is_renewed_before_launch(vibe_backend, api, monkeypatch, tmp_path):
+    records, _ = api
+    fresh = _vibe_oidc_files("fresh", expires_at=time.time() + 900)
+    records["vibe", "owner"] = {"version": "v", "files": _vibe_oidc_files("old", expires_at=0)}
+    log = _fake_vibe(
+        monkeypatch, tmp_path, f"tokens.write_text({fresh['oidc_tokens.json']!r})"
+    )
+    await asyncio.gather(*(vibe_backend.prepare_interactive(a, "owner") for a in "ab"))
+    assert log.read_text() == "x"
+    assert records["vibe", "owner"]["files"] == fresh
 
 
 def test_vibe_explicit_logout_still_persists_across_separate_file_changes(homes, api):

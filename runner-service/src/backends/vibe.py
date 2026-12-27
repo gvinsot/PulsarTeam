@@ -37,14 +37,13 @@ instructions file.
 import asyncio
 import json
 import os
-import time
 from typing import Optional
 
 from dotenv import dotenv_values
 
 from config import logger
 from .claude_token_store import run_blocking
-from .cli_auth import OwnerAuth
+from .cli_auth import OwnerAuth, vibe_oidc_expires_within
 from .cli_backend import CliBackend
 from .runner_mcp_config import fetch_vibe_mcp_servers
 from .runner_instructions_config import configure_vibe_instructions
@@ -59,17 +58,8 @@ _REFRESH_WAIT_SECONDS = 12.0
 
 
 def _needs_oidc_refresh(files: dict) -> bool:
-    """Mirror Vibe's 30-second access token leeway for its v1 file store."""
-    try:
-        selector = json.loads(files["auth_mechanism.json"])
-        if selector["mechanism"] != "oidc":
-            return False
-        store = json.loads(files["oidc_tokens.json"])
-        bundle = json.loads(store["entries"]["cli-oidc:v1:tokens"])
-        return bool(bundle["refresh_token"]) and bundle["expires_at"] <= time.time() + 30
-    except (KeyError, TypeError, ValueError):
-        # Leave unknown formats and non-OIDC logins to the CLI.
-        return False
+    """Mirror Vibe's 30-second access token leeway."""
+    return vibe_oidc_expires_within(files, 30)
 
 
 class VibeBackend(CliBackend):
@@ -97,9 +87,16 @@ class VibeBackend(CliBackend):
 
     async def _restore_for_spawn(self, agent_user, agent_id):
         auth = await super()._restore_for_spawn(agent_user, agent_id)
+        if auth and auth.renewal_due():
+            try:
+                await run_blocking(auth.renew)
+            except Exception as e:
+                # The CLI can still renew it, or ask to sign in.
+                logger.warning(f"[vibe] Login renewal before launch failed: {type(e).__name__}")
         if not auth or not auth.version or not _needs_oidc_refresh(auth.baseline):
             return auth
 
+        # The renewal above failed: leave it to the CLIs.
         # Vibe locks refreshes within one HOME. After a redeploy many isolated
         # HOMEs can start with the same single-use refresh token. Let one CLI
         # use it first, without occupying the workers needed to start that CLI.

@@ -36,6 +36,10 @@ agent. Existing agent-scoped credentials are imported when that agent first
 starts if the owner has no login record. A recorded sign-out prevents reimport.
 
 Vibe stores its OIDC tokens in files and locks refreshes within each HOME.
+All agents of an owner hold the same tokens, so the runner renews them itself,
+once per owner, 3 minutes before they expire, and hands them to every open Vibe
+session. It runs Vibe's own refresh code under the agent's UID. If that fails,
+the CLIs renew the tokens as usual.
 When several agents start on one runner with the same expired OIDC session,
 the first gets up to 12 seconds to renew it. The others then reload the
 owner's credentials from the API before launching. This also applies to
