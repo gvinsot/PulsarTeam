@@ -522,6 +522,9 @@ const MIGRATIONS: Migration[] = [
     `INSERT INTO project_boards (project_id, type)
      SELECT DISTINCT project_id, 'video_campaign' FROM social_channels WHERE project_id IS NOT NULL`,
   ]),
+  sqlMigration('202612270001_task_dependencies', 'Dependencies between tasks of a board', [
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS dependencies JSONB NOT NULL DEFAULT '[]'::jsonb",
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

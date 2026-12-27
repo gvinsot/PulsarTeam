@@ -48,6 +48,7 @@ import { projectObject } from '../lib/projection.js';
 import { parseTaskProjection, taskSelectColumns } from '../services/taskProjection.js';
 import { getUserBoardIdSet } from '../lib/boardAccess.js';
 import { stopTaskExecution, resumeStoppedTask } from '../services/taskControl.js';
+import { validateDependencies } from '../services/workflow/dependencies.js';
 import { isTaskRunning } from '../services/workflow/agentSelector.js';
 import {
   reorderTasksSchema,
@@ -236,6 +237,14 @@ async function applyTaskFieldEdits(
   } = body;
   const editedFields: string[] = [];
 
+  if (body.dependencies !== undefined) {
+    const deps = await validateDependencies(task.id, targetBoardId, body.dependencies);
+    if (!deps.ok) return { ok: false, status: 400, error: deps.error };
+    if (JSON.stringify(deps.dependencies) !== JSON.stringify(task.dependencies || [])) {
+      task.dependencies = deps.dependencies;
+      editedFields.push('dependencies');
+    }
+  }
   if (body.reasoningEffort !== undefined && body.reasoningEffort !== task.reasoningEffort) {
     task.reasoningEffort = body.reasoningEffort;
     editedFields.push('reasoningEffort');

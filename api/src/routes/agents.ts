@@ -34,6 +34,7 @@ import {
 } from './lib/agentStatusHandlers.js';
 import { parseAgentProjection } from '../services/agentManager/projection.js';
 import { taskPlacementSchema } from '../schemas/tasks.js';
+import { validateDependencies } from '../services/workflow/dependencies.js';
 import { createTaskFromRequest } from './lib/createTask.js';
 import type { AgentManager } from '../services/agentManager/index.js';
 import {
@@ -613,9 +614,12 @@ export function agentRoutes(agentManager: AgentManager) {
         return res
           .status(400)
           .json({ error: placement.error.issues[0]?.message || 'Invalid runner placement' });
+      const deps = await validateDependencies(null, resolvedBoardId, placement.data.dependencies);
+      if (!deps.ok) return res.status(400).json({ error: deps.error });
       const task = await createTaskFromRequest(agentManager, req, {
         agentId: req.params.id,
         boardId: resolvedBoardId,
+        dependencies: deps.dependencies,
       });
       if (!task) {
         res.status(404).json({ error: 'Agent not found' });

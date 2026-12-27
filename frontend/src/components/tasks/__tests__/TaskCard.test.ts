@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import TaskCard from '../TaskCard';
 import type { TaskSocketPayload } from '../../../types';
 
-function renderCard(overrides: Partial<TaskSocketPayload> = {}) {
+function renderCard(overrides: Partial<TaskSocketPayload> = {}, blockedBy?: string) {
   return renderToStaticMarkup(
     createElement(TaskCard, {
       task: {
@@ -15,6 +15,7 @@ function renderCard(overrides: Partial<TaskSocketPayload> = {}) {
         source: { type: 'mcp' },
         ...overrides,
       },
+      blockedBy,
       onDelete() {},
       onStop() {},
       onOpen() {},
@@ -47,4 +48,12 @@ test('review indicator coexists with execution, manual and external-approval sta
   assert.match(html, />To review</);
   assert.match(html, />Manual</);
   assert.match(html, />To approve/);
+});
+
+test('a blocked card is light pink and names what blocks it', () => {
+  const html = renderCard({}, 'Blocked by API');
+  assert.match(html, /bg-pink-100/);
+  assert.match(html, /lucide-link2/);
+  assert.match(html, />Blocked by API</);
+  assert.doesNotMatch(renderCard(), /pink/);
 });

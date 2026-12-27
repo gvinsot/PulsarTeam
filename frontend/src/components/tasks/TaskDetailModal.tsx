@@ -36,6 +36,9 @@ import remarkGfm from 'remark-gfm';
 import AllCommitsDiffModal from '../AllCommitsDiffModal';
 import HistoryDetailModal from './HistoryDetailModal';
 import { SOURCE_META, TASK_TYPES, TASK_TYPE_MAP, buildRecurrence } from './taskConstants';
+import TaskDependenciesEditor from './TaskDependenciesEditor';
+import { parentLinks, parentUpdates } from './taskDependencies';
+import { useLanguage } from '../../contexts/LanguageContext';
 import TaskAttachmentsEditor from './TaskAttachmentsEditor';
 import RecurrenceFields from './RecurrenceFields';
 import EditableSelectRow from './EditableSelectRow';
@@ -48,7 +51,14 @@ import ExternalTaskPanel from './ExternalTaskPanel';
 import { useBoardRepos, useBoardStorages } from '../../hooks/useBoardResources';
 import { errorMessage } from '../../utils/errors';
 import type { StatusOption } from './taskConstants';
-import type { Agent, Board, TaskHistoryEntry, TaskSocketPayload, TaskStatus } from '../../types';
+import type {
+  Agent,
+  Board,
+  TaskDependency,
+  TaskHistoryEntry,
+  TaskSocketPayload,
+  TaskStatus,
+} from '../../types';
 import { useUserDisplayName } from '../../hooks/useUserDisplayName';
 
 interface TaskDetailModalProps {
@@ -56,6 +66,8 @@ interface TaskDetailModalProps {
    *  holds `task:updated` frames as well as GET /tasks rows — so this is a
    *  frame, not a `Task`. See the head of types/task.ts. */
   task: TaskSocketPayload;
+  /** Every task of the board, for the dependency pickers. */
+  boardTasks: TaskSocketPayload[];
   /** Used for the assignee picker and the "refine with AI" idle-agent list. */
   agents: Agent[];
   onClose: () => void;
@@ -90,6 +102,7 @@ const TABS: { id: TaskTab; label: string; icon: typeof History }[] = [
 
 export default function TaskDetailModal({
   task,
+  boardTasks,
   agents,
   onClose,
   onRefresh,
@@ -104,6 +117,7 @@ export default function TaskDetailModal({
   boards,
   activeBoardId,
 }: TaskDetailModalProps) {
+  const { t } = useLanguage();
   const [editing, setEditing] = useState(false);
   const [activeTab, setActiveTab] = useState<TaskTab>('comments');
   useEffect(() => {
@@ -334,6 +348,16 @@ export default function TaskDetailModal({
       setMutationError(errorMessage(err) || 'Failed to change type');
       throw err;
     }
+  };
+
+  const saveDependencies = async (updates: { id: string; dependencies: TaskDependency[] }[]) => {
+    setMutationError(null);
+    try {
+      for (const { id, dependencies } of updates) await updateTaskById(id, { dependencies });
+    } catch (err) {
+      setMutationError(`${t('dependencies.saveError')}: ${errorMessage(err)}`);
+    }
+    await onRefresh();
   };
 
   const saveAssignee = async (targetId: string | null) => {
@@ -1191,6 +1215,20 @@ export default function TaskDetailModal({
                     </div>
                   </div>
                 )}
+
+                <TaskDependenciesEditor
+                  taskId={task.id}
+                  boardTasks={boardTasks}
+                  statusOptions={statusOptions}
+                  dependencies={task.dependencies || []}
+                  onDependenciesChange={dependencies =>
+                    saveDependencies([{ id: task.id, dependencies }])
+                  }
+                  parents={parentLinks(task.id, boardTasks)}
+                  onParentsChange={parents =>
+                    saveDependencies(parentUpdates(task.id, parents, boardTasks))
+                  }
+                />
 
                 {/* Attachments — copied onto the agent's machine before each run */}
                 <div className="flex items-start gap-2">

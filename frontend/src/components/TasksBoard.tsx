@@ -54,6 +54,7 @@ import WorkflowEditor from './tasks/WorkflowEditor';
 import DeletedTasksPanel from './tasks/DeletedTasksPanel';
 import RecurringTasksPanel from './tasks/RecurringTasksPanel';
 import CreateBoardDialog from './tasks/CreateBoardDialog';
+import { blockersByTask, dependencyLabel } from './tasks/taskDependencies';
 import { visibleBoardTabs } from './tasks/boardTypes';
 import BoardTabs from './tasks/BoardTabs';
 import BoardPluginsTab from './tasks/BoardPluginsTab';
@@ -500,6 +501,15 @@ function TasksBoard({
       .sort((a, b) => createdAtMs(b) - createdAtMs(a))[0];
     return candidate?.storagePath || null;
   }, [allTasks]);
+
+  // Judged on every task of the board: a filter must not unblock a card.
+  const blockedBy = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const [id, blockers] of blockersByTask(allTasks, workflow?.columns)) {
+      labels.set(id, `${t('dependencies.blockedBy')} ${blockers.map(dependencyLabel).join(', ')}`);
+    }
+    return labels;
+  }, [allTasks, workflow, t]);
 
   // Filtered tasks. The text search is purely client-side and matches every
   // field a user can see on a task card — title, details, the assigned
@@ -1287,6 +1297,7 @@ function TasksBoard({
               key={col.id}
               col={col}
               tasks={tasksByColumn[col.id] || []}
+              blockedBy={blockedBy}
               onDelete={handleDelete}
               onStop={handleStopAction}
               onResume={handleResumeTask}
@@ -1382,6 +1393,7 @@ function TasksBoard({
         <TaskDetailModal
           onViewed={refreshUnseenTaskCounts}
           task={liveSelectedTask}
+          boardTasks={allTasks}
           agents={boardScopedAgents}
           statusOptions={statusOptions}
           onClose={() => setSelectedTask(null)}
@@ -1407,6 +1419,7 @@ function TasksBoard({
           statusOptions={statusOptions}
           defaultStatus={createDefaultStatus}
           boardId={activeBoardId}
+          boardTasks={allTasks}
           onClose={() => {
             setCreateOpen(false);
             setCreateDefaultStatus(null);

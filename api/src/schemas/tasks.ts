@@ -3,6 +3,7 @@ import { reasoningEffortSchema } from './reasoningEffort.js';
 
 import { runnerPools } from '../services/execution/runnerRegistry.js';
 
+import { MAX_TASK_DEPENDENCIES } from '../lib/taskDependencies.js';
 import { runnerCpus, runnerGpus } from '../lib/runnerHardware.js';
 
 export const runnerHardwareSchema = z
@@ -13,7 +14,20 @@ export const runnerHardwareSchema = z
     'An Apple Silicon CPU requires an Apple Silicon GPU'
   );
 
+export const taskDependenciesSchema = z
+  .array(
+    z.object({
+      taskId: z.string().uuid().toLowerCase(),
+      requiredStatus: z.string().min(1).max(100),
+      appliesTo: z.string().min(1).max(100).nullable().default(null),
+    })
+  )
+  .max(MAX_TASK_DEPENDENCIES)
+  .refine(deps => new Set(deps.map(d => d.taskId)).size === deps.length, 'Duplicate dependency');
+
+/** Fields common to task creation (both doors) and PUT /tasks/:id. */
 export const taskPlacementSchema = z.object({
+  dependencies: taskDependenciesSchema.optional(),
   reasoningEffort: reasoningEffortSchema.nullable().optional(),
   runnerHardware: runnerHardwareSchema.nullable().optional(),
   runnerNode: z

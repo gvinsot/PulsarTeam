@@ -5,6 +5,7 @@ import type { normalizeSecondaryRepos } from '../taskRepos.js';
 import type { SecurityFlag, TaskTrustLevel } from '../../lib/taskTrust.js';
 import { normalizeComments, type TaskComment } from '../../lib/taskComments.js';
 import type { MaterializedAttachment } from '../../lib/taskAttachments.js';
+import { normalizeDependencies } from '../../lib/taskDependencies.js';
 import type { ColumnTimer } from '../workflow/columnAutoRetry.js';
 
 // SELECT clause + joins shared by every task read query.
@@ -70,6 +71,7 @@ const TASK_COLUMN_BY_FIELD: Record<string, string> = Object.assign(Object.create
   runnerNode: 'runner_node',
   runnerHardware: 'runner_hardware',
   reasoningEffort: 'reasoning_effort',
+  dependencies: 'dependencies',
   storagePath: 'storage_path',
   // Writable ONLY through updateTaskFields, i.e. deliberately. _doSaveTask sets
   // both on INSERT and never touches them on UPDATE — see there.
@@ -244,6 +246,8 @@ export interface TaskRow {
   runner_hardware?: RunnerHardware | null;
   reasoning_effort?: import('../../schemas/reasoningEffort.js').ReasoningEffort | null;
   secondary_repos: TaskSecondaryRepo[] | null;
+  /** lib/taskDependencies.ts TaskDependency[]. */
+  dependencies?: unknown;
   storage_provider: string | null;
   storage_path: string | null;
   deleted_at: Date | null;
@@ -292,6 +296,7 @@ export function rowToTask(row: TaskRow) {
     runnerNode: row.runner_node || null,
     runnerHardware: row.runner_hardware || null,
     reasoningEffort: row.reasoning_effort || null,
+    dependencies: normalizeDependencies(row.dependencies),
     storagePath: row.storage_path || null,
     assignee: row.assignee || null,
     taskType: row.task_type || undefined,
@@ -541,8 +546,9 @@ async function _doSaveTask(task: TaskWriteInput) {
                           execution_status, completed_action_idx, action_running, action_running_agent_id,
                           action_running_mode, error_from_status, is_manual, position, environment,
                           pending_on_enter, secondary_repos, is_template, template_id, occurrence_seq,
-                          trust_level, security_flags, comments, runner_node, runner_hardware, reasoning_effort)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW(),$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42)
+                          trust_level, security_flags, comments, runner_node, runner_hardware, reasoning_effort,
+                          dependencies)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,NOW(),$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43)
        ON CONFLICT (id) DO UPDATE SET
          text = $3, title = $4, status = $5, repo_provider = $6, repo_full_name = $7,
          storage_provider = $8, storage_path = $9,
@@ -560,6 +566,7 @@ async function _doSaveTask(task: TaskWriteInput) {
       // without it: letting them write it would silently turn an external task
       // into a tenant one. Provenance is set once, here, on INSERT; the only way
       // to change it afterwards is an explicit updateTaskFields (approval).
+      // `dependencies` is excluded too: only updateTaskFields edits it.
       // `comments` is excluded from the UPDATE for the same stale-snapshot
       // reason: it is only ever mutated through appendTaskComment /
       // deleteTaskComment, which touch the column atomically.
@@ -611,6 +618,7 @@ async function _doSaveTask(task: TaskWriteInput) {
         task.runnerNode || null,
         task.runnerHardware || null,
         task.reasoningEffort || null,
+        JSON.stringify(normalizeDependencies(task.dependencies)),
       ]
     );
   } catch (err) {
@@ -1890,7 +1898,9 @@ export async function healStaleRunClaim(
  * task other than `excludeTaskId`, on the same board and in the same
  * environment. Automatic assignment skips them, so the engine never puts one
  * agent on two in-progress cards of a board — while a card parked on another
- * board, or a QA card, does not starve this board's queue.
+ * board, or a QA card, does not starve this board's queue. A card waiting at its
+ * column's entry with dependencies does not hold its assignee either: the task it
+ * waits for may need that very agent.
  */
 export async function getActiveAssigneeIds(
   excludeTaskId: string | null,
@@ -1903,6 +1913,8 @@ export async function getActiveAssigneeIds(
       `SELECT DISTINCT assignee AS agent FROM tasks
         WHERE assignee IS NOT NULL AND deleted_at IS NULL AND is_template IS NOT TRUE
           AND status NOT IN ('done', 'backlog', 'error')
+          AND NOT (dependencies <> '[]'::jsonb AND action_running IS NOT TRUE
+                   AND pending_on_enter IS NOT DISTINCT FROM status)
           AND ($1::uuid IS NULL OR id <> $1::uuid)
           AND board_id IS NOT DISTINCT FROM $2::uuid
           AND COALESCE(environment, 'prod') = COALESCE($3::text, 'prod')`,

@@ -5,14 +5,17 @@ import type { FormEvent } from 'react';
 import { Paperclip, Plus, X, GitBranch, Cloud, Repeat, Layers, Hand } from 'lucide-react';
 import { RunnerHardwareSelect } from './RunnerHardwareSelect';
 import type { RunnerHardware } from '../../types/runnerHardware';
-import { api, uploadTaskAttachment } from '../../api';
+import { api, updateTask, uploadTaskAttachment } from '../../api';
+import { useLanguage } from '../../contexts/LanguageContext';
+import TaskDependenciesEditor from './TaskDependenciesEditor';
+import { parentUpdates } from './taskDependencies';
 import { TASK_TYPES, buildRecurrence } from './taskConstants';
 import type { StatusOption } from './taskConstants';
 import TaskAttachmentsEditor from './TaskAttachmentsEditor';
 import RecurrenceFields from './RecurrenceFields';
 import { useBoardRepos, useBoardStorages } from '../../hooks/useBoardResources';
 import { errorMessage } from '../../utils/errors';
-import type { Agent, TaskCreatedEvent } from '../../types';
+import type { Agent, TaskCreatedEvent, TaskDependency, TaskSocketPayload } from '../../types';
 
 interface CreateTaskModalProps {
   agents: Agent[];
@@ -25,6 +28,8 @@ interface CreateTaskModalProps {
   defaultStatus?: string | null;
   /** A board id is a UUID string, or null before a board is selected. */
   boardId?: string | null;
+  /** Every task of the board, for the dependency pickers. */
+  boardTasks: TaskSocketPayload[];
   /** Read-only project label; null when neither a task nor the board names one. */
   projectName?: string | null;
   /** Last repo / storage used on this board, or null when there is none. */
@@ -39,6 +44,7 @@ export default function CreateTaskModal({
   statusOptions,
   defaultStatus,
   boardId,
+  boardTasks,
   projectName,
   defaultRepoFullName = null,
   defaultStoragePath = null,
@@ -54,6 +60,10 @@ export default function CreateTaskModal({
   const [status, setStatus] = useState(initialStatus);
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort | null>(null);
   const [runnerHardware, setRunnerHardware] = useState<RunnerHardware | null>(null);
+  const { t } = useLanguage();
+  const [dependencies, setDependencies] = useState<TaskDependency[]>([]);
+  // Links on OTHER tasks: written once this one exists.
+  const [parents, setParents] = useState<TaskDependency[]>([]);
   const [taskType, setTaskType] = useState('');
   const [isManual, setIsManual] = useState(false);
   const [recurring, setRecurring] = useState(false);
@@ -154,11 +164,27 @@ export default function CreateTaskModal({
     }
   };
 
+  const linkParents = async (taskId: string) => {
+    setSaving(true);
+    try {
+      for (const { id, dependencies: next } of parentUpdates(taskId, parents, boardTasks)) {
+        await updateTask(id, { dependencies: next });
+      }
+      return true;
+    } catch (err) {
+      setError(`${t('dependencies.parentsSaveError')} (${errorMessage(err)})`);
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmed = text.trim();
     if (!trimmed) return;
     if (createdTaskId) {
+      if (!(await linkParents(createdTaskId))) return;
       await uploadRemainingFiles(createdTaskId);
       return;
     }
@@ -192,6 +218,7 @@ export default function CreateTaskModal({
         recurrence,
         runnerHardware: runnerHardware || undefined,
         reasoningEffort,
+        dependencies: recurring ? undefined : dependencies,
         taskType: taskType || undefined,
         isManual: isManual || undefined,
         storagePath: storagePath || null,
@@ -207,6 +234,10 @@ export default function CreateTaskModal({
       // before the next loadTasks() fetch (avoids the race where the DB
       // INSERT hasn't committed yet).
       await onCreated({ ...created, agentId: defaultAgentId || null });
+      if (!recurring && parents.length > 0) {
+        setCreatedTaskId(created.id);
+        if (!(await linkParents(created.id))) return;
+      }
       if (pendingFiles.length > 0) {
         setCreatedTaskId(created.id);
         await uploadRemainingFiles(created.id);
@@ -370,6 +401,20 @@ export default function CreateTaskModal({
             </div>
           )}
 
+          {/* A recurring task creates a rule: its runs carry no dependencies. */}
+          {!recurring && (
+            <TaskDependenciesEditor
+              taskId={createdTaskId}
+              boardTasks={boardTasks}
+              statusOptions={statusOptions}
+              dependencies={dependencies}
+              onDependenciesChange={setDependencies}
+              parents={parents}
+              onParentsChange={setParents}
+              disabled={saving || !!createdTaskId}
+            />
+          )}
+
           {/* Attachments — real files, copied onto the agent's machine before it runs */}
           <div>
             <label className="block text-xs font-semibold text-dark-400 uppercase tracking-wide mb-1.5">
@@ -525,7 +570,7 @@ export default function CreateTaskModal({
                 bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 rounded-lg transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
-              {saving ? 'Creating…' : createdTaskId ? 'Retry upload' : 'Create Task'}
+              {saving ? 'Creating…' : createdTaskId ? 'Retry' : 'Create Task'}
             </button>
           </div>
         </form>

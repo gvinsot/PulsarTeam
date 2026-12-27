@@ -522,6 +522,16 @@ export interface TaskHistoryEntry {
   agentName?: string;
 }
 
+/** Mirrors api/src/lib/taskDependencies.ts TaskDependency. */
+export interface TaskDependency {
+  /** The task depended on. */
+  taskId: string;
+  /** Column that task must have reached (that column or a later one). */
+  requiredStatus: TaskStatus;
+  /** Column of the blocked task the dependency applies to; null = every column. */
+  appliesTo: TaskStatus | null;
+}
+
 /**
  * The kanban task payload — produced by rowToTask
  * (api/src/services/database/tasks.ts:56) and consumed by the whole tasks board.
@@ -562,6 +572,8 @@ export interface Task {
   runnerHardware?: RunnerHardware | null;
   reasoningEffort?: import('./reasoningEffort').ReasoningEffort | null;
   storagePath: string | null;
+  /** Tasks of the same board this one waits for — always an array. */
+  dependencies: TaskDependency[];
   /** Agent UUID of the executor. Cleared to null on most status moves. */
   assignee: string | null;
   taskType?: TaskType;

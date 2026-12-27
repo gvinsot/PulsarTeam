@@ -280,6 +280,8 @@ export interface TaskUpdateInput {
   secondaryRepos?: Array<string | TaskSecondaryRepoInput>;
   storagePath?: string | null;
   storageProvider?: string | null;
+  /** Replaces the whole list. */
+  dependencies?: import('./types').TaskDependency[];
 }
 
 /**
@@ -675,6 +677,7 @@ export interface NewTaskOptions {
   isManual?: boolean;
   storagePath?: string | null;
   storageProvider?: string;
+  dependencies?: import('./types').TaskDependency[];
 }
 
 /** Body shared by both task-creation doors (agent container / board-level). */
@@ -701,6 +704,7 @@ const newTaskBody = (text: string, opts: NewTaskOptions) => {
     ...(secondaryRepos && secondaryRepos.length > 0 && { secondaryRepos }),
     ...(storagePath && { storagePath, storageProvider }),
     ...(recurrence && { recurrence }),
+    ...(opts.dependencies?.length && { dependencies: opts.dependencies }),
     ...(taskType && { taskType }),
     ...(isManual && { isManual }),
   };

@@ -4,6 +4,12 @@ import type { RunnerHardware } from '../../lib/runnerHardware.js';
 import { waitForProjectSwitch } from './crud.js';
 import { projectRulesSection } from '../projectRules.js';
 import { clearStaleTaskPlan, taskPlanReminder } from './taskPlan.js';
+import {
+  findBlockedTaskIds,
+  isTaskBlocked,
+  TASK_BLOCKED_MESSAGE,
+} from '../workflow/dependencies.js';
+import type { TaskDependency } from '../../lib/taskDependencies.js';
 import { isAgentBusy, isTaskRunning, reserveAgentForTask } from '../workflow/agentSelector.js';
 import {
   claimRun,
@@ -278,6 +284,7 @@ export const tasksMethods = {
       runnerNode,
       runnerHardware,
       reasoningEffort,
+      dependencies = [],
       storagePath,
       storageProvider,
       skipAutoRefine = false,
@@ -295,6 +302,8 @@ export const tasksMethods = {
       runnerNode?: string | null;
       runnerHardware?: RunnerHardware | null;
       reasoningEffort?: import('../../schemas/reasoningEffort.js').ReasoningEffort | null;
+      /** Already validated (workflow/dependencies.ts validateDependencies). */
+      dependencies?: TaskDependency[];
       storagePath?: string | null;
       storageProvider?: string | null;
       skipAutoRefine?: boolean;
@@ -328,6 +337,8 @@ export const tasksMethods = {
       runnerNode: runnerHardware ? null : runnerNode || null,
       runnerHardware: runnerHardware || null,
       reasoningEffort: reasoningEffort ?? null,
+      // A recurring rule is never executed and its runs do not inherit them.
+      dependencies: recurrence?.enabled ? [] : dependencies,
       storagePath: storagePath || null,
       storageProvider: storagePath ? storageProvider || 'onedrive' : null,
       source: source || null,
@@ -1058,6 +1069,9 @@ export const tasksMethods = {
     if (task.actionRunning) {
       throw new Error('Task is already being executed — stop it first');
     }
+    if (await isTaskBlocked({ ...task, status: options.status ?? task.status })) {
+      throw new Error(TASK_BLOCKED_MESSAGE);
+    }
 
     // Check before clearing Stop/watching signals: a rejected resume must not
     // disturb the workflow already owning this task or executor.
@@ -1558,7 +1572,9 @@ export const tasksMethods = {
       getTasksForResume(getCurrentEnvironment())
         .then(async (dbTasks: any[]) => {
           if (dbTasks.length > 0) await refreshClaimedAgents();
+          const blocked = await findBlockedTaskIds(dbTasks);
           for (const dbTask of dbTasks) {
+            if (blocked.has(dbTask.id)) continue;
             const executorId = dbTask.assignee || dbTask.agentId;
             const executor = this.agents.get(executorId);
             if (!executor) continue;

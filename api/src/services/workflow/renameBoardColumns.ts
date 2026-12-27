@@ -23,7 +23,15 @@ export async function applyColumnRenamesToBoardTasks(
     const nextErrorFromStatus = task.errorFromStatus
       ? renameMap.get(task.errorFromStatus)
       : undefined;
-    if (!nextStatus && !nextErrorFromStatus) continue;
+    // Dependencies name columns of this board on both ends.
+    const dependencies = (task.dependencies || []).map(d => ({
+      ...d,
+      requiredStatus: renameMap.get(d.requiredStatus) ?? d.requiredStatus,
+      appliesTo: d.appliesTo && (renameMap.get(d.appliesTo) ?? d.appliesTo),
+    }));
+    const dependenciesChanged =
+      JSON.stringify(dependencies) !== JSON.stringify(task.dependencies || []);
+    if (!nextStatus && !nextErrorFromStatus && !dependenciesChanged) continue;
 
     const history = Array.isArray(task.history) ? [...task.history] : [];
     if (nextStatus) {
@@ -38,6 +46,7 @@ export async function applyColumnRenamesToBoardTasks(
 
     const fields: Record<string, unknown> = { history };
     if (nextStatus) fields.status = nextStatus;
+    if (dependenciesChanged) fields.dependencies = dependencies;
     if (nextErrorFromStatus) fields.errorFromStatus = nextErrorFromStatus;
 
     const updated = await updateTaskFields(task.id, fields);

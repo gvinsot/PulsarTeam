@@ -15,6 +15,8 @@ interface KanbanColumnProps {
   /** The board's task state holds `task:updated` frames as well as GET /tasks
    *  rows, so a card is a frame — not a `Task`. See types/task.ts. */
   tasks: TaskSocketPayload[];
+  /** Task id → what blocks it, for the tasks held by a dependency. */
+  blockedBy?: ReadonlyMap<string, string>;
   onDelete: (task: TaskSocketPayload) => void;
   onStop: (task: TaskSocketPayload) => void;
   onResume?: (task: TaskSocketPayload) => void;
@@ -61,6 +63,7 @@ interface KanbanColumnProps {
 export default function KanbanColumn({
   col,
   tasks,
+  blockedBy,
   onDelete,
   onStop,
   onResume,
@@ -370,6 +373,7 @@ export default function KanbanColumn({
             )}
             <TaskCard
               task={task}
+              blockedBy={blockedBy?.get(task.id)}
               onDelete={onDelete}
               onStop={onStop}
               onResume={onResume}

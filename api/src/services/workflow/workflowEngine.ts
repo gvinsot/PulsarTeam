@@ -40,6 +40,7 @@ import { emitTaskUpdated, persistTaskError } from '../taskMutations.js';
 import { executeAction } from './actionExecutor.js';
 import type { ActionContext, ActionResult } from './actionExecutor.js';
 import { refreshClaimedAgents } from './runClaims.js';
+import { findBlockedTaskIds, isTaskBlocked } from './dependencies.js';
 import {
   autoRetryForColumn,
   escalationInstructionsFor,
@@ -244,6 +245,15 @@ export async function processColumnEntry(
       // The board exists but could not be read: retry later rather than run
       // the built-in workflow in its place.
       console.error(`[WorkflowEngine] Failed to load workflow:`, errorMessage(err));
+      await _markPendingOnEnter(task.id, current.status);
+      return;
+    }
+
+    // Held back by a dependency: nothing runs, not even the auto-assign (it
+    // would tie up an agent the dependency may need). The entry stays armed and
+    // the recheck processes it once the dependency reaches its step.
+    if (await isTaskBlocked(current, workflow)) {
+      console.log(`[WorkflowEngine] Skipping — task="${task.id}" is blocked by a dependency`);
       await _markPendingOnEnter(task.id, current.status);
       return;
     }
@@ -900,7 +910,9 @@ export async function recheckPendingTransitions(agentManager: AgentManager) {
   // The conditions below (idle_agent_available) and the agent selection judge
   // "busy" with the agents claimed anywhere — the sibling stack included.
   if (dbTasks.length > 0) await refreshClaimedAgents();
+  const blocked = await findBlockedTaskIds(dbTasks, boards.workflowMap);
   for (const dbTask of dbTasks) {
+    if (blocked.has(dbTask.id)) continue;
     const agentId = dbTask.agentId || null;
     // `?? null` only normalizes the "unknown id" miss: Map.get answers
     // undefined where the rest of this path speaks null, and _recheckTask

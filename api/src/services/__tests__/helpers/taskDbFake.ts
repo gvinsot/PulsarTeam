@@ -42,6 +42,7 @@ export function makeTaskDbFake() {
   const UPSERT_SKIPS = new Set([
     'runnerNode',
     'runnerHardware',
+    'dependencies',
     'commits',
     'storageChanges',
     'comments',

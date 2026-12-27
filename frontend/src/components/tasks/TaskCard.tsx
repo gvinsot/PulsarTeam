@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Eye,
   RotateCcw,
+  Link2,
 } from 'lucide-react';
 import { SOURCE_META, TASK_TYPE_MAP, PRIORITY_MAP, isToday, timeAgo } from './taskConstants';
 import type { TaskSocketPayload } from '../../types';
@@ -28,6 +29,9 @@ interface TaskCardProps {
    *  `task:updated` frames as well as GET /tasks rows — so it is a frame, not a
    *  `Task`. See the head of types/task.ts. */
   task: TaskSocketPayload;
+  /** What blocks the task (already translated), when a dependency holds it. A
+   *  string, so the memoized card only renders when it changes. */
+  blockedBy?: string;
   onDelete: (task: TaskSocketPayload) => void;
   onStop: (task: TaskSocketPayload) => void;
   onResume?: (task: TaskSocketPayload) => void;
@@ -66,6 +70,7 @@ interface TouchDragState {
 
 function TaskCard({
   task,
+  blockedBy,
   onDelete,
   onStop,
   onResume,
@@ -82,6 +87,7 @@ function TaskCard({
 }: TaskCardProps) {
   const isError = task.status === 'error';
   const isStopped = task.executionStatus === 'stopped';
+  const isBlocked = !!blockedBy && !isError;
   // Same eligibility as the board counter (database/taskViews.ts).
   const needsReview =
     (task.source?.type === 'mcp' || task.source?.type === 'api') &&
@@ -416,18 +422,22 @@ function TaskCard({
       onClick={() => {
         if (!isDraggingRef.current) onOpen(task);
       }}
-      className={`group/card bg-dark-800 rounded-lg border p-3 cursor-pointer
+      className={`group/card ${isBlocked ? 'light bg-pink-100' : 'bg-dark-800'} rounded-lg border p-3 cursor-pointer
         transition-all hover:shadow-lg hover:shadow-black/20
         ${
           isError
             ? 'border-red-500/40 bg-red-500/5 hover:border-red-500/60'
-            : isStopped
-              ? 'border-yellow-500/40 bg-yellow-500/5 hover:border-yellow-500/60 ring-1 ring-yellow-500/20'
-              : task.isManual
-                ? 'border-orange-500/40 bg-orange-500/5 hover:border-orange-500/60 ring-1 ring-orange-500/20'
-                : today
-                  ? 'border-amber-500/40 bg-amber-500/5 hover:border-amber-500/60 ring-1 ring-amber-500/20'
-                  : 'border-dark-700 hover:border-dark-500'
+            : isBlocked
+              ? // `light` scopes the light palette to the card, so its text stays
+                // readable on the pink whatever the app theme.
+                'border-pink-300 hover:border-pink-400 ring-1 ring-pink-300/60'
+              : isStopped
+                ? 'border-yellow-500/40 bg-yellow-500/5 hover:border-yellow-500/60 ring-1 ring-yellow-500/20'
+                : task.isManual
+                  ? 'border-orange-500/40 bg-orange-500/5 hover:border-orange-500/60 ring-1 ring-orange-500/20'
+                  : today
+                    ? 'border-amber-500/40 bg-amber-500/5 hover:border-amber-500/60 ring-1 ring-amber-500/20'
+                    : 'border-dark-700 hover:border-dark-500'
         }`}
     >
       {/* Task text */}
@@ -457,6 +467,16 @@ function TaskCard({
           >
             {task.error}
           </p>
+        </div>
+      )}
+
+      {isBlocked && (
+        <div
+          className="flex items-center gap-1.5 mb-2 p-1.5 rounded bg-pink-200 border border-pink-300 text-pink-800"
+          title={blockedBy}
+        >
+          <Link2 className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true" />
+          <p className="text-xs leading-tight truncate">{blockedBy}</p>
         </div>
       )}
 

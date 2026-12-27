@@ -87,6 +87,7 @@ export type {
   TaskLoopToolStats,
   TaskLoopToolCall,
   TaskLoopTurn,
+  TaskDependency,
   TaskSecondaryRepo,
   TaskSource,
   TaskTrustLevel,

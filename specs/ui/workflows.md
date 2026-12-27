@@ -85,6 +85,7 @@ A card displays:
 - Commit count badge (links to commit modal)
 - Status indicator (running / stopped / error)
 - Indigo “To review” badge with an eye icon for MCP/API tasks not yet opened by a human, matching the board tab counter. It disappears on first consultation, including when another board member opens the task; it is independent of the manual workflow flag and external-task approval.
+- Blocked by a dependency: light pink background in both themes, with a link icon and the names of the blocking tasks. Active board filters do not affect it.
 
 Clicking a card opens `TaskDetailModal`.
 
@@ -112,6 +113,7 @@ Modal with two main areas:
 - **Storage** — picker of OneDrive/Drive roots accessible via the board's OneDrive plugin (`getBoardAvailableStorages`).
 - **Recurrence** — ticking it turns this card into the first run of a recurring rule (period, overlap policy, run retention). The rule itself lives off the board, in the **Recurring tasks** panel (toolbar ↻); each period spawns a NEW card rather than resetting this one.
   - In **Recurring tasks**, select **Edit** to change the description, schedule or both. Saving a new or empty description applies to future runs only. Existing cards keep their descriptions.
+- **Dependencies / Parents** (also in `CreateTaskModal`) — search for tasks of the board that this one waits for, or that wait for it. Each link has a **required step** (that step or a later one) and the **step at which it blocks** (default: every step). See `specs/api/tasks.md`.
 - **Manual flag** — when set, the workflow will not auto-route this task.
 - **Transfer to another agent** — POST `/api/agents/:id/tasks/:taskId/transfer`.
 - **Commits panel** — list of linked commit hashes. Each commit row opens `AllCommitsDiffModal` to display the diff fetched via `GET /api/tasks/:id/commits/:hash/diff`.

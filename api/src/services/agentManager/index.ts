@@ -348,6 +348,7 @@ export interface AgentManager {
       runnerNode?: string | null;
       runnerHardware?: RunnerHardware | null;
       reasoningEffort?: import('../../schemas/reasoningEffort.js').ReasoningEffort | null;
+      dependencies?: import('../../lib/taskDependencies.js').TaskDependency[];
       storagePath?: string | null;
       storageProvider?: string | null;
       skipAutoRefine?: boolean;

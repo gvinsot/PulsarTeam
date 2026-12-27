@@ -3,6 +3,7 @@ import { getWorkflowForBoard } from '../../services/configManager.js';
 import { isValidRepoFullName } from '../../services/taskRepos.js';
 import { resolveSessionToken } from '../../middleware/session.js';
 import { detectEnvironment } from '../../lib/environment.js';
+import type { TaskDependency } from '../../lib/taskDependencies.js';
 import type { AgentManager } from '../../services/agentManager/index.js';
 
 /**
@@ -22,7 +23,16 @@ import type { AgentManager } from '../../services/agentManager/index.js';
 export async function createTaskFromRequest(
   agentManager: AgentManager,
   req: express.Request,
-  { agentId, boardId }: { agentId: string | null; boardId: string | undefined }
+  {
+    agentId,
+    boardId,
+    dependencies = [],
+  }: {
+    agentId: string | null;
+    boardId: string | undefined;
+    /** Already validated by the route (validateDependencies). */
+    dependencies?: TaskDependency[];
+  }
 ) {
   const {
     text,
@@ -85,6 +95,7 @@ export async function createTaskFromRequest(
     runnerNode: req.body.runnerNode || null,
     runnerHardware: req.body.runnerHardware || null,
     reasoningEffort: req.body.reasoningEffort ?? null,
+    dependencies,
     storagePath: resolvedStoragePath,
     storageProvider: resolvedStorageProvider,
     recurrence: recurrence || undefined,

@@ -74,6 +74,7 @@ const TASK_LIST_COLUMNS = {
   started_at: true,
   human_viewed_at: true,
   reasoning_effort: true,
+  dependencies: true,
   trust_level: true,
   security_flags: 'securityFlags',
   storage_changes: 'storageChanges',

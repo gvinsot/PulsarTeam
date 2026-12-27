@@ -1,6 +1,35 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'dependencies.title': { en: 'Dependencies', fr: 'Dépendances' },
+  'dependencies.hint': {
+    en: 'This task is blocked until these tasks reach the chosen step.',
+    fr: 'Cette tâche est bloquée tant que ces tâches n’ont pas atteint l’étape choisie.',
+  },
+  'dependencies.parents': { en: 'Parents', fr: 'Parents' },
+  'dependencies.parentsHint': {
+    en: 'These tasks are blocked until this one reaches the chosen step.',
+    fr: 'Ces tâches sont bloquées tant que celle-ci n’a pas atteint l’étape choisie.',
+  },
+  'dependencies.required': { en: 'Required step', fr: 'Étape requise' },
+  'dependencies.requiredSelf': {
+    en: 'Step required of this task',
+    fr: 'Étape requise pour cette tâche',
+  },
+  'dependencies.appliesTo': { en: 'Blocks at step', fr: 'Bloque à l’étape' },
+  'dependencies.everyStep': { en: 'Every step', fr: 'Toutes les étapes' },
+  'dependencies.search': { en: 'Search for a task to add…', fr: 'Rechercher une tâche à ajouter…' },
+  'dependencies.noMatch': { en: 'No matching task', fr: 'Aucune tâche trouvée' },
+  'dependencies.remove': { en: 'Remove', fr: 'Retirer' },
+  'dependencies.blockedBy': { en: 'Blocked by', fr: 'Bloquée par' },
+  'dependencies.saveError': {
+    en: 'Could not save the dependencies',
+    fr: 'Impossible d’enregistrer les dépendances',
+  },
+  'dependencies.parentsSaveError': {
+    en: 'Task created, but its parents could not be linked. Submit again to retry.',
+    fr: 'Tâche créée, mais ses parents n’ont pas pu être liés. Validez à nouveau pour réessayer.',
+  },
   'chat.newConversation': { en: 'New conversation', fr: 'Nouvelle conversation' },
   'chat.newConversationBusy': {
     en: 'Stop the agent before starting a new conversation',

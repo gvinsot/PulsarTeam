@@ -147,6 +147,23 @@ executor probes matching endpoints, reuses a healthy current node, and reports
 a placement error if none are reachable. Its PTY and workspace stay on the
 chosen endpoint for the run.
 
+### Dependencies
+
+`dependencies: [{ taskId, requiredStatus, appliesTo }]` (max 50) is accepted by both
+task creation routes and `PUT /api/tasks/:id`, where it replaces the whole list; reads
+return it. It holds the task back until `taskId` has reached the column
+`requiredStatus`, or a later one in board order. `appliesTo` is the column of the
+blocked task the dependency applies to; `null` (default) means every column.
+
+- **Validation (400)**: tasks of the same board, existing columns, no cycle.
+- **Effect**: while blocked, the column's workflow actions, auto-assign, retries and
+  explicit runs do not start. A run in progress is not interrupted and the card can
+  still be moved. The workflow recheck (every ~5 s) starts the column once unblocked.
+- A dependency that is deleted or moved to another board stops blocking. An errored one
+  keeps blocking. Tasks in `done` or `error` are never blocked themselves.
+- "Parents" are the tasks whose `dependencies` name this one: edit them on the parent.
+- Column renames are applied to dependencies. Recurring rules and runs do not inherit them.
+
 ### Reasoning effort per task
 
 Task creation and `PUT /api/tasks/:id` accept nullable `reasoningEffort` (`none`,

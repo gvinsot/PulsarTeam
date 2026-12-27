@@ -32,6 +32,7 @@ import { createProjectBoard, listProjectBoards } from '../services/database/proj
 import { checkBoardAccess, checkProjectAccess, authorizeBoardAccess } from '../middleware/authz.js';
 import { validateBody, validateQuery } from '../lib/validate.js';
 import { taskPlacementSchema } from '../schemas/tasks.js';
+import { validateDependencies } from '../services/workflow/dependencies.js';
 import { createTaskFromRequest } from './lib/createTask.js';
 import { normalizeWorkflowColumnIds } from '../services/workflow/columnIds.js';
 import { applyColumnRenamesToBoardTasks } from '../services/workflow/renameBoardColumns.js';
@@ -142,9 +143,16 @@ export function boardRoutes(agentManager: AgentManager) {
         return res
           .status(400)
           .json({ error: placement.error.issues[0]?.message || 'Invalid runner placement' });
+      const deps = await validateDependencies(
+        null,
+        req.params.id as string,
+        placement.data.dependencies
+      );
+      if (!deps.ok) return res.status(400).json({ error: deps.error });
       const task = await createTaskFromRequest(agentManager, req, {
         agentId: null,
         boardId: req.params.id as string,
+        dependencies: deps.dependencies,
       });
       if (!task) return res.status(500).json({ error: 'Failed to create task' });
       res.status(201).json(task);
