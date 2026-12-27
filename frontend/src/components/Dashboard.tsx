@@ -307,6 +307,13 @@ export default function Dashboard({
     else setListAgentId(null);
   };
 
+  // The open agent belongs to the project being left: close it, which returns
+  // to the tab it was opened from (Workflows for a task's assignee, else Agents).
+  const handleSelectProject = (projectId: string) => {
+    if (projectId !== projectFilter) handleCloseAgent();
+    setProjectFilter(projectId);
+  };
+
   // Sort agents with 'Swarm Leaders' role first. Memoized: a fresh array on
   // every render (each streamed chunk re-renders Dashboard) would defeat the
   // memo on TasksBoard and re-render the whole board.
@@ -901,7 +908,7 @@ export default function Dashboard({
             onClose={() => setProjectDrawerOpen(false)}
             projects={dbProjects}
             projectFilter={projectFilter}
-            onSelect={setProjectFilter}
+            onSelect={handleSelectProject}
             agents={agents}
             onProjectsChanged={reloadDbProjects}
           />
@@ -917,6 +924,7 @@ export default function Dashboard({
               projects: dbProjects,
               onOpenProjectBoard: board => {
                 safeSet('tasks_projectBoardId', board.id);
+                if (board.project_id !== projectFilter) setListAgentId(null);
                 setProjectFilter(board.project_id);
                 setBoardRevision(n => n + 1);
                 setShowAdminPanel(false);

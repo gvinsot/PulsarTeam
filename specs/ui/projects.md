@@ -30,6 +30,8 @@ The **Create project** button (visible to advanced and admin users) opens an inl
 
 The project filter in the global header (`Dashboard.tsx`) reads from the same project list. Selecting a project there filters every other tab.
 
+Switching to another project closes the open agent and returns to the tab it was opened from: Workflows for an agent opened from a task, otherwise the Agents list. Reselecting the current project changes nothing.
+
 ---
 
 ## 3. Project detail
