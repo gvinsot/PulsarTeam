@@ -1,8 +1,10 @@
 """Temporary PTY backpressure must not turn successful delivery into HTTP 503."""
 import asyncio
 import errno
+import json
 import logging
 import os
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,6 +30,117 @@ def session(monkeypatch):
     monkeypatch.setattr(s, '_schedule_idle_timer', lambda: None)
     monkeypatch.setattr(s, 'wait_until_input_ready', AsyncMock(return_value=True))
     return s
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shutil.which('tmux'), reason='requires tmux')
+async def test_live_terminal_forwards_keys_to_a_slow_reader(tmp_path, monkeypatch):
+    monkeypatch.setattr(pty_session, '_TMUX_SOCKET', f'input-test-{os.getpid()}')
+    output = tmp_path / 'received'
+    script = (
+        "import os, time, tty\n"
+        "tty.setraw(0)\n"
+        "with open('received', 'wb', buffering=0) as f:\n"
+        "    time.sleep(0.1)\n"
+        "    while True: f.write(os.read(0, 4096))\n"
+    )
+    s = PtySession(agent_id='slow-reader', cmd=[sys.executable, '-c', script],
+                   cwd=str(tmp_path), env={**os.environ, 'TERM': 'xterm-256color'})
+    keys = 'début\x7f fin\r'
+    try:
+        await s.start()
+        assert not os.get_blocking(s.master_fd)
+        async with asyncio.timeout(5):
+            while not output.exists():
+                await asyncio.sleep(0.01)
+            for key in keys:
+                assert await s.write(key.encode())
+            # Ctrl+B is a CLI editing key even outside a typing burst.
+            await asyncio.sleep(0.05)
+            assert await s.write(b'\x02xyz')
+            keys += '\x02xyz'
+            while len(output.read_bytes()) < len(keys.encode()):
+                await asyncio.sleep(0.01)
+        assert output.read_bytes() == keys.encode()
+    finally:
+        await s.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_viewers_never_split_a_stalled_utf8_character(monkeypatch):
+    s = session(monkeypatch)
+    received = bytearray()
+    blocked = asyncio.Event()
+
+    def write(fd, data):
+        if not received:
+            received.extend(data[:1])
+            return 1
+        if not blocked.is_set():
+            blocked.set()
+            raise BlockingIOError(errno.EAGAIN, 'temporarily unavailable')
+        received.extend(data)
+        return len(data)
+
+    monkeypatch.setattr(os, 'write', write)
+    first = asyncio.create_task(s.write('é'.encode()))
+    await asyncio.wait_for(blocked.wait(), 1)
+    assert await s.write(b'x')
+    assert await first
+    assert received == 'éx'.encode()
+
+
+@pytest.mark.asyncio
+async def test_stop_cancels_both_stalled_and_queued_viewer_input(monkeypatch):
+    s = session(monkeypatch)
+    blocked = asyncio.Event()
+    received = bytearray()
+
+    def write(fd, data):
+        if bytes(data) == b'stalled':
+            blocked.set()
+            raise BlockingIOError(errno.EAGAIN, 'temporarily unavailable')
+        received.extend(data)
+        return len(data)
+
+    monkeypatch.setattr(os, 'write', write)
+    first = asyncio.create_task(s.write(b'stalled'))
+    await asyncio.wait_for(blocked.wait(), 1)
+    second = asyncio.create_task(s.write(b'queued'))
+    await asyncio.sleep(0)
+    await s.interrupt()
+    for task in (first, second):
+        with pytest.raises(InterruptedError):
+            await asyncio.wait_for(task, 1)
+    assert await s.write(b'new')
+    assert received == b'\x03new'
+
+
+@pytest.mark.asyncio
+async def test_ws_stops_before_enter_if_a_key_cannot_be_written(monkeypatch):
+    import routes_terminal
+
+    s = session(monkeypatch)
+    s.write = AsyncMock(return_value=False)
+    monkeypatch.setattr(routes_terminal, 'API_KEY', 'test-only')
+    monkeypatch.setattr(routes_terminal, 'BACKEND', SimpleNamespace(supports_interactive_terminal=True))
+    monkeypatch.setattr(pty_session, 'get_session', lambda agent_id: s)
+    monkeypatch.setattr(pty_session, 'get_or_create_session', AsyncMock(return_value=s))
+    monkeypatch.setattr(pty_session, 'replay_terminal_transcript', AsyncMock())
+    ws = SimpleNamespace(
+        headers={'authorization': 'Bearer test-only'}, client=None, accept=AsyncMock(),
+        send_text=AsyncMock(), close=AsyncMock(),
+        receive=AsyncMock(side_effect=[
+            {'bytes': b'private text'}, {'bytes': b'\r'}, {'type': 'websocket.disconnect'},
+        ]),
+    )
+    await routes_terminal.ws_terminal(ws, s.agent_id, cols=s.cols, rows=s.rows)
+    s.write.assert_awaited_once_with(b'private text')
+    frame = json.loads(ws.send_text.await_args.args[0])
+    assert frame['type'] == 'error'
+    assert frame['reason'] == 'input_incomplete'
+    assert 'private text' not in frame['message']
+    ws.close.assert_awaited_once()
 
 
 @pytest.mark.asyncio

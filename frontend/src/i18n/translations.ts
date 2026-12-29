@@ -100,6 +100,14 @@ const translations = {
   'effort.high': { en: 'High', fr: 'Élevé' },
   'effort.xhigh': { en: 'Extra high', fr: 'Très élevé' },
   'effort.max': { en: 'Maximum', fr: 'Maximum' },
+  'terminal.inputIncomplete': {
+    en: 'Some keystrokes may be missing. Check the line before pressing Enter.',
+    fr: 'Des caractères ont pu être perdus. Vérifiez la ligne avant d’appuyer sur Entrée.',
+  },
+  'terminal.dismissInputError': {
+    en: 'Dismiss input warning',
+    fr: 'Masquer l’avertissement de saisie',
+  },
   'terminal.authError': {
     en: 'Last sign-in error',
     fr: 'Dernière erreur de connexion',

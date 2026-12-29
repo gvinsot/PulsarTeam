@@ -167,12 +167,18 @@ The Agents tab consumes these WebSocket events (see `socketEvents.ts`):
 | Settings tab visible | Not `basic` |
 | Permissions tab visible | Not `basic` |
 
-## Terminal input while connecting
+## Terminal input
 
 Keys typed while the terminal is connecting or reconnecting are kept in order and
 delivered once the runner sends its first frame (`reset`). Input older than 30 s
 is dropped as a whole, as is input pending when the CLI exits or another agent is
 opened. The API proxy also holds frames until its runner socket opens.
+
+Typing reclaims the shared terminal size using the last measured dimensions.
+While a resize is pending, subsequent keys go straight to the runner without
+repeating the request. If the runner reports incomplete input, the terminal
+shows a dismissible warning that survives reconnection so the user can check
+the current line before submitting it.
 
 ## Terminal sign-in diagnostics
 

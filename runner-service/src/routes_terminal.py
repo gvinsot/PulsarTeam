@@ -419,7 +419,19 @@ async def ws_terminal(
             if msg.get("type") == "websocket.disconnect":
                 break
             if "bytes" in msg and msg["bytes"] is not None:
-                await session.write(msg["bytes"])
+                try:
+                    delivered = await session.write(msg["bytes"])
+                except InterruptedError:
+                    delivered = False
+                if not delivered:
+                    # The PTY may already have accepted a prefix. Never replay
+                    # it or let a queued Enter submit a truncated command.
+                    await push_control_to_client({
+                        "type": "error",
+                        "reason": "input_incomplete",
+                        "message": "Terminal input incomplete. Check the line before continuing.",
+                    })
+                    break
             elif "text" in msg and msg["text"] is not None:
                 # Control frames (resize, refresh) piggy-back on text messages;
                 # keystrokes only ever arrive as binary frames. Unparseable

@@ -69,6 +69,7 @@ import {
 } from './claudeOAuthLinks';
 import { extractLoopbackOAuthCallback } from './cliOAuthCallback';
 import { TerminalInputQueue } from './terminalInputQueue';
+import { TerminalGrid, sameGrid, type Grid } from './terminalGrid';
 import type { Agent } from '../../types';
 
 /**
@@ -89,6 +90,8 @@ interface TerminalControlFrame {
   tail?: string;
   /** 'error', 'oauth_callback_result', 'auth_error' (null clears the latter). */
   message?: string | null;
+  /** 'error' only: a failed write may have delivered part of the line. */
+  reason?: string;
   /** 'oauth_callback_result' only: whether the CLI accepted the callback. */
   ok?: boolean;
 }
@@ -101,11 +104,6 @@ interface OAuthRelayNotice {
 
 interface TerminalTabProps {
   agent: Agent;
-}
-
-interface Grid {
-  cols: number;
-  rows: number;
 }
 
 // Backoff schedule for reconnects: 0.5s → 1s → 2s → … capped at 15s.
@@ -170,9 +168,6 @@ const storeFont = (size: number) => {
     /* private mode / blocked storage: the zoom just isn't remembered */
   }
 };
-
-const sameGrid = (a: Grid | null, b: Grid | null) =>
-  !!a && !!b && a.cols === b.cols && a.rows === b.rows;
 
 // Keys for the touch key bar: what a phone keyboard cannot send to a TUI.
 const TOUCH_KEYS: { label: string; seq: string; title: string }[] = [
@@ -240,6 +235,7 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
   );
   const [coarse, setCoarse] = useState(isCoarsePointer);
   const [connected, setConnected] = useState(false);
+  const [inputIncomplete, setInputIncomplete] = useState(false);
   const [exited, setExited] = useState(false);
   const [terminalActive, setTerminalActive] = useState(false);
   // True when the shared grid was claimed by another viewer and differs from
@@ -272,12 +268,7 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
   const runnerReadyRef = useRef<WebSocket | null>(null);
   const inputQueueRef = useRef(new TerminalInputQueue());
   const suppressReconnectRef = useRef(false);
-  // The authoritative PTY grid from the runner's last {type:"size"}; null
-  // until the first one arrives (the xterm then shows this viewer's own
-  // preferred grid, which is also what the handshake claims).
-  const ptySizeRef = useRef<Grid | null>(null);
-  // Last grid this viewer claimed, so an unchanged viewport sends nothing.
-  const lastClaimRef = useRef<Grid | null>(null);
+  const gridRef = useRef(new TerminalGrid());
   // Last computed preferred grid, so a keystroke can compare without
   // re-measuring fonts (each probe forces an xterm re-render).
   const preferredRef = useRef<Grid | null>(null);
@@ -309,12 +300,15 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
       inputQueueRef.current.push(data);
       return;
     }
+    // Use the last layout measurement. Probing fonts here blocks keyboard
+    // events and forces xterm to redraw while a resize is still in flight.
+    if (preferredRef.current) gridRef.current.claim(ws, preferredRef.current, true);
     ws.send(encoderRef.current.encode(data));
   };
 
   // First frame from the runner: deliver what was typed while connecting.
   const markRunnerReady = (ws: WebSocket) => {
-    if (runnerReadyRef.current === ws) return;
+    if (runnerReadyRef.current === ws || ws.readyState !== WebSocket.OPEN) return;
     runnerReadyRef.current = ws;
     const queued = inputQueueRef.current.take();
     if (queued) ws.send(encoderRef.current.encode(queued));
@@ -400,9 +394,10 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
     const term = termRef.current;
     if (!term || !containerUsable()) return;
     const preferred = preferredGrid();
-    const grid = ptySizeRef.current ?? preferred;
+    const current = gridRef.current.size;
+    const grid = current ?? preferred;
     if (!grid) return;
-    setForeignGrid(!!ptySizeRef.current && !!preferred && !sameGrid(ptySizeRef.current, preferred));
+    setForeignGrid(!!current && !!preferred && !sameGrid(current, preferred));
 
     const fits = (size: number) => {
       const d = fitsAt(size);
@@ -446,13 +441,7 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
       layoutNow();
       return;
     }
-    const alreadyInForce = sameGrid(ptySizeRef.current, grid);
-    if (!alreadyInForce && (force || !sameGrid(lastClaimRef.current, grid))) {
-      lastClaimRef.current = grid;
-      ws.send(JSON.stringify({ type: 'resize', cols: grid.cols, rows: grid.rows }));
-    } else if (alreadyInForce) {
-      lastClaimRef.current = grid;
-    }
+    gridRef.current.claim(ws, grid, force);
     // Render now at the current grid; the runner's size frame re-lays out.
     layoutNow();
   };
@@ -528,7 +517,6 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
   // so pressing an arrow doesn't pop the soft keyboard open.
   const sendKey = (seq: string, refocus: boolean) => {
     if (!wsOpen()) return;
-    claimNow();
     sendToRunner(seq);
     if (refocus) termRef.current?.focus();
   };
@@ -698,8 +686,6 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
         relayOAuthCallback(callback);
         return;
       }
-      const preferred = preferredRef.current;
-      if (preferred && !sameGrid(ptySizeRef.current, preferred)) claimNow(true);
       sendToRunner(data);
     });
 
@@ -766,6 +752,7 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
   // changing `agent.id` reopens cleanly.
   useEffect(() => {
     if (!agent.id) return undefined;
+    setInputIncomplete(false);
     dispatchAuthNotice({ type: 'auth_error', message: null });
     const inputQueue = inputQueueRef.current;
 
@@ -776,8 +763,7 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
       // A new attach claims the grid: the handshake carries this viewer's
       // preferred size, which the runner applies before anything is drawn.
       const grid = geometryRef.current.preferredGrid() ?? { cols: term.cols, rows: term.rows };
-      ptySizeRef.current = null;
-      lastClaimRef.current = grid;
+      gridRef.current = new TerminalGrid(grid);
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const url = new URL(
@@ -834,7 +820,7 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
             if (Number.isFinite(cols) && Number.isFinite(rows) && cols > 0 && rows > 0) {
               // Applied synchronously: the bytes that follow on this socket
               // were drawn for this grid.
-              ptySizeRef.current = { cols, rows };
+              gridRef.current.receive({ cols, rows });
               geometryRef.current.layoutNow();
             }
           } else if (ctrl?.type === 'exit') {
@@ -860,6 +846,9 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
               }
             }
             t.writeln('\x1b[2m[press Enter or click Relaunch to start a new session]\x1b[0m');
+          } else if (ctrl?.type === 'error' && ctrl.reason === 'input_incomplete') {
+            // The reconnect resets xterm; keep this warning outside it.
+            setInputIncomplete(true);
           } else if (ctrl?.type === 'error') {
             t.writeln(`\r\n\x1b[31m[error: ${ctrl.message || 'unknown'}]\x1b[0m`);
           } else if (ctrl?.type === 'oauth_callback_result') {
@@ -1083,6 +1072,23 @@ export default function TerminalTab({ agent }: TerminalTabProps) {
           <span className="opacity-60 hidden md:inline">{statusLabel} · multi-client</span>
         </div>
       </div>
+      {inputIncomplete && (
+        <div
+          role="alert"
+          className="shrink-0 flex items-center gap-2 bg-amber-950 px-3 py-2 text-xs text-amber-100"
+        >
+          <span className="flex-1">{t('terminal.inputIncomplete')}</span>
+          <button
+            type="button"
+            onMouseDown={keepFocus}
+            onClick={() => setInputIncomplete(false)}
+            aria-label={t('terminal.dismissInputError')}
+            className="p-1"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
       {authNotice.message && !authNotice.dismissed && (
         <div
           role="alert"

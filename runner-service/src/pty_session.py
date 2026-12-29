@@ -37,6 +37,7 @@ import json
 import fcntl
 import struct
 import termios
+import tty
 import signal
 import asyncio
 import shutil
@@ -766,7 +767,9 @@ class PtySession:
     _idle_timer: Optional[asyncio.Task] = None
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _input_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _viewer_write_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _input_epoch: int = 0  # Stop and administrator writes invalidate injections
+    _last_stop_epoch: int = 0
     # Once a paste may have happened, any ambiguous result quarantines automatic
     # input until this session is closed. Never erase drafts to recover ownership.
     _codex_input_uncertain: bool = False
@@ -1021,7 +1024,12 @@ class PtySession:
         alternate screen are unaffected: tmux handles that per pane. Must be
         set before the broker attaches (read at client attach). A fixed array
         index keeps it idempotent across respawns."""
-        self._tmux_run(["set-option", "-s", "terminal-overrides[90]", "*:smcup@:rmcup@"])
+        # This is a dedicated transport. The default tmux prefix consumes
+        # Ctrl+B and the next typed character as a tmux command.
+        self._tmux_run([
+            "set-option", "-s", "terminal-overrides[90]", "*:smcup@:rmcup@", ";",
+            "set-option", "-t", self._tmux_session, "prefix", "None",
+        ])
 
     async def request_repaint(self) -> None:
         """Ask tmux to redraw the authoritative current screen to the broker's
@@ -1167,6 +1175,12 @@ class PtySession:
         spawn_cmd = [_TMUX_BIN, "-L", _TMUX_SOCKET, "attach-session", "-d", "-t", self._tmux_session]
 
         try:
+            # A blocking master freezes the entire runner when tmux falls
+            # behind. Let _write_input yield and resume on backpressure.
+            os.set_blocking(master_fd, False)
+            # Input can arrive before tmux switches its tty to raw mode.
+            # Don't let the line discipline echo, edit or translate it.
+            tty.setraw(slave_fd)
             self.proc = subprocess.Popen(
                 spawn_cmd,
                 cwd=self.cwd,
@@ -1431,6 +1445,8 @@ class PtySession:
         def _on_readable() -> None:
             try:
                 data = os.read(self.master_fd, READ_CHUNK)
+            except (BlockingIOError, InterruptedError):
+                return  # readiness raced the read; keep watching
             except OSError:
                 data = b""
             if not data:
@@ -1844,9 +1860,15 @@ class PtySession:
         Do not take _input_lock here; typing/Stop must cancel the workflow rather
         than wait behind it. A stalled write checks its epoch before resuming.
         """
-        if data:
-            self._input_epoch += 1
-        return await self._write_input(data)
+        # A second viewer must wait for the rest of a partial write, even
+        # if the first byte was just the start of a UTF-8 character.
+        queued_at = self._input_epoch
+        async with self._viewer_write_lock:
+            if queued_at < self._last_stop_epoch:
+                raise InterruptedError("Terminal input interrupted by Stop")
+            if data:
+                self._input_epoch += 1
+            return await self._write_input(data)
 
     async def _write_input(self, data: bytes) -> bool:
         """Resume temporary PTY backpressure without replaying accepted bytes."""
@@ -1892,6 +1914,7 @@ class PtySession:
         for CLIs where it exits the whole app.
         """
         self._input_epoch += 1
+        self._last_stop_epoch = self._input_epoch
         if not self.is_alive():
             return {
                 "interrupted": False,

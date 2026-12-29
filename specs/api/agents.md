@@ -223,6 +223,15 @@ These routes attach things to an agent.
 | `POST /api/agents/:id/plugins` | Add a plugin. Body: `{ pluginId, userConfig? }`. |
 | `DELETE /api/agents/:id/plugins/:pluginId` | Remove a plugin. |
 
+### Interactive terminal input
+
+The runner writes binary WebSocket frames to the shared PTY in order. A slow
+write resumes at the first unwritten byte. Stop cancels stalled and queued
+viewer writes. If the runner cannot deliver a frame in full, it sends
+`{ "type": "error", "reason": "input_incomplete", "message": string }` to that
+viewer and closes the connection without processing subsequent frames. The
+client must not replay the failed frame because a prefix may have reached the CLI.
+
 ### Gemini CLI runner
 
 `runner: "gemini"` selects the Google Gemini CLI service. It participates in
