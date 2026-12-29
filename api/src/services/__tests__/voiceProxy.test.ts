@@ -474,3 +474,49 @@ test('an unreachable voice service closes the browser socket instead of hanging'
   assert.equal(code, 1011);
   settings = saved;
 });
+
+// ── /services: "available" means reachable, not configured ──────────────────
+
+async function serviceAvailability(): Promise<{ stt: boolean; tts: boolean }> {
+  currentUser = { userId: 'user-owner', username: 'owner', role: 'user', csrf: 'csrf-secret' };
+  const res = await fetch(`http://127.0.0.1:${apiPort}/api/external-voice/services`);
+  assert.equal(res.status, 200);
+  const raw = await res.text();
+  assert.ok(!raw.includes('SECRET'), 'a key leaked into /services');
+  const body = JSON.parse(raw) as Record<'stt' | 'tts', { available: boolean }>;
+  return { stt: body.stt.available, tts: body.tts.available };
+}
+
+test('GET /services reports each service by whether it can be connected to', async () => {
+  const saved = settings;
+  const dead = 'ws://127.0.0.1:1/speech';
+
+  settings = { ...saved, sttServiceUrl: provider.url(), ttsServiceUrl: provider.url() };
+  assert.deepEqual(await serviceAvailability(), { stt: true, tts: true });
+
+  // A settings change is seen at once, whatever the cache holds.
+  settings = { ...saved, sttServiceUrl: dead, ttsServiceUrl: provider.url() };
+  assert.deepEqual(await serviceAvailability(), { stt: false, tts: true });
+
+  settings = { ...saved, sttServiceUrl: provider.url(), ttsServiceUrl: '' };
+  assert.deepEqual(await serviceAvailability(), { stt: true, tts: false });
+  settings = saved;
+});
+
+test('GET /services treats a service that accepts then refuses the key as down', async () => {
+  const saved = settings;
+  const refusing = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  let dials = 0;
+  refusing.on('connection', socket => {
+    dials += 1;
+    socket.close(1008, 'bad key');
+  });
+  await once(refusing, 'listening');
+  settings = { ...saved, sttServiceUrl: `ws://127.0.0.1:${portOf(refusing)}/`, ttsServiceUrl: '' };
+  const [first, second] = await Promise.all([serviceAvailability(), serviceAvailability()]);
+  assert.equal(first.stt, false);
+  assert.equal(second.stt, false);
+  assert.equal(dials, 1, 'concurrent callers share one probe');
+  refusing.close();
+  settings = saved;
+});

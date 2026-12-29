@@ -28,7 +28,8 @@ import { asyncHandler } from '../lib/asyncHandler.js';
 // code that dials it; voiceProxyPath builds the same-origin path handed out
 // instead. The dependency runs one way — this file imports the proxy, never the
 // reverse — so the upgrade route and the config route cannot drift apart.
-import { buildWsUrl, voiceProxyPath } from './voiceProxy.js';
+import { buildWsUrl, resolveUpstreamVoiceUrl, voiceProxyPath } from './voiceProxy.js';
+import { isVoiceServiceReachable, probeWebSocket } from '../services/voice/health.js';
 
 export function externalVoiceRoutes(agentManager: AgentManager) {
   const router = express.Router();
@@ -102,7 +103,7 @@ export function externalVoiceRoutes(agentManager: AgentManager) {
   // Returns the global STT/TTS service availability and WS URLs so that the
   // regular text chat (any agent) can offer mic-input (STT) and spoken reply
   // (TTS). Unlike /config/:agentId, this route does not require the agent to
-  // be a voice agent — it just exposes whatever the operator configured.
+  // be a voice agent — it just exposes the configured services that respond.
   // The per-agent ttsVoiceId is used when an agentId is provided.
   //
   // This route used to hand the browser provider URLs with `api_key=<operator
@@ -123,8 +124,15 @@ export function externalVoiceRoutes(agentManager: AgentManager) {
       // provider URL with the operator's key in it. This flow names no agent,
       // so it uses the session-scoped leg — which is the authorization this
       // route already had (`authenticateToken`, mounted in index.ts).
-      const sttUrl = settings.sttServiceUrl ? voiceProxyPath('stt') : null;
-      const ttsUrl = settings.ttsServiceUrl ? voiceProxyPath('tts') : null;
+      //
+      // `available` means reachable, not merely configured: the UI hides the
+      // mic / speaker of a service that cannot be connected to.
+      const [sttUp, ttsUp] = await Promise.all([
+        resolveUpstreamVoiceUrl('stt').then(url => isVoiceServiceReachable('stt', url)),
+        resolveUpstreamVoiceUrl('tts').then(url => isVoiceServiceReachable('tts', url)),
+      ]);
+      const sttUrl = sttUp ? voiceProxyPath('stt') : null;
+      const ttsUrl = ttsUp ? voiceProxyPath('tts') : null;
 
       let voiceId = settings.ttsVoiceId || '';
       const agentId = typeof req.query.agentId === 'string' ? req.query.agentId : null;
@@ -159,73 +167,11 @@ export function externalVoiceRoutes(agentManager: AgentManager) {
     })
   );
 
-  // Quick connectivity probe — opens the WS, waits for the server's first
-  // ack, then closes. Used by Admin Settings "Test connection" buttons.
+  // Quick connectivity probe (services/voice/health.ts), used by the Admin
+  // Settings "Test connection" buttons.
   // Body: { url, apiKey } — when omitted, falls back to the saved settings
   // for the given service ("stt" or "tts").
-  async function probeWebSocket(
-    wsUrl: string,
-    timeoutMs = 5000
-  ): Promise<{ ok: boolean; error?: string; latencyMs?: number }> {
-    if (typeof (globalThis as any).WebSocket === 'undefined') {
-      return {
-        ok: false,
-        error: 'Node WebSocket API not available on this server (Node >= 22 required).',
-      };
-    }
-    return new Promise(resolve => {
-      let settled = false;
-      const start = Date.now();
-      let ws: any;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        try {
-          ws?.close();
-        } catch {}
-        resolve({ ok: false, error: `Timeout after ${timeoutMs}ms` });
-      }, timeoutMs);
-      try {
-        ws = new (globalThis as any).WebSocket(wsUrl);
-      } catch (err: any) {
-        clearTimeout(timer);
-        return resolve({ ok: false, error: err?.message || 'Invalid URL' });
-      }
-      ws.addEventListener('open', () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        const latencyMs = Date.now() - start;
-        try {
-          ws.close(1000, 'probe');
-        } catch {}
-        resolve({ ok: true, latencyMs });
-      });
-      ws.addEventListener('error', (ev: any) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        try {
-          ws.close();
-        } catch {}
-        resolve({ ok: false, error: ev?.message || 'WebSocket error' });
-      });
-      ws.addEventListener('close', (ev: any) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (ev?.code && ev.code !== 1000) {
-          resolve({
-            ok: false,
-            error: `Closed with code ${ev.code}${ev.reason ? `: ${ev.reason}` : ''}`,
-          });
-        } else {
-          resolve({ ok: true, latencyMs: Date.now() - start });
-        }
-      });
-    });
-  }
-
+  //
   // Admin-only, and the stored key is NEVER paired with a caller-supplied URL.
   //
   // Both halves matter. Without the role guard any authenticated user reached

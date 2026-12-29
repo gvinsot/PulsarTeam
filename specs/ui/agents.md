@@ -61,6 +61,7 @@ Direct conversation with the agent.
   - **Truncate after this message** — DELETE `/api/agents/:id/history/after/:index`
   - **Auto-scroll** toggle — local, pauses auto-scroll when the user scrolls up
 - Voice agents: a dedicated `VoiceChatTab` replaces the chat tab for agents that have voice enabled.
+- STT/TTS controls are shown only while the api can connect to the matching service (checked on open, every minute, and after a voice error). The chat hides the microphone when STT is down and the speaker when TTS is down. `ExternalVoiceChatTab` needs both, and shows an "unavailable" message instead of its microphone when either is down.
 
 ### 4.2 Context
 

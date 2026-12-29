@@ -18,14 +18,10 @@ import {
 import ChatMessage from './ChatMessage';
 import { RichAssistantContent } from './ChatMessage';
 import { CHAT_WINDOW_SIZE, chatWindowStart, terminalTail } from './chatWindow';
-import { api } from '../../api';
 import { useLanguage } from '../../contexts/LanguageContext';
 import { SttSession, TtsPlayer } from '../../lib/externalVoiceClient';
+import { useVoiceServices } from '../../hooks/useVoiceServices';
 import type { Agent, ChatImage, ConversationMessage } from '../../types';
-
-// The /external-voice/services body, straight from the api wrapper so the two
-// `{ available: true } | { available: false }` arms stay in sync with it.
-type VoiceServices = Awaited<ReturnType<typeof api.getExternalVoiceServices>>;
 
 // Image ingestion policy — accepted formats (also drives the file input's
 // accept attr), size cap, and dataURL extraction. Shared by the file picker
@@ -136,10 +132,9 @@ export default function ChatTab({
   }, [agent?.id]);
 
   // ── STT / TTS state ──────────────────────────────────────────────────
-  // Voice services are global (Admin Settings). We probe availability once
-  // per agent and only render the mic/speaker affordances when the operator
-  // actually configured the services.
-  const [voiceServices, setVoiceServices] = useState<VoiceServices | null>(null);
+  // Voice services are global (Admin Settings). The mic/speaker
+  // affordances are only rendered while the matching service is reachable.
+  const { services: voiceServices, refresh: refreshVoiceServices } = useVoiceServices(agent?.id);
   const [sttState, setSttState] = useState<'idle' | 'listening' | 'finalizing'>('idle');
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [partial, setPartial] = useState('');
@@ -165,14 +160,8 @@ export default function ChatTab({
 
   const ttsEnabled = !!agent?.ttsEnabled && !!voiceServices?.tts?.available;
   const sttAvailable = !!voiceServices?.stt?.available;
-
-  useEffect(() => {
-    if (!agent?.id) return;
-    api
-      .getExternalVoiceServices(agent.id)
-      .then(setVoiceServices)
-      .catch(() => setVoiceServices(null));
-  }, [agent?.id]);
+  // A recording in progress keeps its button, or it could not be stopped.
+  const showMic = sttAvailable || sttState !== 'idle';
 
   // Initialize the baseline so we don't speak existing history on mount —
   // only future replies (any assistant message beyond the current count).
@@ -195,6 +184,10 @@ export default function ChatTab({
   // it appeared after the current turn baseline and isn't the one we already
   // spoke. Streaming is detected via `streamBuffer` / agent.status === busy.
   useEffect(() => {
+    // Replies that arrive during a TTS outage are not read out once it ends.
+    if (voiceServices && !voiceServices.tts.available && history) {
+      turnBaselineRef.current = history.length;
+    }
     if (!ttsEnabled || speakerMuted) return;
     if (isBusy || streamBuffer) return;
     if (!Array.isArray(history) || history.length === 0) return;
@@ -208,7 +201,7 @@ export default function ChatTab({
     lastSpokenRef.current = key;
     speak(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [history, streamBuffer, isBusy, ttsEnabled, speakerMuted]);
+  }, [history, streamBuffer, isBusy, ttsEnabled, speakerMuted, voiceServices]);
 
   const speak = useCallback(
     (text: string) => {
@@ -226,13 +219,14 @@ export default function ChatTab({
           onError: msg => {
             setVoiceError(msg);
             setTtsSpeaking(false);
+            void refreshVoiceServices();
           },
         }
       );
       ttsRef.current = player;
       player.speak(text);
     },
-    [voiceServices]
+    [voiceServices, refreshVoiceServices]
   );
 
   const stopTts = useCallback(() => {
@@ -275,7 +269,10 @@ export default function ChatTab({
       {
         onStateChange: state => setSttState(state),
         onPartial: text => setPartial(text),
-        onError: msg => setVoiceError(msg),
+        onError: msg => {
+          setVoiceError(msg);
+          void refreshVoiceServices();
+        },
         onFinal: text => {
           sttRef.current = null;
           setPartial('');
@@ -304,7 +301,7 @@ export default function ChatTab({
     } catch {
       sttRef.current = null;
     }
-  }, [voiceServices, history, setMessage, onSend, stopTts]);
+  }, [voiceServices, history, setMessage, onSend, stopTts, refreshVoiceServices]);
 
   // Tear everything down when leaving the tab / unmounting.
   useEffect(() => {
@@ -589,8 +586,8 @@ export default function ChatTab({
               </button>
             </>
           )}
-          {/* Microphone (STT) — only shown when the global STT service is configured. */}
-          {sttAvailable && (
+          {/* Microphone (STT) — only shown while the global STT service is reachable. */}
+          {showMic && (
             <button
               onClick={handleMicClick}
               disabled={sending && sttState === 'idle'}

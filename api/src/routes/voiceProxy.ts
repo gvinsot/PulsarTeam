@@ -51,6 +51,7 @@ import { getAgentById } from '../services/database.js';
 import type { Agent } from '../services/database/agents.js';
 import { getSettings } from '../services/configManager.js';
 import { errorMessage } from '../lib/errors.js';
+import { forgetVoiceHealth } from '../services/voice/health.js';
 
 /** The two speech services proxied here. */
 export type VoiceService = 'stt' | 'tts';
@@ -406,6 +407,7 @@ function wireVoiceProxy(
   // an upstream error message can quote the URL we dialled, key included.
   upstream.on('error', (err: Error) => {
     console.warn(`[VoiceProxy] upstream error (${tag}): ${errorMessage(err)}`);
+    forgetVoiceHealth(service);
     closeBoth(1011, 'voice service unavailable');
   });
 

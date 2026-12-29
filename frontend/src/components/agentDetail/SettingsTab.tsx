@@ -654,7 +654,7 @@ export default function SettingsTab({
             <p className="text-[11px] text-dark-500 mt-0.5">
               {ttsAvailable
                 ? 'Speak the assistant replies aloud using the configured TTS service.'
-                : 'TTS service is not configured. Set it in Admin Settings → Text-to-Speech (TTS) Service.'}
+                : 'TTS service is not configured or cannot be reached. Check it in Admin Settings → Text-to-Speech (TTS) Service.'}
             </p>
           </div>
           <button
@@ -672,7 +672,7 @@ export default function SettingsTab({
               }
             }}
             className={`relative w-10 h-5 rounded-full transition-colors ${form.ttsEnabled ? 'bg-indigo-500' : 'bg-dark-600'} ${!ttsAvailable ? 'opacity-40 cursor-not-allowed' : ''}`}
-            title={ttsAvailable ? 'Toggle TTS' : 'TTS service not configured'}
+            title={ttsAvailable ? 'Toggle TTS' : 'TTS service not configured or unreachable'}
           >
             <span
               className={`absolute top-0.5 left-0.5 w-4 h-4 bg-white rounded-full transition-transform ${form.ttsEnabled ? 'translate-x-5' : ''}`}

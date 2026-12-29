@@ -1,6 +1,11 @@
 export type Lang = 'en' | 'fr';
 
 const translations = {
+  'voice.checking': { en: 'Checking voice services…', fr: 'Vérification des services vocaux…' },
+  'voice.unavailable': {
+    en: 'Voice is unavailable: the speech services cannot be reached.',
+    fr: 'La voix est indisponible : les services vocaux sont injoignables.',
+  },
   'dependencies.title': { en: 'Dependencies', fr: 'Dépendances' },
   'dependencies.hint': {
     en: 'This task is blocked until these tasks reach the chosen step.',

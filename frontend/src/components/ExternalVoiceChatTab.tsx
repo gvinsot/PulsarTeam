@@ -40,6 +40,8 @@ import {
 } from '../lib/externalVoiceClient';
 import type { TtsStartMessage } from '../lib/externalVoiceClient';
 import { errorMessage } from '../utils/errors';
+import { useVoiceServices } from '../hooks/useVoiceServices';
+import { useLanguage } from '../contexts/LanguageContext';
 import type { Agent, ConversationMessage, ExternalVoiceConfig } from '../types';
 
 type Status = 'disconnected' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
@@ -54,6 +56,8 @@ const STATUS_LABEL: Record<Status, string> = {
 };
 
 export default function ExternalVoiceChatTab({ agent }: { agent: Agent }) {
+  const { t } = useLanguage();
+  const { services, refresh: refreshVoiceServices } = useVoiceServices(agent.id);
   const [status, setStatus] = useState<Status>('disconnected');
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
@@ -429,7 +433,15 @@ export default function ExternalVoiceChatTab({ agent }: { agent: Agent }) {
     setPartial('');
   }, [cleanup]);
 
+  // A failed session may mean a service just went down: re-check right away.
+  useEffect(() => {
+    if (status === 'error') void refreshVoiceServices();
+  }, [status, refreshVoiceServices]);
+
   const isActive = status !== 'disconnected' && status !== 'error';
+  // A spoken conversation needs both services. A session already running keeps
+  // its controls so it can still be muted or ended.
+  const showVoiceControls = isActive || !!(services?.stt.available && services.tts.available);
 
   return (
     <div className="flex h-full flex-col">
@@ -488,9 +500,10 @@ export default function ExternalVoiceChatTab({ agent }: { agent: Agent }) {
 
       {/* Voice controls ──────────────────────────────────────────────── */}
       <div className="border-t border-dark-700 px-4 py-4 flex flex-col items-center gap-3">
-        <div className="flex items-center gap-3">
-          <div
-            className={`
+        {showVoiceControls ? (
+          <div className="flex items-center gap-3">
+            <div
+              className={`
             flex h-14 w-14 items-center justify-center rounded-full transition-all duration-300
             ${status === 'listening' ? 'bg-emerald-500/20 ring-2 ring-emerald-500/40 animate-pulse' : ''}
             ${status === 'speaking' ? 'bg-indigo-500/20  ring-2 ring-indigo-500/40' : ''}
@@ -499,78 +512,86 @@ export default function ExternalVoiceChatTab({ agent }: { agent: Agent }) {
             ${status === 'disconnected' ? 'bg-dark-800 ring-2 ring-dark-600' : ''}
             ${status === 'error' ? 'bg-red-500/20 ring-2 ring-red-500/40' : ''}
           `}
-          >
-            {status === 'connecting' && <Loader2 className="h-5 w-5 animate-spin text-dark-300" />}
-            {status === 'thinking' && <Loader2 className="h-5 w-5 animate-spin text-amber-400" />}
-            {status === 'listening' && <Mic className="h-5 w-5 text-emerald-400" />}
-            {status === 'speaking' && <Volume2 className="h-5 w-5 text-indigo-400" />}
-            {status === 'disconnected' && <Mic className="h-5 w-5 text-dark-500" />}
-            {status === 'error' && <MicOff className="h-5 w-5 text-red-400" />}
-          </div>
-
-          <div className="text-sm">
-            <p
-              className={`font-medium ${
-                status === 'listening'
-                  ? 'text-emerald-400'
-                  : status === 'speaking'
-                    ? 'text-indigo-400'
-                    : status === 'thinking'
-                      ? 'text-amber-400'
-                      : status === 'error'
-                        ? 'text-red-400'
-                        : 'text-dark-300'
-              }`}
             >
-              {STATUS_LABEL[status]}
-            </p>
+              {status === 'connecting' && (
+                <Loader2 className="h-5 w-5 animate-spin text-dark-300" />
+              )}
+              {status === 'thinking' && <Loader2 className="h-5 w-5 animate-spin text-amber-400" />}
+              {status === 'listening' && <Mic className="h-5 w-5 text-emerald-400" />}
+              {status === 'speaking' && <Volume2 className="h-5 w-5 text-indigo-400" />}
+              {status === 'disconnected' && <Mic className="h-5 w-5 text-dark-500" />}
+              {status === 'error' && <MicOff className="h-5 w-5 text-red-400" />}
+            </div>
+
+            <div className="text-sm">
+              <p
+                className={`font-medium ${
+                  status === 'listening'
+                    ? 'text-emerald-400'
+                    : status === 'speaking'
+                      ? 'text-indigo-400'
+                      : status === 'thinking'
+                        ? 'text-amber-400'
+                        : status === 'error'
+                          ? 'text-red-400'
+                          : 'text-dark-300'
+                }`}
+              >
+                {STATUS_LABEL[status]}
+              </p>
+              {error && <p className="text-xs text-red-400/70">{error}</p>}
+            </div>
+
+            <div className="flex items-center gap-2 ml-2">
+              {!isActive ? (
+                <button
+                  onClick={connect}
+                  className="flex items-center gap-2 rounded-full bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
+                >
+                  <Mic className="h-4 w-4" />
+                  Start Voice
+                </button>
+              ) : (
+                <>
+                  <button
+                    onClick={() => setMuted(m => !m)}
+                    className={`rounded-full p-2 transition-colors ${
+                      muted
+                        ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                        : 'bg-dark-700 text-dark-300 hover:bg-dark-600'
+                    }`}
+                    title={muted ? 'Unmute mic' : 'Mute mic'}
+                  >
+                    {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  </button>
+                  <button
+                    onClick={() => setSpeakerOff(s => !s)}
+                    className={`rounded-full p-2 transition-colors ${
+                      speakerOff
+                        ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
+                        : 'bg-dark-700 text-dark-300 hover:bg-dark-600'
+                    }`}
+                    title={speakerOff ? 'Enable speaker' : 'Mute speaker'}
+                  >
+                    {speakerOff ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                  </button>
+                  <button
+                    onClick={disconnect}
+                    className="rounded-full bg-red-500/20 p-2 text-red-400 transition-colors hover:bg-red-500/30"
+                    title="End session"
+                  >
+                    <PhoneOff className="h-4 w-4" />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="text-center text-sm text-dark-400">
+            <p>{t(services ? 'voice.unavailable' : 'voice.checking')}</p>
             {error && <p className="text-xs text-red-400/70">{error}</p>}
           </div>
-
-          <div className="flex items-center gap-2 ml-2">
-            {!isActive ? (
-              <button
-                onClick={connect}
-                className="flex items-center gap-2 rounded-full bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-500"
-              >
-                <Mic className="h-4 w-4" />
-                Start Voice
-              </button>
-            ) : (
-              <>
-                <button
-                  onClick={() => setMuted(m => !m)}
-                  className={`rounded-full p-2 transition-colors ${
-                    muted
-                      ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
-                      : 'bg-dark-700 text-dark-300 hover:bg-dark-600'
-                  }`}
-                  title={muted ? 'Unmute mic' : 'Mute mic'}
-                >
-                  {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                </button>
-                <button
-                  onClick={() => setSpeakerOff(s => !s)}
-                  className={`rounded-full p-2 transition-colors ${
-                    speakerOff
-                      ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30'
-                      : 'bg-dark-700 text-dark-300 hover:bg-dark-600'
-                  }`}
-                  title={speakerOff ? 'Enable speaker' : 'Mute speaker'}
-                >
-                  {speakerOff ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-                </button>
-                <button
-                  onClick={disconnect}
-                  className="rounded-full bg-red-500/20 p-2 text-red-400 transition-colors hover:bg-red-500/30"
-                  title="End session"
-                >
-                  <PhoneOff className="h-4 w-4" />
-                </button>
-              </>
-            )}
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );
