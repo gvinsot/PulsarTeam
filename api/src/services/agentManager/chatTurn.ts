@@ -913,7 +913,8 @@ function resend(turn: ChatTurn): Promise<any> {
     turn.userMessage,
     turn.streamCallback,
     turn.delegationDepth,
-    turn.messageMeta
+    turn.messageMeta,
+    turn.images
   );
 }
 

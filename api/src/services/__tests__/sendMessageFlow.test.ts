@@ -84,6 +84,21 @@ test('a lost connection is retried and leaves one user message in the history', 
   assert.equal(manager._chatLocks.size, 0);
 });
 
+test('a retry sends and stores the images of the message again', async t => {
+  const image = { mediaType: 'image/png', data: 'AAAA' };
+  const sent: unknown[] = [];
+  const { manager, agent, id } = await setup(async (_a, _id, messages) => {
+    sent.push(messages.at(-1)?.images);
+    if (sent.length < 2) throw new Error('socket hang up');
+    return answer('a cat');
+  });
+  await withoutBackoff(t, () =>
+    manager.sendMessage(id, 'what is this?', undefined, 0, null, [image])
+  );
+  assert.deepEqual(sent, [[image], [image]]);
+  assert.deepEqual(agent.conversationHistory[0].images, [image]);
+});
+
 test('a connection that stays down fails after three retries', async t => {
   let attempts = 0;
   const { manager, agent, id } = await setup(async () => {
