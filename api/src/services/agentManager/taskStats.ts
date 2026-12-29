@@ -1,3 +1,4 @@
+import type { AgentManager } from './index.js';
 // ─── Task Statistics & Time Series ──────────────────────────────────────────
 import { getAllTasks } from '../database.js';
 import { aggregateLoopMetrics, LOOP_METRICS_TYPE } from './loopMetrics.js';
@@ -5,7 +6,7 @@ import { aggregateLoopMetrics, LOOP_METRICS_TYPE } from './loopMetrics.js';
 /** @this {import('./index.js').AgentManager} */
 export const taskStatsMethods = {
   async _collectTasks(
-    this: any,
+    this: AgentManager,
     projectFilter: string | null = null,
     allowedBoardIds: Set<string> | null = null
   ): Promise<any[]> {
@@ -13,7 +14,7 @@ export const taskStatsMethods = {
     // (agent_id NULL — the kanban default). Access is scoped by the task's
     // board, falling back to the owning agent's board for board-less tasks.
     const agents = new Map<string, any>();
-    for (const agent of this.agents.values()) agents.set((agent as any).id, agent);
+    for (const agent of this.agents.values()) agents.set(agent.id, agent);
     const tasks: any[] = [];
     for (const t of await getAllTasks()) {
       const agent = t.agentId ? agents.get(t.agentId) : null;
@@ -28,7 +29,7 @@ export const taskStatsMethods = {
   },
 
   async getTaskStats(
-    this: any,
+    this: AgentManager,
     projectFilter: string | null = null,
     allowedBoardIds: Set<string> | null = null
   ): Promise<any> {
@@ -48,7 +49,7 @@ export const taskStatsMethods = {
       if (t.status === 'done' && t.history?.length) {
         const doneEntry = [...t.history]
           .reverse()
-          .find((h: any) => h.status === 'done' || h.to === 'done');
+          .find(h => h.status === 'done' || h.to === 'done');
         if (doneEntry) {
           const created = new Date(t.createdAt).getTime();
           const resolved = new Date(doneEntry.at).getTime();
@@ -117,12 +118,12 @@ export const taskStatsMethods = {
       avgStateDurations,
       // Sandbox/native agentic loop indicators (ADR lot 4 §14), split by the
       // loop lots enabled when recorded — null until a native turn ran.
-      loopMetrics: aggregateLoopMetrics(tasks.map((t: any) => t.history)),
+      loopMetrics: aggregateLoopMetrics(tasks.map(t => t.history)),
     };
   },
 
   async getTaskTimeSeries(
-    this: any,
+    this: AgentManager,
     projectFilter: string | null = null,
     days: number = 30,
     allowedBoardIds: Set<string> | null = null
@@ -199,7 +200,7 @@ export const taskStatsMethods = {
   },
 
   async getAgentTimeSeries(
-    this: any,
+    this: AgentManager,
     projectFilter: string | null = null,
     days: number = 30,
     allowedBoardIds: Set<string> | null = null
@@ -222,7 +223,7 @@ export const taskStatsMethods = {
     // Build a map: agentId -> agentName
     const agentNames: Record<string, string> = {};
     for (const agent of this.agents.values()) {
-      agentNames[(agent as any).id] = (agent as any).name || (agent as any).id.slice(0, 8);
+      agentNames[agent.id] = agent.name || agent.id.slice(0, 8);
     }
 
     // dailyAgent: { "2026-03-20": { "agentId1": msTotal, "agentId2": msTotal } }

@@ -1,3 +1,4 @@
+import type { LiveAgent } from './types.js';
 // ─── Agent Status: getAgentStatus, swarm status, setStatus, stopAgent ───────
 import {
   saveAgent,
@@ -20,7 +21,7 @@ import { emitTaskUpdated } from '../taskMutations.js';
 import type { Task } from '../database/tasks.js';
 import type { AgentManager } from './index.js';
 
-function requestCliTerminalInterrupt(manager: any, agent: any): void {
+function requestCliTerminalInterrupt(manager: any, agent: LiveAgent): void {
   if (!manager?.executionManager || !agent?.id) return;
   const provider = manager.executionManager.getProviderType?.(agent.id);
   if (!isCliRunner(agent) && (!provider || provider === 'sandbox')) return;
@@ -68,7 +69,7 @@ export const statusMethods = {
    * (agentId = null) belong to no agent's todoList — matching the prior
    * agent-keyed store — so they are skipped. Used by the bulk status getters to
    * avoid an N+1 per-agent query. */
-  async _tasksByAgentMap(this: any): Promise<Map<string, any[]>> {
+  async _tasksByAgentMap(this: AgentManager): Promise<Map<string, any[]>> {
     const all = await getAllTasks();
     const byAgent = new Map<string, any[]>();
     for (const t of all) {
@@ -87,18 +88,17 @@ export const statusMethods = {
    * the agents view shows. Shares the "active" definition with
    * _buildAgentStatus so the card and the REST/MCP status stay in agreement. */
   _countTasks(
-    this: any,
+    this: AgentManager,
     todoList: any[]
   ): { waiting: number; active: number; done: number; error: number; total: number } {
     const list = todoList || [];
     return {
       waiting: list.filter(
-        (t: any) =>
-          !this._isActiveTaskStatus(t.status) && t.status !== 'done' && t.status !== 'error'
+        t => !this._isActiveTaskStatus(t.status) && t.status !== 'done' && t.status !== 'error'
       ).length,
-      active: list.filter((t: any) => this._isActiveTaskStatus(t.status)).length,
-      done: list.filter((t: any) => t.status === 'done').length,
-      error: list.filter((t: any) => t.status === 'error').length,
+      active: list.filter(t => this._isActiveTaskStatus(t.status)).length,
+      done: list.filter(t => t.status === 'done').length,
+      error: list.filter(t => t.status === 'error').length,
       total: list.length,
     };
   },
@@ -109,7 +109,11 @@ export const statusMethods = {
    * metrics at zero. Using max() keeps the value monotonic and consistent with
    * the budget dashboard without ever double-counting inline (chat-stream)
    * usage, since both paths advance the same underlying total. */
-  _applyTokenFloor(this: any, agent: any, db: { input: number; output: number } | undefined): void {
+  _applyTokenFloor(
+    this: AgentManager,
+    agent: LiveAgent,
+    db: { input: number; output: number } | undefined
+  ): void {
     if (!agent) return;
     agent.metrics = agent.metrics || {};
     const dbIn = db?.input || 0;
@@ -123,7 +127,7 @@ export const statusMethods = {
    * total (all tasks + token sums grouped by agent) so the AGENTS_LIST snapshot
    * is accurate without an N+1. Results are stored back on the agent objects so
    * _sanitize surfaces them on every socket payload. */
-  async _enrichAllAgentsStats(this: any): Promise<void> {
+  async _enrichAllAgentsStats(this: AgentManager): Promise<void> {
     let byAgent: Map<string, any[]>;
     let tokens: Map<string, { input: number; output: number }>;
     try {
@@ -141,7 +145,7 @@ export const statusMethods = {
   /** Refresh the cached runtime stats for a single agent (used on the
    * per-agent agent:updated emit path). Cheap targeted queries so the debounced
    * update stays light. */
-  async _enrichAgentStats(this: any, agentId: string): Promise<void> {
+  async _enrichAgentStats(this: AgentManager, agentId: string): Promise<void> {
     const agent = this.agents.get(agentId);
     if (!agent) return;
     try {
@@ -156,7 +160,7 @@ export const statusMethods = {
     }
   },
 
-  async getAgentStatus(this: any, id: string): Promise<any> {
+  async getAgentStatus(this: AgentManager, id: string): Promise<any> {
     const agent = this.agents.get(id);
     if (!agent) return null;
     return this._buildAgentStatus(agent, await getTasksByAgent(id));
@@ -165,26 +169,26 @@ export const statusMethods = {
   /** Build the status snapshot for an agent from a pre-fetched todoList (its
    * owned tasks). Synchronous so the bulk getters can map over a grouped set
    * without a per-agent await. */
-  _buildAgentStatus(this: any, agent: any, todoList: any[]): any {
+  _buildAgentStatus(this: AgentManager, agent: LiveAgent, todoList: any[]): any {
     const waitingTasks = todoList.filter(
-      (t: any) => !this._isActiveTaskStatus(t.status) && t.status !== 'done' && t.status !== 'error'
+      t => !this._isActiveTaskStatus(t.status) && t.status !== 'done' && t.status !== 'error'
     ).length;
-    const activeTaskCount = todoList.filter((t: any) => this._isActiveTaskStatus(t.status)).length;
-    const doneTasks = todoList.filter((t: any) => t.status === 'done').length;
-    const errorTasks = todoList.filter((t: any) => t.status === 'error').length;
+    const activeTaskCount = todoList.filter(t => this._isActiveTaskStatus(t.status)).length;
+    const doneTasks = todoList.filter(t => t.status === 'done').length;
+    const errorTasks = todoList.filter(t => t.status === 'error').length;
     const totalTasks = todoList.length;
     const msgCount = (agent.conversationHistory || []).length;
     const hasSandbox = this.executionManager
       ? this.executionManager.hasEnvironment(agent.id)
       : false;
 
-    const currentTaskEntry = todoList.find((t: any) => this._isActiveTaskStatus(t.status));
+    const currentTaskEntry = todoList.find(t => this._isActiveTaskStatus(t.status));
     const currentTask = agent.currentTask || (currentTaskEntry ? currentTaskEntry.text : null);
     const resolvedLlm = this.resolveLlmConfig(agent);
 
     const activeTasks = todoList
-      .filter((t: any) => t.status !== 'done')
-      .map((t: any) => ({
+      .filter(t => t.status !== 'done')
+      .map(t => ({
         id: t.id,
         text: t.text,
         status: t.status,
@@ -234,7 +238,7 @@ export const statusMethods = {
   },
 
   async getAllStatuses(
-    this: any,
+    this: AgentManager,
     userId: string | null = null,
     role: string | null = null,
     userBoardIds?: Set<string>
@@ -242,15 +246,13 @@ export const statusMethods = {
     const agents = userId
       ? this._agentsForUser(userId, role, userBoardIds)
       : Array.from(this.agents.values());
-    const enabled = (agents as any[]).filter((a: any) => a.enabled !== false);
+    const enabled = agents.filter(a => a.enabled !== false);
     const byAgent = await this._tasksByAgentMap();
-    return enabled
-      .map((a: any) => this._buildAgentStatus(a, byAgent.get(a.id) || []))
-      .filter(Boolean);
+    return enabled.map(a => this._buildAgentStatus(a, byAgent.get(a.id) || [])).filter(Boolean);
   },
 
   async getAgentsByProject(
-    this: any,
+    this: AgentManager,
     projectName: string,
     userId: string | null = null,
     role: string | null = null,
@@ -260,18 +262,15 @@ export const statusMethods = {
     const agents = userId
       ? this._agentsForUser(userId, role, userBoardIds)
       : Array.from(this.agents.values());
-    const matched = (agents as any[]).filter(
-      (a: any) =>
-        a.enabled !== false && (a.project || '').toLowerCase() === projectName.toLowerCase()
+    const matched = agents.filter(
+      a => a.enabled !== false && (a.project || '').toLowerCase() === projectName.toLowerCase()
     );
     const byAgent = await this._tasksByAgentMap();
-    return matched
-      .map((a: any) => this._buildAgentStatus(a, byAgent.get(a.id) || []))
-      .filter(Boolean);
+    return matched.map(a => this._buildAgentStatus(a, byAgent.get(a.id) || [])).filter(Boolean);
   },
 
   getProjectSummary(
-    this: any,
+    this: AgentManager,
     userId: string | null = null,
     role: string | null = null,
     userBoardIds?: Set<string>
@@ -279,7 +278,7 @@ export const statusMethods = {
     const agents = userId
       ? this._agentsForUser(userId, role, userBoardIds)
       : Array.from(this.agents.values());
-    const enabled = (agents as any[]).filter((a: any) => a.enabled !== false);
+    const enabled = agents.filter(a => a.enabled !== false);
     const projectMap: Record<string, any> = {};
     const unassigned: any[] = [];
 
@@ -323,7 +322,7 @@ export const statusMethods = {
   },
 
   async getSwarmStatus(
-    this: any,
+    this: AgentManager,
     userId: string | null = null,
     role: string | null = null,
     userBoardIds?: Set<string>
@@ -331,8 +330,8 @@ export const statusMethods = {
     const allAgents = userId
       ? this._agentsForUser(userId, role, userBoardIds)
       : Array.from(this.agents.values());
-    const enabled = (allAgents as any[]).filter((a: any) => a.enabled !== false);
-    const disabled = (allAgents as any[]).filter((a: any) => a.enabled === false);
+    const enabled = allAgents.filter(a => a.enabled !== false);
+    const disabled = allAgents.filter(a => a.enabled === false);
     const byAgent = await this._tasksByAgentMap();
     const statusOf = (a: any) => this._buildAgentStatus(a, byAgent.get(a.id) || []);
 
@@ -352,10 +351,10 @@ export const statusMethods = {
     for (const [project, agents] of Object.entries(projectMap)) {
       projectSummaries[project] = {
         total: agents.length,
-        busy: agents.filter((a: any) => a.status === 'busy').length,
-        idle: agents.filter((a: any) => a.status === 'idle').length,
-        error: agents.filter((a: any) => a.status === 'error').length,
-        agents: agents.map((a: any) => ({
+        busy: agents.filter(a => a.status === 'busy').length,
+        idle: agents.filter(a => a.status === 'idle').length,
+        error: agents.filter(a => a.status === 'error').length,
+        agents: agents.map(a => ({
           name: a.name,
           status: a.status,
           role: a.role,
@@ -368,24 +367,24 @@ export const statusMethods = {
 
     return {
       summary: {
-        total: (allAgents as any[]).length,
+        total: allAgents.length,
         enabled: enabled.length,
         disabled: disabled.length,
-        busy: enabled.filter((a: any) => a.status === 'busy').length,
-        idle: enabled.filter((a: any) => a.status === 'idle').length,
-        error: enabled.filter((a: any) => a.status === 'error').length,
-        withProject: enabled.filter((a: any) => a.project).length,
-        withoutProject: enabled.filter((a: any) => !a.project).length,
+        busy: enabled.filter(a => a.status === 'busy').length,
+        idle: enabled.filter(a => a.status === 'idle').length,
+        error: enabled.filter(a => a.status === 'error').length,
+        withProject: enabled.filter(a => a.project).length,
+        withoutProject: enabled.filter(a => !a.project).length,
         activeProjects: Object.keys(projectMap),
       },
       projectSummaries,
       projectAssignments: projectMap,
       unassignedAgents: unassigned,
-      agents: enabled.map((a: any) => statusOf(a)),
+      agents: enabled.map(a => statusOf(a)),
     };
   },
 
-  setStatus(this: any, id: string, status: string, detail: string | null = null): void {
+  setStatus(this: AgentManager, id: string, status: string, detail: string | null = null): void {
     const agent = this.agents.get(id);
     if (!agent) return;
     const prev = agent.status;
@@ -433,7 +432,7 @@ export const statusMethods = {
     }
   },
 
-  stopAgent(this: any, id: string): boolean {
+  stopAgent(this: AgentManager, id: string): boolean {
     const agent = this.agents.get(id);
     if (!agent) return false;
 
@@ -455,7 +454,7 @@ export const statusMethods = {
         (sub.ownerId || null) === (agent.ownerId || null) &&
         (!agent.boardId || sub.boardId === agent.boardId);
       for (const [subId, subAgent] of this.agents) {
-        if (subId !== id && (subAgent as any).status === 'busy' && inTeam(subAgent)) {
+        if (subId !== id && subAgent.status === 'busy' && inTeam(subAgent)) {
           requestCliTerminalInterrupt(this, subAgent);
           const subCtrl = this.abortControllers.get(subId);
           if (subCtrl) {
@@ -463,14 +462,14 @@ export const statusMethods = {
             this.abortControllers.delete(subId);
           }
           this._taskQueues.delete(subId);
-          (subAgent as any).currentThinking = '';
+          subAgent.currentThinking = '';
           this._emit('agent:thinking', {
             agentId: subId,
-            agentName: (subAgent as any).name,
-            project: (subAgent as any).project || null,
+            agentName: subAgent.name,
+            project: subAgent.project || null,
             thinking: '',
           });
-          (subAgent as any).currentTask = null;
+          subAgent.currentTask = null;
           this._chatLocks.delete(subId);
           // Their task waits must end too, or they keep re-prompting the CLI
           // that was just interrupted.
@@ -479,8 +478,8 @@ export const statusMethods = {
           saveAgent(subAgent);
           this._emit('agent:stopped', {
             id: subId,
-            name: (subAgent as any).name,
-            project: (subAgent as any).project || null,
+            name: subAgent.name,
+            project: subAgent.project || null,
           });
         }
       }
@@ -619,14 +618,14 @@ export const statusMethods = {
    * working. The stop is persisted (targeted, guarded by the column) BEFORE the
    * 'stopped' signal is raised, so the waiting run cannot exit and clear the
    * execution status in between. */
-  async _haltAgentTasks(this: any, id: string, stopTimestamp: string): Promise<void> {
+  async _haltAgentTasks(this: AgentManager, id: string, stopTimestamp: string): Promise<void> {
     const env = getCurrentEnvironment();
     const halt = new Map<string, any>();
     const reservedTaskId = getAgentRunningTaskId(id);
     const reserved = reservedTaskId ? await getTaskById(reservedTaskId) : null;
     const running = await getTaskByActionRunningAgent(id, env);
     const assigned = (await getTasksByAssignee(id)).filter(
-      (t: any) =>
+      t =>
         t.assignee === id &&
         (t.environment || 'prod') === env &&
         this._isActiveTaskStatus(t.status) &&
