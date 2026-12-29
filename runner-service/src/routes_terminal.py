@@ -240,7 +240,7 @@ async def send_terminal_input(
         try:
             auth_err = await preflight(agent_id, x_owner_id)
         except Exception as e:
-            logger.warning(f"[Terminal] Auth preflight raised for agent {agent_id}: {e}")
+            logger.warning(f"[Terminal] Auth preflight raised for agent {agent_id}: {e}", exc_info=True)
             auth_err = None
         if auth_err:
             session.set_auth_error(auth_err)
@@ -292,12 +292,12 @@ async def _relay_oauth_callback(agent_id: str, owner_id: Optional[str], url, pus
             try:
                 await hook(agent_id, owner_id)
             except Exception as e:
-                logger.warning(f"[Terminal] after_terminal_login failed for agent {agent_id}: {e}")
+                logger.warning(f"[Terminal] after_terminal_login failed for agent {agent_id}: {e}", exc_info=True)
     else:
         logger.warning(f"[Terminal] OAuth callback relay failed for agent {agent_id}: {result['message']}")
     try:
         await push({"type": "oauth_callback_result", **result})
-    except Exception:
+    except pty_session.CLIENT_GONE:
         pass  # viewer gone; the login itself is unaffected
 
 
@@ -389,7 +389,7 @@ async def ws_terminal(
             finally:
                 try:
                     await websocket.close()
-                except Exception:
+                except pty_session.CLIENT_GONE:
                     pass
             return
         await websocket.send_bytes(data)
@@ -438,7 +438,7 @@ async def ws_terminal(
                 # text frames are ignored.
                 try:
                     ctrl = json.loads(msg["text"])
-                except Exception:
+                except ValueError:
                     continue
                 ctype = ctrl.get("type") if isinstance(ctrl, dict) else None
                 if ctype == "resize":
@@ -468,10 +468,10 @@ async def ws_terminal(
     except WebSocketDisconnect:
         pass
     except Exception as e:
-        logger.warning(f"[Terminal] ws_terminal loop error for {agent_id}: {e}")
+        logger.warning(f"[Terminal] ws_terminal loop error for {agent_id}: {e}", exc_info=True)
     finally:
         await session.detach(client_id)
         try:
             await websocket.close()
-        except Exception:
+        except pty_session.CLIENT_GONE:
             pass

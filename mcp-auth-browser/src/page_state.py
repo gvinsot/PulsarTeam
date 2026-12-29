@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from playwright.async_api import Error as PlaywrightError
 
 from egress import https_origin
+from safe_log import log_failure
 
 READ_TIMEOUT = 8.0
 MAX_WAIT_SECONDS = 20.0
@@ -83,8 +84,10 @@ class NetworkTracker:
             data = json.loads(body)
             if isinstance(data, dict) and any(data.get(key) == "login_required" for key in ("message", "error_type", "error")):
                 self.auth_failure = True
-        except Exception:
+        except (PlaywrightError, ValueError):
             pass  # Disposed page, non-JSON and transient responses are normal.
+        except Exception as error:  # noqa: BLE001 - logged without its message
+            log_failure("Browser response inspection failed", error)
 
     def _started(self, request):
         if request.resource_type in CONTENT_REQUESTS:

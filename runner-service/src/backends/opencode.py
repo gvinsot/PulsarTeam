@@ -333,8 +333,8 @@ def _write_opencode_config_file(
                     os.chown(path, uid, gid)
                 except OSError:
                     pass
-    except Exception as exc:
-        logger.warning(f"[OpenCode] Could not write config to {config_path}: {exc}")
+    except OSError as exc:
+        logger.warning(f"[OpenCode] Could not write config to {config_path}: {exc}", exc_info=True)
 
 
 class OpenCodeBackend(CliBackend):

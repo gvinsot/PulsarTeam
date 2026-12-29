@@ -62,6 +62,12 @@ outside the images. Every skipped test prints its reason:
 - `mcp-auth-browser` Chromium tests need `BROWSER_E2E=1`. See
   `docs/authenticated-browser.md` to run them locally.
 
+Exception handling (ruff `BLE001`/`E722`): catch the exceptions the call is known
+to raise. Keep `except Exception` for a real boundary (request handler, background
+loop, cleanup that must finish) and log it with `exc_info=True`. In
+`mcp-auth-browser`, use `safe_log.log_failure`: exception messages there can hold
+page text or credentials.
+
 ## Repository map
 
 | Path                | What                                                                             | Language     |

@@ -122,7 +122,7 @@ def _blob_freshness(blob: Optional[dict]) -> float:
 
     try:
         exp = float(access_token_expires_at(blob))
-    except Exception:
+    except (AttributeError, TypeError, ValueError, OverflowError):
         exp = 0.0
     if exp:
         return exp

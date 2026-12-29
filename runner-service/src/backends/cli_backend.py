@@ -274,15 +274,15 @@ class CliBackend(PersistedConfigMixin, RunnerBackend):
                 logger.error(f"  {self.cli_command} error: {result.stderr.strip()}")
         except FileNotFoundError:
             logger.error(f"  {self.cli_command} not found on PATH")
-        except Exception as e:
-            logger.error(f"  {self.cli_command} version check failed: {e}")
+        except (OSError, subprocess.SubprocessError) as e:
+            logger.error(f"  {self.cli_command} version check failed: {e}", exc_info=True)
 
     def health(self) -> dict:
         try:
             result = subprocess.run([self.cli_command, "--version"], capture_output=True, text=True, timeout=10)
             ok = result.returncode == 0
             version = result.stdout.strip() if ok else None
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             ok = False
             version = None
         return {

@@ -9,6 +9,8 @@ import ipaddress
 import socket
 from urllib.parse import urlsplit
 
+from safe_log import log_failure
+
 
 def https_origin(value: str) -> str:
     u = urlsplit(value)
@@ -88,8 +90,10 @@ class PublicProxy:
             pipes = [asyncio.create_task(pipe(reader, remote)),
                      asyncio.create_task(pipe(upstream, writer))]
             await asyncio.wait(pipes, return_when=asyncio.FIRST_COMPLETED)
-        except (Exception, asyncio.CancelledError):
-            pass
+        except (OSError, ValueError, EOFError, asyncio.LimitOverrunError, asyncio.CancelledError):
+            pass  # Refused destination, unreachable host, or closed connection.
+        except Exception as error:  # noqa: BLE001 - logged without its message
+            log_failure("Browser proxy connection failed", error)
         finally:
             for p in pipes:
                 p.cancel()

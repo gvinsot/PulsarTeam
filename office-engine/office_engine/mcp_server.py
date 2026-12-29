@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import os
 from typing import Any, Callable
 
@@ -22,6 +23,8 @@ from . import convert as convert_mod
 from . import dispatch
 from .tools import docx_tools, pdf_tools, pptx_tools, xlsx_tools
 from .util import ToolError
+
+logger = logging.getLogger(__name__)
 
 mcp = FastMCP(
     "Office Documents",
@@ -41,7 +44,8 @@ def _envelope(fn: Callable[..., Any]) -> Callable[..., str]:
             return json.dumps({"error": str(e)})
         except FileNotFoundError as e:
             return json.dumps({"error": f"file not found: {e}"})
-        except Exception as e:  # noqa: BLE001 — surface anything as a tool error
+        except Exception as e:  # surface anything as a tool error
+            logger.exception("%s failed", getattr(fn, "__name__", "tool"))
             return json.dumps({"error": f"{type(e).__name__}: {e}"})
         if isinstance(result, str):
             return result

@@ -1,6 +1,7 @@
 """Bounded agent actions, never arbitrary JavaScript or worker filesystem paths."""
 from fastapi import HTTPException
 from page_state import shared_url
+from safe_log import log_failure
 
 AGENT_ACTIONS = {"agent_click", "agent_fill", "agent_press", "agent_select", "agent_upload"}
 AGENT_KEYS = {"Enter", "Tab", "Shift+Tab", "Backspace", "Delete", "Escape", "ArrowLeft",
@@ -51,7 +52,8 @@ async def perform_action(session, cmd, snapshot, upload=None):
             await locator.select_option(value=cmd.values, timeout=10000)
         else:
             await locator.set_input_files(upload, timeout=15000)
-    except Exception:
+    except Exception as error:  # noqa: BLE001 - logged without its message
+        log_failure("Browser action outcome unknown", error)
         # Playwright may time out AFTER dispatch. Do not claim failure/no effect,
         # expose its DOM-bearing error, or automatically repeat the operation.
         return {"actionAttempted": True, "outcome": "unknown",
@@ -67,6 +69,7 @@ async def perform_action(session, cmd, snapshot, upload=None):
                     "message": "The website rejected authentication after the action. Reconnect and share this website session again. Verify publication before any retry."}
         return {"actionPerformed": True, "pageAvailable": False,
                 "message": "The action completed but the resulting page could not be read. Check browser_status/browser_read; do not repeat the action."}
-    except Exception:
+    except Exception as error:  # noqa: BLE001 - logged without its message
+        log_failure("Page unreadable after a browser action", error)
         return {"actionPerformed": True, "pageAvailable": False,
                 "message": "The action completed but the resulting page could not be read. Check browser_status/browser_read; do not repeat the action."}

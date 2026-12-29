@@ -476,7 +476,7 @@ class CodexBackend(CliBackend):
                 return
             await push_agent_auth_if_changed(agent_user, owner_id, baseline_mtime)
         except Exception as e:
-            logger.warning(f"[Codex Auth] push-back failed for owner {owner_id}: {e}")
+            logger.warning(f"[Codex Auth] push-back failed for owner {owner_id}: {e}", exc_info=True)
 
     async def after_terminal_login(self, agent_id: Optional[str], owner_id: Optional[str]) -> None:
         """The user just completed the TUI's browser sign-in (callback relayed

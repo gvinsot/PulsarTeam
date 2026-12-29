@@ -7,11 +7,14 @@ and falls back to our own format readers if markitdown is unavailable or chokes.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 from .util import ToolError, check_size, ext, resolve_path
 from .tools import docx_tools, pdf_tools, pptx_tools, xlsx_tools
+
+logger = logging.getLogger(__name__)
 
 _READERS = {
     "docx": docx_tools.read_docx,
@@ -39,11 +42,12 @@ def read_document(path: str) -> dict[str, Any]:
         return {"format": ext(src), "path": str(src), "markdown": result.text_content}
     except ImportError:
         pass  # markitdown not installed — use native readers
-    except Exception as e:  # noqa: BLE001 — markitdown can raise many things
+    except Exception as e:  # markitdown can raise many things
+        logger.warning("markitdown failed on a .%s file", ext(src), exc_info=True)
         # Fall back to the native reader; report markitdown's failure for context.
         reader = _READERS.get(ext(src))
         if reader is None:
-            raise ToolError(f"markitdown failed and no native reader for .{ext(src)}: {e}")
+            raise ToolError(f"markitdown failed and no native reader for .{ext(src)}: {e}") from e
     reader = _READERS.get(ext(src))
     if reader is None:
         raise ToolError(f"unsupported format: .{ext(src)} (docx/xlsx/pptx/pdf)")

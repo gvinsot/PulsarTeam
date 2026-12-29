@@ -247,7 +247,7 @@ def reconcile_once() -> None:
             if reconcile_container(cid, rate, devices):
                 log.info('%s: write limit %s applied on %s', short, rate, ','.join(devices))
         except Exception as exc:  # one bad container must not stop the others
-            log.warning('%s: cannot apply write limit %r: %s', short, rate, exc)
+            log.warning('%s: cannot apply write limit %r: %s', short, rate, exc, exc_info=True)
 
 
 def main() -> int:
@@ -262,7 +262,7 @@ def main() -> int:
         try:
             reconcile_once()
         except Exception as exc:
-            log.warning('reconcile failed: %s', exc)
+            log.warning('reconcile failed: %s', exc, exc_info=True)
         time.sleep(INTERVAL)
 
 

@@ -22,6 +22,9 @@ handler formats it. Two rules keep the filter from corrupting records:
   • The format string is only rewritten when redacting the arguments was not
     enough (the secret was baked into the literal), and then `args` is cleared
     so the surviving `%s` placeholders cannot fail to render.
+
+Tracebacks (`exc_info`) are rendered here and scrubbed too: an exception
+message can embed a URL or a header just like a log line.
 """
 from __future__ import annotations
 
@@ -99,13 +102,24 @@ def _redact_value(value: Any) -> Any:
     return redact_log_text(value) if isinstance(value, str) else value
 
 
+_TRACEBACK_FORMATTER = logging.Formatter()
+
+
 class SecretRedactingFilter(logging.Filter):
     """Mask credentials in every record that reaches a handler."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if record.exc_info and record.exc_info[0] and not record.exc_text:
+            # Formatters reuse a cached exc_text instead of rendering their own.
+            record.exc_text = _TRACEBACK_FORMATTER.formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = redact_log_text(record.exc_text)
+
+        # Logging does not guard filters: raising here would crash the caller.
+        # The handler reports a broken record itself.
         try:
             message = record.getMessage()
-        except Exception:  # pragma: no cover - a broken record is the app's problem
+        except Exception:  # noqa: BLE001  # pragma: no cover
             return True
 
         if redact_log_text(message) == message:
@@ -120,7 +134,7 @@ class SecretRedactingFilter(logging.Filter):
                 record.args = tuple(_redact_value(a) for a in record.args)
             try:
                 message = record.getMessage()
-            except Exception:  # pragma: no cover
+            except Exception:  # noqa: BLE001  # pragma: no cover
                 return True
             if redact_log_text(message) == message:
                 return True

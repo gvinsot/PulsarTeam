@@ -190,7 +190,7 @@ def _drain_stderr(proc: "subprocess.Popen", deadline_s: float = 2.0) -> str:
             if remaining <= 0 or proc.poll() is not None:
                 break
             select.select([fd], [], [], min(0.2, remaining))
-    except Exception:
+    except (OSError, ValueError):
         pass
     return b"".join(chunks).decode("utf-8", "replace")
 
@@ -375,7 +375,11 @@ async def _ask_fallback_llm(question: str, kind: str) -> Optional[str]:
             logger.warning(f"[Interactive] Fallback LLM returned {r.status_code}: {r.text[:200]}")
             return None
         data = r.json()
-        reply = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip().lower()
+        try:
+            reply = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip().lower()
+        except (AttributeError, LookupError, TypeError):
+            logger.warning("[Interactive] Fallback LLM returned an unexpected payload", exc_info=True)
+            return None
         if not reply:
             return None
         # "any" advisor: accept "enter" as a literal symbolic Enter (returned
@@ -388,8 +392,8 @@ async def _ask_fallback_llm(question: str, kind: str) -> Optional[str]:
             if ch in "yn123456789":
                 return ch
         return None
-    except Exception as e:
-        logger.warning(f"[Interactive] Fallback LLM call failed: {e}")
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
+        logger.warning(f"[Interactive] Fallback LLM call failed: {e}", exc_info=True)
         return None
 
 
@@ -470,6 +474,7 @@ def _drive_pty_blocking(
             close_fds=True,
         )
     except Exception as e:
+        logger.exception("[Interactive] Failed to spawn the CLI")
         os.close(master_fd)
         os.close(slave_fd)
         return {"status": "error", "output": "", "stderr": str(e), "returncode": None}
@@ -596,7 +601,7 @@ def _drive_pty_blocking(
         try:
             current = _extract_assistant_reply_from_screen(screen)
         except Exception as e:
-            logger.debug(f"[Interactive] streaming extract failed: {e}")
+            logger.warning(f"[Interactive] streaming extract failed: {e}", exc_info=True)
             current = ""
         if current and current != last_pushed and current.startswith(last_pushed):
             delta = current[len(last_pushed):]
@@ -604,7 +609,7 @@ def _drive_pty_blocking(
                 try:
                     on_event({"type": "thinking", "content": delta})
                 except Exception as e:
-                    logger.debug(f"[Interactive] on_event failed: {e}")
+                    logger.warning(f"[Interactive] on_event failed: {e}", exc_info=True)
                 last_pushed = current
                 last_push_at = now
                 # Treat the raw stream as caught up too, otherwise we'd
@@ -641,7 +646,7 @@ def _drive_pty_blocking(
             try:
                 on_event({"type": "thinking", "content": delta})
             except Exception as e:
-                logger.debug(f"[Interactive] on_event raw failed: {e}")
+                logger.warning(f"[Interactive] on_event raw failed: {e}", exc_info=True)
             last_push_at = now
 
     def _maybe_auto_answer() -> Optional[str]:
@@ -849,7 +854,7 @@ def _drive_pty_blocking(
                     except Exception as e:
                         # A malformed escape sequence shouldn't kill the
                         # whole session; fall back to text-only extraction.
-                        logger.debug(f"[Interactive] pyte feed error (ignored): {e}")
+                        logger.debug(f"[Interactive] pyte feed error (ignored): {e}", exc_info=True)
                     visible_buf = _strip_ansi(raw_buf.decode("utf-8", "replace"))
                     last_data_at = time.monotonic()
 
@@ -959,7 +964,7 @@ def _drive_pty_blocking(
     try:
         output_text = _extract_assistant_reply_from_screen(screen)
     except Exception as e:
-        logger.warning(f"[Interactive] pyte extraction failed, falling back: {e}")
+        logger.warning(f"[Interactive] pyte extraction failed, falling back: {e}", exc_info=True)
     if not output_text:
         output_text = _extract_assistant_reply(visible, prompt)
 
@@ -990,16 +995,13 @@ def _pyte_screen_lines(screen) -> list[str]:
         # mapping column index → pyte Char. Sort columns to get the line in
         # the right order.
         for buf in list(history.top):
-            try:
-                line = "".join(buf[col].data for col in sorted(buf)).rstrip()
-            except Exception:
-                continue
-            lines.append(line)
+            lines.append("".join(buf[col].data for col in sorted(buf)).rstrip())
     try:
         for line in screen.display:
             lines.append(line.rstrip())
-    except Exception:
-        pass
+    except (AssertionError, IndexError):
+        # pyte cannot measure a cell holding no character: keep the history.
+        logger.debug("[Interactive] pyte could not render the screen", exc_info=True)
     return lines
 
 
@@ -1113,7 +1115,7 @@ async def run_interactive(
             fut = asyncio.run_coroutine_threadsafe(_ask_fallback_llm(question, kind), loop)
             return fut.result(timeout=25)
         except Exception as e:
-            logger.warning(f"[Interactive] Resolver bridge failed: {e}")
+            logger.warning(f"[Interactive] Resolver bridge failed: {e}", exc_info=True)
             return None
 
     return await loop.run_in_executor(

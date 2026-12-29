@@ -77,7 +77,7 @@ def execute_python(code: str) -> str:
         )
     except subprocess.TimeoutExpired:
         return "[error] Code timed out after 60s"
-    except Exception:
+    except (OSError, subprocess.SubprocessError, ValueError):
         return traceback.format_exc()[:MAX_OUTPUT]
     if result.returncode != 0:
         err = result.stderr or f"[error] exited with code {result.returncode}"
@@ -125,5 +125,5 @@ def execute_shell(code: str) -> str:
         return out[:MAX_OUTPUT] if out else "(no output)"
     except subprocess.TimeoutExpired:
         return "[error] Command timed out after 60s"
-    except Exception:
+    except (OSError, subprocess.SubprocessError, ValueError):
         return traceback.format_exc()[:MAX_OUTPUT]

@@ -216,7 +216,7 @@ async def _write_hidden_context_files(
         _ensure_local_git_exclude(project_dir, agent_user)
         return targets
     except Exception as e:
-        logger.warning(f"[Context] Failed to write hidden context for agent {agent_id}: {e}")
+        logger.warning(f"[Context] Failed to write hidden context for agent {agent_id}: {e}", exc_info=True)
         return []
 
 
@@ -612,7 +612,7 @@ async def exec_shell(
             try:
                 await background_commands.terminate_group(proc, uid)
             except Exception:
-                pass
+                logger.warning("exec-shell: could not kill the timed out command", exc_info=True)
         partial = b"".join(stdout_parts + stderr_parts).decode("utf-8", errors="replace") \
             if "stdout_parts" in locals() else ""
         return ExecutionResponse(
@@ -621,7 +621,7 @@ async def exec_shell(
             error=f"Command timed out after {timeout}s and was killed",
         )
     except Exception as e:
-        logger.error(f"exec-shell error: {e}")
+        logger.error(f"exec-shell error: {e}", exc_info=True)
         return ExecutionResponse(status="error", output="", error=str(e))
 
 
@@ -667,7 +667,7 @@ async def exec_bg_start(
     except (_ExecRefused, background_commands.BackgroundCommandError) as e:
         return {"status": "error", "error": str(e)}
     except Exception as e:
-        logger.error(f"exec-bg start error: {e}")
+        logger.error(f"exec-bg start error: {e}", exc_info=True)
         return {"status": "error", "error": str(e)}
     return {"status": "success", **background_commands.status(cmd)}
 
@@ -833,6 +833,7 @@ async def stream_execution(
 
             yield "data: [DONE]\n\n"
         except Exception as e:
+            logger.exception(f"{BACKEND.name} stream failed mid-response")
             yield _sse({"status": "error", "error": str(e)}, ensure_ascii=False)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")

@@ -37,6 +37,7 @@ instructions file.
 import asyncio
 import json
 import os
+import traceback
 from typing import Optional
 
 from dotenv import dotenv_values
@@ -90,9 +91,13 @@ class VibeBackend(CliBackend):
         if auth and auth.renewal_due():
             try:
                 await run_blocking(auth.renew)
-            except Exception as e:
-                # The CLI can still renew it, or ask to sign in.
-                logger.warning(f"[vibe] Login renewal before launch failed: {type(e).__name__}")
+            except Exception as e:  # noqa: BLE001 - logged below, without its message
+                # The CLI can still renew it, or ask to sign in. Only the type
+                # and the frames: the message could hold a secret.
+                logger.warning(
+                    f"[vibe] Login renewal before launch failed: {type(e).__name__}\n"
+                    + "".join(traceback.format_tb(e.__traceback__))
+                )
         if not auth or not auth.version or not _needs_oidc_refresh(auth.baseline):
             return auth
 

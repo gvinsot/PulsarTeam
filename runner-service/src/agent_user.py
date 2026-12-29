@@ -779,7 +779,7 @@ def apply_github_token_env(env: dict, home: Optional[str]) -> None:
         return
     try:
         gh = read_github_token_from_credentials(home)
-    except Exception:
+    except (OSError, ValueError):
         gh = None
     if not (gh and gh.get("token")):
         return
@@ -844,7 +844,8 @@ async def install_agent_git_credentials(
         return True
     except Exception as e:
         logger.warning(
-            f"[Credentials] Failed to install git credentials for agent {agent_id[:12]}: {e}"
+            f"[Credentials] Failed to install git credentials for agent {agent_id[:12]}: {e}",
+            exc_info=True,
         )
         return False
 

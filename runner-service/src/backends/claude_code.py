@@ -338,8 +338,8 @@ class ClaudeCodeBackend(PersistedConfigMixin, RunnerBackend):
                 logger.error(f"  Claude Code CLI error: {result.stderr.strip()}")
         except FileNotFoundError:
             logger.error("  Claude Code CLI not found! Install with: npm install -g @anthropic-ai/claude-code")
-        except Exception as e:
-            logger.error(f"  Claude Code CLI check failed: {e}")
+        except (OSError, subprocess.SubprocessError) as e:
+            logger.error(f"  Claude Code CLI check failed: {e}", exc_info=True)
 
         saved = load_saved_token()
         if saved and not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
@@ -370,7 +370,7 @@ class ClaudeCodeBackend(PersistedConfigMixin, RunnerBackend):
             )
             ok = result.returncode == 0
             version = result.stdout.strip() if ok else None
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             ok = False
             version = None
 

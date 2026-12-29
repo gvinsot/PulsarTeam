@@ -13,12 +13,18 @@ select = [
   "E9",  # syntax and IO errors
   "F",   # pyflakes
   "PLE", # pylint errors
+  "E722",   # bare `except:`
+  "BLE001", # `except Exception` that neither re-raises nor logs the traceback
 ]
 ignore = [
   "F401", # unused import: untidy, not a bug
   "F541", # f-string without placeholder: untidy, not a bug
   "F841", # unused local variable: untidy, not a bug
 ]
+
+# BLE001 accepts a broad handler that logs with `exc_info=True`. Tell it which
+# imported names are loggers.
+logger-objects = ["config.logger"]
 
 # The Python each service runs on (its image's; office-engine also ships in the
 # desktop sidecar, hence its `requires-python` floor). Newer syntax is an error.

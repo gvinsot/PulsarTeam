@@ -90,6 +90,8 @@ def _decode_jwt_claims(jwt: str) -> dict:
     """Decode the payload section of a JWT without verifying the signature.
     Returns {} on any parsing failure — callers only use this to read the
     `exp`, `email`, `chatgpt_plan_type`, and `chatgpt_account_id` claims."""
+    if not isinstance(jwt, str):
+        return {}
     try:
         parts = jwt.split(".")
         if len(parts) < 2:
@@ -98,8 +100,9 @@ def _decode_jwt_claims(jwt: str) -> dict:
         # Re-add padding stripped during base64url encoding
         payload += "=" * (-len(payload) % 4)
         raw = base64.urlsafe_b64decode(payload.encode("ascii"))
-        return json.loads(raw)
-    except Exception:
+        claims = json.loads(raw)
+        return claims if isinstance(claims, dict) else {}
+    except ValueError:
         return {}
 
 
@@ -265,7 +268,7 @@ def _normalize_code(raw: str) -> tuple[str, str]:
             code = (qs.get("code") or [""])[0]
             state = (qs.get("state") or [""])[0]
             return code, state
-        except Exception:
+        except ValueError:
             pass
     if "#" in raw:
         code, state = raw.split("#", 1)

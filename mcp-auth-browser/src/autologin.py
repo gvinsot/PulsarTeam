@@ -20,6 +20,8 @@ import re
 import time
 from urllib.parse import unquote, urlsplit
 
+from playwright.async_api import Error as PlaywrightError
+
 from page_state import LOGIN_PATHS
 
 USERNAME = ", ".join((
@@ -73,7 +75,7 @@ async def first_visible(page, selector):
         try:
             if await element.is_visible() and await element.is_editable():
                 return element
-        except Exception:
+        except PlaywrightError:  # detached or re-rendered meanwhile
             continue
     return None
 

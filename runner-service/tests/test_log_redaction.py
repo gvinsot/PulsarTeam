@@ -1,4 +1,5 @@
 """Every credential below is synthetic — invented for the test, never a real key."""
+import io
 import logging
 import sys
 from pathlib import Path
@@ -103,3 +104,24 @@ def test_filter_keeps_clean_records_exactly_as_they_were():
     assert SecretRedactingFilter().filter(record) is True
     assert record.msg == "worker %s ready"
     assert record.args == ("1",)
+
+
+def test_credentials_in_a_traceback_are_scrubbed():
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.addFilter(SecretRedactingFilter())
+    log = logging.Logger("traceback-test")
+    log.addHandler(handler)
+    try:
+        try:
+            raise OSError(f"GET https://api.internal/x?token={SYNTHETIC_KEY}")
+        except OSError as e:
+            raise RuntimeError(f"Authorization: Bearer {SYNTHETIC_KEY}") from e
+    except RuntimeError:
+        log.warning("request failed", exc_info=True)
+
+    output = stream.getvalue()
+    assert SYNTHETIC_KEY not in output
+    assert "Traceback (most recent call last)" in output
+    assert "RuntimeError" in output and "OSError" in output
+    assert "test_credentials_in_a_traceback_are_scrubbed" in output

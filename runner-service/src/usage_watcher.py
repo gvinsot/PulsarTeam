@@ -392,7 +392,7 @@ class UsageWatcher:
             try:
                 delta, cursor = self._delta(path, offset, self._memo, self._models)
             except Exception as e:  # never let accounting break the session
-                logger.debug(f"[Usage] transcript scan failed for {path}: {e}")
+                logger.warning(f"[Usage] transcript scan failed for {path}: {e}", exc_info=True)
                 delta, cursor = {}, offset
             # The adapter reports what it actually consumed, which is NOT the
             # size we sampled: it stops at the last complete line (a turn
@@ -453,9 +453,9 @@ class UsageWatcher:
                 try:
                     await self.poll_once()
                 except Exception as e:
-                    logger.debug(f"[Usage] watcher tick failed for {self.agent_id}: {e}")
+                    logger.warning(f"[Usage] watcher tick failed for {self.agent_id}: {e}", exc_info=True)
         except Exception as e:
-            logger.warning(f"[Usage] watcher loop crashed for {self.agent_id}: {e}")
+            logger.warning(f"[Usage] watcher loop crashed for {self.agent_id}: {e}", exc_info=True)
 
 
 def build_watcher(agent_id: str, spec: Optional[dict]) -> Optional[UsageWatcher]:

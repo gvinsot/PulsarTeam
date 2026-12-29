@@ -70,8 +70,8 @@ async def sync_task_files(
     try:
         return await run_helper(["sync", directory, json.dumps(manifest)], kwargs, env)
     except Exception as e:
-        logger.error(f"[TaskFiles] sync failed for task {task_id[:8]}: {e}")
-        raise HTTPException(status_code=500, detail=f"sync failed: {e}")
+        logger.error(f"[TaskFiles] sync failed for task {task_id[:8]}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"sync failed: {e}") from e
 
 
 @router.put("/task-files/{task_id}/{name}")
@@ -98,5 +98,5 @@ async def write_task_file(
     try:
         return await run_helper(["write", directory, name], kwargs, env, stdin_bytes=body)
     except Exception as e:
-        logger.error(f"[TaskFiles] write failed for task {task_id[:8]}: {e}")
-        raise HTTPException(status_code=500, detail=f"write failed: {e}")
+        logger.error(f"[TaskFiles] write failed for task {task_id[:8]}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"write failed: {e}") from e

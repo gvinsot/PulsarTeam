@@ -225,8 +225,8 @@ def configure_azure_credentials(agent_user: Optional[dict], agent_id: Optional[s
             uid,
             gid,
         )
-    except Exception as e:  # noqa: BLE001 — a spawn must never fail on this
-        logger.warning(f"[Runner Azure] configure failed for agent {agent_id[:12]}: {e}")
+    except Exception as e:  # a spawn must never fail on this
+        logger.warning(f"[Runner Azure] configure failed for agent {agent_id[:12]}: {e}", exc_info=True)
 
 
 def apply_azure_env(env: dict, home: Optional[str]) -> None:

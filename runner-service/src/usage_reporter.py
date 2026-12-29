@@ -100,6 +100,7 @@ async def report_usage(
 async def _deliver(agent_id: str, url: str, payload: dict, headers: dict, idempotency_key: str) -> None:
     """Retry loop: transient failures (network, 5xx) are retried with a short
     backoff; 4xx responses and exhausted retries drop the event."""
+    last_error: Optional[Exception] = None
     for attempt in range(1, _MAX_ATTEMPTS + 1):
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
@@ -121,14 +122,17 @@ async def _deliver(agent_id: str, url: str, payload: dict, headers: dict, idempo
                 f"[Usage] report failed for agent {agent_id[:8]} "
                 f"(attempt {attempt}/{_MAX_ATTEMPTS}): {resp.status_code} {resp.text[:200]}"
             )
-        except Exception as e:
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
+            last_error = e
             logger.debug(
                 f"[Usage] report POST raised for agent {agent_id[:8]} "
-                f"(attempt {attempt}/{_MAX_ATTEMPTS}): {e}"
+                f"(attempt {attempt}/{_MAX_ATTEMPTS}): {e}",
+                exc_info=True,
             )
         if attempt < _MAX_ATTEMPTS:
             await asyncio.sleep(_RETRY_DELAYS[min(attempt - 1, len(_RETRY_DELAYS) - 1)])
     logger.warning(
         f"[Usage] dropping report for agent {agent_id[:8]} after "
-        f"{_MAX_ATTEMPTS} attempts (idempotency_key={idempotency_key})"
+        f"{_MAX_ATTEMPTS} attempts (idempotency_key={idempotency_key})",
+        exc_info=last_error,
     )

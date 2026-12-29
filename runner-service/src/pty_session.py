@@ -35,6 +35,7 @@ import errno
 import pty
 import json
 import fcntl
+import logging
 import struct
 import termios
 import tty
@@ -49,12 +50,29 @@ from typing import Awaitable, Callable, Optional
 from dataclasses import dataclass, field
 from enum import Enum
 
+from starlette.websockets import WebSocketDisconnect
+
 from config import logger
 # Leaf module (re/dataclasses only) — pty_session must not import anything
 # from the backends package, whose __init__ instantiates the BACKEND
 # singleton at import time.
 from startup_prompts import PAUSE, STARTUP_PROMPTS
 from secret_filter import redact_secrets
+
+# What running a tmux subcommand can raise (missing binary, timeout, preexec
+# failure). Anything else is a bug and must not read as "tmux said no".
+_TMUX_ERRORS = (OSError, subprocess.SubprocessError)
+
+# What sending to a viewer whose socket is closed or stalled can raise.
+# Starlette reports a send after close as a RuntimeError.
+CLIENT_GONE = (WebSocketDisconnect, RuntimeError, OSError, asyncio.TimeoutError)
+
+
+def _log_send_failure(what: str, error: Exception) -> None:
+    """A vanished viewer is routine; any other send failure is a bug."""
+    level = logging.DEBUG if isinstance(error, CLIENT_GONE) else logging.WARNING
+    logger.log(level, f"[Terminal] {what} failed: {error}", exc_info=error)
+
 
 
 # How often the PTY session polls `<HOME>/.claude/.credentials.json` for a
@@ -542,6 +560,8 @@ class _FileWatcher:
         Baseline mtime and key are captured atomically: if either probe
         fails, BOTH reset (mtime→0.0, key→None) so any later write appears
         "newer" and triggers the first sync."""
+        self._last_mtime = 0.0
+        self._last_key = None
         try:
             mtime = self._probe_mtime()
             if mtime is None:
@@ -554,9 +574,10 @@ class _FileWatcher:
                 key = self._dedup_key(value)
             self._last_mtime = mtime
             self._last_key = key
+        except OSError as e:
+            logger.debug(f"[Terminal] {self.name} baseline skipped for {self.agent_id}: {e}")
         except Exception:
-            self._last_mtime = 0.0
-            self._last_key = None
+            logger.warning(f"[Terminal] {self.name} baseline failed for {self.agent_id}", exc_info=True)
 
     async def run(self, closed: Callable[[], bool]) -> None:
         """Poll until the session closes. The on_change callable is sync and
@@ -572,7 +593,7 @@ class _FileWatcher:
                     return
                 await self.poll_once()
         except Exception as e:
-            logger.warning(f"[Terminal] {self.name} sync loop crashed for {self.agent_id}: {e}")
+            logger.warning(f"[Terminal] {self.name} sync loop crashed for {self.agent_id}: {e}", exc_info=True)
 
     async def poll_once(self) -> None:
         mtime = self._probe_mtime()
@@ -588,7 +609,7 @@ class _FileWatcher:
             try:
                 new_key = self._dedup_key(value)
             except Exception as e:
-                logger.debug(f"[Terminal] {self.name}_dedup_key failed for {self.agent_id}: {e}")
+                logger.warning(f"[Terminal] {self.name}_dedup_key failed for {self.agent_id}: {e}", exc_info=True)
                 new_key = None
             if not new_key:
                 # Content present but nothing to sync — advance the mtime
@@ -602,7 +623,7 @@ class _FileWatcher:
         try:
             await loop.run_in_executor(None, self._on_change, value)
         except Exception as e:
-            logger.warning(f"[Terminal] {self.name}_on_change failed for {self.agent_id}: {e}")
+            logger.warning(f"[Terminal] {self.name}_on_change failed for {self.agent_id}: {e}", exc_info=True)
             return
         if new_key is not None:
             self._last_key = new_key
@@ -674,7 +695,7 @@ def _start_detached_creds_watcher(
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            logger.warning(f"[Terminal] detached creds sync failed for {agent_id}: {e}")
+            logger.warning(f"[Terminal] detached creds sync failed for {agent_id}: {e}", exc_info=True)
         finally:
             # A cancelled task ends after its successor is registered.
             if _DETACHED_CREDS_WATCHERS.get(agent_id) is asyncio.current_task():
@@ -953,7 +974,8 @@ class PtySession:
             res = await asyncio.to_thread(
                 self._tmux_run, ["has-session", "-t", self._tmux_session]
             )
-        except Exception:
+        except _TMUX_ERRORS:
+            logger.debug(f"[Terminal] tmux has-session failed for {self.agent_id}", exc_info=True)
             return False
         return res.returncode == 0
 
@@ -1040,12 +1062,12 @@ class PtySession:
         def _do() -> None:
             try:
                 self._tmux_run(["refresh-client", "-t", self._slave_tty])
-            except Exception as e:
-                logger.debug(f"[Terminal] refresh-client failed for {self.agent_id}: {e}")
+            except _TMUX_ERRORS as e:
+                logger.debug(f"[Terminal] refresh-client failed for {self.agent_id}: {e}", exc_info=True)
         try:
             await asyncio.get_running_loop().run_in_executor(None, _do)
-        except Exception:
-            pass
+        except RuntimeError as e:  # executor already shut down
+            logger.debug(f"[Terminal] repaint skipped for {self.agent_id}: {e}")
 
     def _probe_tmux_pane_dead(self) -> Optional[tuple[Optional[int], str]]:
         """Return `(exit_status, captured_pane_text)` when the CLI inside the
@@ -1062,7 +1084,8 @@ class PtySession:
                 "list-panes", "-t", self._tmux_session,
                 "-F", "#{pane_dead} #{pane_dead_status}",
             ])
-        except Exception:
+        except _TMUX_ERRORS:
+            logger.debug(f"[Terminal] tmux query failed for {self.agent_id}", exc_info=True)
             return None
         if info.returncode != 0:
             # The session is gone entirely (killed externally / server died).
@@ -1087,8 +1110,8 @@ class PtySession:
             ])
             if cap.returncode == 0:
                 captured = cap.stdout.decode("utf-8", "replace").rstrip("\n")
-        except Exception:
-            captured = ""
+        except _TMUX_ERRORS:
+            logger.debug(f"[Terminal] cannot capture the dead pane of {self.agent_id}", exc_info=True)
         return (status, captured)
 
     async def _maybe_handle_tmux_exit(self) -> None:
@@ -1105,6 +1128,7 @@ class PtySession:
                 None, self._probe_tmux_pane_dead
             )
         except Exception:
+            logger.warning(f"[Terminal] pane probe failed for {self.agent_id}", exc_info=True)
             return
         if result is None:
             return
@@ -1124,8 +1148,8 @@ class PtySession:
         for client in clients:
             try:
                 await client.on_output(b"")
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001 - logged by _log_send_failure
+                _log_send_failure(f"exit notice to {client.label}", e)
         await self.close()
 
     async def start(self) -> None:
@@ -1264,8 +1288,8 @@ class PtySession:
             try:
                 await self._send_auth_error(client)
                 await asyncio.wait_for(client.on_output(data), timeout=CLIENT_SEND_TIMEOUT_SEC)
-            except Exception as e:
-                logger.debug(f"[Terminal] Client {client_id} broadcast failed: {e}")
+            except Exception as e:  # noqa: BLE001 - logged by _log_send_failure
+                _log_send_failure(f"broadcast to client {client_id}", e)
                 dead.append((client_id, client))
         if dead:
             async with self._lock:
@@ -1517,7 +1541,7 @@ class PtySession:
             )
             return "\n".join(screen.display)
         except Exception as e:
-            logger.debug(f"[Terminal] screen render failed for {self.agent_id}: {e}")
+            logger.warning(f"[Terminal] screen render failed for {self.agent_id}: {e}", exc_info=True)
             return ""
 
     def _maybe_auto_answer_startup_prompt(self, data: bytes = b"") -> None:
@@ -1648,8 +1672,8 @@ class PtySession:
         async def _close() -> None:
             try:
                 await asyncio.wait_for(client.on_output(b""), timeout=CLIENT_SEND_TIMEOUT_SEC)
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001 - logged by _log_send_failure
+                _log_send_failure(f"exit notice to {client.label}", e)
         asyncio.create_task(_close())
 
     async def attach(
@@ -1970,9 +1994,9 @@ class PtySession:
         for client in targets:
             try:
                 await asyncio.wait_for(client.on_control(frame), timeout=CLIENT_SEND_TIMEOUT_SEC)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - logged by _log_send_failure
                 # The output path owns eviction; a dead socket fails there too.
-                logger.debug(f"[Terminal] size broadcast failed for {client.label}: {e}")
+                _log_send_failure(f"size broadcast to {client.label}", e)
 
     def history_snapshot(self, max_lines: int = HISTORY_REPLAY_LINES) -> bytes:
         """The pane's scrollback (lines ABOVE the visible screen), with colours,
@@ -1989,7 +2013,8 @@ class PtySession:
                 "capture-pane", "-p", "-e", "-t", self._tmux_session,
                 "-S", f"-{max_lines}", "-E", "-1",
             ])
-        except Exception:
+        except _TMUX_ERRORS:
+            logger.debug(f"[Terminal] cannot capture the history of {self.agent_id}", exc_info=True)
             return b""
         if res.returncode != 0:
             return b""
@@ -2020,7 +2045,8 @@ class PtySession:
             return None
         try:
             result = self._tmux_run(["capture-pane", "-p", "-t", self._tmux_session])
-        except Exception:
+        except _TMUX_ERRORS:
+            logger.debug(f"[Terminal] tmux query failed for {self.agent_id}", exc_info=True)
             return None
         if result.returncode != 0:
             return None
@@ -2044,14 +2070,20 @@ class PtySession:
         self._screen_text = text
 
     async def _screen_watch_loop(self) -> None:
+        warned = False
         while not self._closed:
             try:
                 await asyncio.sleep(SCREEN_SAMPLE_INTERVAL_SEC)
                 await self._sample_screen()
             except asyncio.CancelledError:
                 return
-            except Exception as e:  # never let a tmux hiccup kill the loop
-                logger.debug(f"[Terminal] screen sample failed for {self.agent_id}: {e}")
+            except Exception as e:  # noqa: BLE001 - never let one sample kill the loop
+                # A persistent failure repeats every tick: warn once.
+                logger.log(
+                    logging.DEBUG if warned else logging.WARNING,
+                    f"[Terminal] screen sample failed for {self.agent_id}: {e}", exc_info=True,
+                )
+                warned = True
 
     def activity_idle_seconds(self) -> Optional[float]:
         """Seconds since the CLI last did something VISIBLE: the screen text
@@ -2123,7 +2155,8 @@ class PtySession:
             result = self._tmux_run([
                 "capture-pane", "-p", "-J", "-t", self._tmux_session, "-S", f"-{lines}",
             ])
-        except Exception:
+        except _TMUX_ERRORS:
+            logger.debug(f"[Terminal] tmux query failed for {self.agent_id}", exc_info=True)
             return None
         if result.returncode != 0:
             return None
@@ -2181,8 +2214,8 @@ class PtySession:
         for client in clients:
             try:
                 await client.on_output(b"")
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001 - logged by _log_send_failure
+                _log_send_failure(f"exit notice to {client.label}", e)
         await self.close()
 
     def _cancel_idle_timer(self) -> None:
@@ -2292,14 +2325,14 @@ class PtySession:
             try:
                 await self._creds_watcher.poll_once()
             except Exception as e:
-                logger.warning(f"[Terminal] final creds sync failed for {self.agent_id}: {e}")
+                logger.warning(f"[Terminal] final creds sync failed for {self.agent_id}: {e}", exc_info=True)
         # Same for token accounting: the last turn usually finishes between
         # two watcher ticks, and its tokens would die with the session.
         if self._usage_watcher is not None:
             try:
                 await self._usage_watcher.poll_once()
             except Exception as e:
-                logger.warning(f"[Usage] final usage scan failed for {self.agent_id}: {e}")
+                logger.warning(f"[Usage] final usage scan failed for {self.agent_id}: {e}", exc_info=True)
         self._closed = True
         self._cancel_idle_timer()
         if self._creds_sync_task and not self._creds_sync_task.done():
@@ -2325,20 +2358,20 @@ class PtySession:
                 try:
                     processes = await asyncio.to_thread(self._cli_processes)
                 except Exception as e:
-                    logger.debug(f"[Terminal] cannot list CLI processes for {self.agent_id}: {e}")
+                    logger.warning(f"[Terminal] cannot list CLI processes for {self.agent_id}: {e}", exc_info=True)
             try:
                 await asyncio.to_thread(
                     self._tmux_run, ["kill-session", "-t", self._tmux_session]
                 )
             except Exception as e:
-                logger.debug(f"[Terminal] tmux kill-session failed for {self.agent_id}: {e}")
+                logger.warning(f"[Terminal] tmux kill-session failed for {self.agent_id}: {e}", exc_info=True)
             # kill-session is best-effort (it can time out against a busy tmux
             # server), and a CLI that got it may still refresh its token while
             # exiting. Neither refresh may be lost.
             try:
                 await self._sync_creds_after_exit(processes)
             except Exception as e:
-                logger.warning(f"[Terminal] creds sync after exit failed for {self.agent_id}: {e}")
+                logger.warning(f"[Terminal] creds sync after exit failed for {self.agent_id}: {e}", exc_info=True)
 
         # Try to terminate the subprocess. The runner container has
         # restricted capabilities so direct signals can EPERM when the
@@ -2377,8 +2410,8 @@ class PtySession:
         for client in clients:
             try:
                 await client.on_output(b"")
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001 - logged by _log_send_failure
+                _log_send_failure(f"exit notice to {client.label}", e)
 
         _SESSIONS.pop(self.agent_id, None)
         logger.info(f"[Terminal] Closed PTY session for agent {self.agent_id}")
@@ -2558,7 +2591,7 @@ async def close_all_sessions() -> None:
         try:
             await work
         except Exception as e:
-            logger.warning(f"[Terminal] close_all_sessions error on {agent_id}: {e}")
+            logger.warning(f"[Terminal] close_all_sessions error on {agent_id}: {e}", exc_info=True)
 
     watchers = {
         s.agent_id: s._creds_watcher for s in _SESSIONS.values() if s._creds_watcher

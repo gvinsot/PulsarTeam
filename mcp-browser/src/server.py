@@ -90,7 +90,7 @@ async def _reset_crawler(crawler: AsyncWebCrawler) -> None:
         # Closing a wedged browser can hang; never let it block the request.
         await asyncio.wait_for(crawler.__aexit__(None, None, None), timeout=10)
     except Exception as e:
-        logger.warning("Error closing dead crawler: %s", e)
+        logger.warning("Error closing dead crawler: %s", e, exc_info=True)
     logger.warning("AsyncWebCrawler discarded after browser failure; will relaunch")
 
 
@@ -504,7 +504,7 @@ async def extract(req: ExtractRequest):
             }
         return {"error": result.error_message}
     except Exception as e:
-        logger.error(f"Error in extract: {e}")
+        logger.error(f"Error in extract: {e}", exc_info=True)
         return {"error": f"Unexpected error: {str(e)}"}
 
 
@@ -545,7 +545,7 @@ async def search_web(req: SearchRequest):
             try:
                 results = parse_ddg_results(result.html or "")
             except Exception as e:
-                logger.warning(f"Could not parse DuckDuckGo results: {e}")
+                logger.warning(f"Could not parse DuckDuckGo results: {e}", exc_info=True)
                 results = []
             content = page_markdown(result)
             if content != NO_CONTENT:
@@ -562,7 +562,7 @@ async def search_web(req: SearchRequest):
             return {"error": f"Failed to fetch search results: {result.error_message}"}
         
     except Exception as e:
-        logger.error(f"Error in search_web: {e}")
+        logger.error(f"Error in search_web: {e}", exc_info=True)
         return {"error": f"Unexpected error: {str(e)}"}
 
 

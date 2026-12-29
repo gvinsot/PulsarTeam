@@ -168,7 +168,7 @@ class RunnerBackend:
                 model=model,
             )
         except Exception as e:
-            logger.debug(f"[Usage] reporter raised for agent {agent_id[:8]}: {e}")
+            logger.warning(f"[Usage] reporter raised for agent {agent_id[:8]}: {e}", exc_info=True)
 
     # ── Interactive terminal (TUI runners only) ───────────────────────────
 

@@ -111,7 +111,7 @@ def _read_secret(path: str) -> Optional[str]:
         # to the re-auth flow instead of crashing the runner. If ENCRYPTION_KEY
         # is merely unmounted, remount it rather than re-logging-in (a re-login
         # while the key is absent rewrites tokens in plaintext).
-        logger.error(f"[Crypto] Cannot decrypt {path} — treating as missing: {e}")
+        logger.error(f"[Crypto] Cannot decrypt {path} — treating as missing: {e}", exc_info=True)
         return None
 
 
@@ -162,7 +162,7 @@ def _restore_credentials_file(oauth_data: dict):
         _atomic_write_secret(CREDENTIALS_FILE, json.dumps(creds, indent=2), encrypt=False)
         logger.info("Restored credentials.json from persistent OAuth data")
     except Exception as e:
-        logger.warning(f"Failed to restore credentials.json: {e}")
+        logger.warning(f"Failed to restore credentials.json: {e}", exc_info=True)
 
 
 def load_saved_token() -> Optional[str]:

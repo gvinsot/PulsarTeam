@@ -273,8 +273,10 @@ async def kill(cmd: BackgroundCommand, reason: str = "user") -> dict:
     if cmd.reader is not None:
         try:
             await asyncio.wait_for(asyncio.shield(cmd.reader), timeout=2)
-        except (asyncio.TimeoutError, Exception):
+        except asyncio.TimeoutError:
             pass
+        except Exception:
+            logger.warning(f"[BgCmd] Output reader of {cmd.id} failed", exc_info=True)
     return status(cmd)
 
 
@@ -305,7 +307,7 @@ async def _reap_loop() -> None:
         try:
             await reap_once()
         except Exception as e:  # never let the reaper die
-            logger.warning(f"[BgCmd] Reaper error: {e}")
+            logger.warning(f"[BgCmd] Reaper error: {e}", exc_info=True)
 
 
 def ensure_reaper() -> None:

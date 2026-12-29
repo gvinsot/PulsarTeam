@@ -23,12 +23,13 @@ from urllib.parse import urlsplit, parse_qs
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
-from playwright.async_api import async_playwright
+from playwright.async_api import Error as PlaywrightError, async_playwright
 
 from egress import PublicProxy, https_origin, public_addresses
 from page_state import NetworkTracker, read_page, shared_url
 from interactions import AGENT_ACTIONS, perform_action
 from autologin import LoginFailed, sign_in, valid_credentials
+from safe_log import log_failure
 from session_store import SessionStore
 
 MAX_SESSIONS = 6
@@ -252,7 +253,8 @@ class Session:
             response = await self.active_page().goto(url, wait_until="domcontentloaded", timeout=30000)
         except HTTPException:
             raise
-        except Exception:
+        except Exception as error:  # noqa: BLE001 - logged without its message
+            log_failure("Browser navigation failed", error)
             if self.navigation_blocked:
                 self.page_state = "login_required"
                 self.phase = "reauth_required"
@@ -292,7 +294,10 @@ class Session:
                             self.navigation_blocked = True
                         raise ValueError("Navigation outside the configured site")
                 await request_route.fallback()
-            except Exception:
+            except Exception as error:  # noqa: BLE001 - logged without its message
+                # Fail closed on anything, but only a bug is worth a log line.
+                if not isinstance(error, (PlaywrightError, ValueError)):
+                    log_failure("Browser request guard failed", error)
                 await request_route.abort()
 
         await self.context.route("**/*", route)
@@ -308,7 +313,7 @@ class Session:
                 self.page = page
             else:
                 # A popup must never replace the page the agent owns and reads.
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(PlaywrightError):
                     await page.close()
 
         self.page = await self.context.new_page()
@@ -345,7 +350,7 @@ class Session:
                     if self.imported or self.phase != "login":
                         self.phase = "reauth_required"
                         self.page_state = "login_required"
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(PlaywrightError):
                 await cdp.send("Fetch.failRequest" if blocked else "Fetch.continueRequest",
                     {"requestId": event["requestId"], **({"errorReason": "BlockedByClient"} if blocked else {})})
 
@@ -468,10 +473,10 @@ async def restore_until_ready():
     while not restoration_ready:
         try:
             await restore_sessions()
-        except Exception:
-            # API may still be rolling/migrating. Never log snapshots or errors
+        except Exception as error:  # noqa: BLE001 - logged without its message
+            # API may still be rolling/migrating. Never log snapshots or messages
             # supplied by a database/HTTP client (they may contain credentials).
-            print("Browser session restoration pending; retrying", flush=True)
+            log_failure("Browser session restoration pending; retrying", error)
             await asyncio.sleep(5)
 
 
@@ -597,8 +602,8 @@ async def reap():
                         await session.close()
                     else:
                         await checkpoint(scope, session)
-                except Exception:
-                    print("Browser session checkpoint pending; retrying", flush=True)
+                except Exception as error:  # noqa: BLE001 - logged without its message
+                    log_failure("Browser session checkpoint pending; retrying", error)
 
 
 @asynccontextmanager
@@ -623,8 +628,8 @@ async def lifespan(app):
             async with session.lock:
                 try:
                     await checkpoint(key, session)
-                except Exception:
-                    print("Final browser session checkpoint failed", flush=True)
+                except Exception as error:  # noqa: BLE001 - logged without its message
+                    log_failure("Final browser session checkpoint failed", error)
         await asyncio.gather(*(s.close() for s in sessions.values()), return_exceptions=True)
         sessions.clear()
         pending_imports.clear()
@@ -705,8 +710,8 @@ async def relogin_session(key, session, force=False):
     session.relogin_at = time.time()
     try:
         raw = await store.credentials(key)
-    except Exception:
-        return False
+    except RuntimeError:
+        return False  # Storage unavailable: already logged by the store.
     if not raw:
         return False
     try:
@@ -731,8 +736,9 @@ async def relogin_session(key, session, force=False):
             if cloudflare_challenge(await session.navigate(session.saved_url)):
                 raise LoginFailed("Website challenge")
             await snapshot(session)
-    except Exception:
-        # Never log: Playwright errors can carry form values or page text.
+    except Exception as error:  # noqa: BLE001 - logged without its message
+        # Playwright messages can carry form values or page text.
+        log_failure("Automatic browser sign-in failed", error)
         session.phase = "reauth_required"
         session.page_state = "login_required"
         session.relogin_failures += 1
@@ -764,14 +770,16 @@ async def maintain():
                     await relogin_session(key, session)
                     await checkpoint(key, session)
                     saved = True
-                except Exception:
-                    print("Browser session maintenance pending; retrying", flush=True)
+                except Exception as error:  # noqa: BLE001 - logged without its message
+                    log_failure("Browser session maintenance pending; retrying", error)
                 finally:
                     # A restored session reopens lazily on real use; keep the
                     # browser only if its renewed cookies could not be saved.
                     if was_closed and saved and session.context is not None:
-                        with contextlib.suppress(Exception):
+                        try:
                             await session.close()
+                        except Exception as error:  # noqa: BLE001 - logged without its message
+                            log_failure("Browser session close failed", error)
 
 
 async def execute(cmd: Command, upload=None):
@@ -790,7 +798,8 @@ async def execute(cmd: Command, upload=None):
                     if sessions.get(key) is session:
                         try:
                             await checkpoint(key, session)
-                        except Exception:
+                        except Exception as error:  # noqa: BLE001 - logged without its message
+                            log_failure("Browser session checkpoint failed", error)
                             raise HTTPException(503, "Browser action may have completed, but session saving failed. Check the page before retrying.") from None
 
 
@@ -1075,7 +1084,8 @@ async def command(cmd: Command, authorization: str = Header(default="")):
         raise
     except ValueError:
         raise HTTPException(400, "URL HTTPS publique invalide ou destination interdite")
-    except Exception:
+    except Exception as error:  # noqa: BLE001 - logged without its message
+        log_failure("Browser command failed", error)
         # Playwright exceptions often contain URLs or DOM/password details.
         raise HTTPException(502, "Le navigateur ne peut pas effectuer cette opération. Vérifiez la connexion ou reconnectez-vous.")
 
@@ -1096,7 +1106,7 @@ async def upload_file(request: Request, authorization: str = Header(default=""),
                 len(filename) > 180 or filename in {".", ".."} or
                 any(c in filename for c in '/\\') or any(ord(c) < 32 for c in filename)):
             raise ValueError("Invalid upload metadata")
-    except Exception:
+    except ValueError:
         raise HTTPException(400, "Invalid upload metadata")
     session = sessions.get(resolve_key(cmd))
     if not session or session.expired():
@@ -1127,5 +1137,6 @@ async def upload_file(request: Request, authorization: str = Header(default=""),
                     upload.close()
     except HTTPException:
         raise
-    except Exception:
+    except Exception as error:  # noqa: BLE001 - logged without its message
+        log_failure("Browser upload failed", error)
         raise HTTPException(502, "Upload outcome uncertain. Inspect the page before retrying.")

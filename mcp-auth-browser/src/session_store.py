@@ -1,9 +1,10 @@
 """Private API transport. PostgreSQL and encryption keys remain in the API."""
 import asyncio
-import contextlib
 import json
 import os
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
+
+from safe_log import log_failure
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -43,10 +44,13 @@ class SessionStore:
         except asyncio.CancelledError:
             # Do not release a session lock with a PUT still in flight: it could
             # complete after a subsequent disconnect and resurrect credentials.
-            with contextlib.suppress(Exception):
+            try:
                 await task
+            except Exception as error:  # noqa: BLE001 - logged without its message
+                log_failure("Browser session storage failed during cancellation", error)
             raise
-        except Exception:
+        except Exception as error:  # noqa: BLE001 - logged without its message
+            log_failure("Browser session storage failed", error)
             raise RuntimeError("Browser session storage unavailable") from None
 
     async def load(self):
