@@ -9,6 +9,7 @@ mock.module('../database/connection.js', {
       query: async (_sql: string, values: unknown[]) => {
         if (fail) throw new Error('database unavailable');
         stored = String(values[1]);
+        return { rows: [{ version: 1 }] };
       },
     }),
   },

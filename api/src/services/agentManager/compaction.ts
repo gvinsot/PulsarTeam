@@ -246,6 +246,16 @@ export const compactionMethods = {
             : 1024;
     const summaryMaxWords = contextLimit >= 128000 ? 2000 : 500;
 
+    // The summary takes a while: messages can arrive meanwhile (another
+    // instance's, merged by saveAgent), and the repo or security profile can
+    // change, which replaces the whole conversation.
+    const compacted = new Set(history);
+    const { project, securityProfile } = agent;
+    const contextChanged = () =>
+      agent.project !== project || agent.securityProfile?.taskId !== securityProfile?.taskId;
+    const arrivedMeanwhile = () =>
+      agent.conversationHistory.filter((m: unknown) => !compacted.has(m));
+
     const existingSummary = history.find((m: any) => m.type === 'compaction-summary');
     const realHistory = history.filter((m: any) => m.type !== 'compaction-summary');
 
@@ -344,6 +354,7 @@ export const compactionMethods = {
           `Empty summary after retry (model=${llmConfig.model}, provider=${llmConfig.provider})`
         );
 
+      if (contextChanged()) return;
       agent.conversationHistory = [
         {
           role: 'assistant',
@@ -352,6 +363,7 @@ export const compactionMethods = {
           type: 'compaction-summary',
         },
         ...toKeep,
+        ...arrivedMeanwhile(),
       ];
 
       saveAgent(agent);
@@ -359,6 +371,7 @@ export const compactionMethods = {
         `🗜️  [Compact] "${agent.name}": compacted ${history.length} → ${agent.conversationHistory.length} messages (summary: ${summaryText.length} chars)`
       );
     } catch (summaryErr: any) {
+      if (contextChanged()) return;
       console.warn(
         `🗜️  [Compact] "${agent.name}": summarization failed (${summaryErr.message}), building mechanical summary`
       );
@@ -436,7 +449,7 @@ export const compactionMethods = {
 
       if (existingSummary) {
         existingSummary.content += `\n\n${mechanicalSummary}`;
-        agent.conversationHistory = [existingSummary, ...toKeep];
+        agent.conversationHistory = [existingSummary, ...toKeep, ...arrivedMeanwhile()];
       } else {
         agent.conversationHistory = [
           {
@@ -446,6 +459,7 @@ export const compactionMethods = {
             type: 'compaction-summary',
           },
           ...toKeep,
+          ...arrivedMeanwhile(),
         ];
       }
       const maxPerMsg = Math.floor(

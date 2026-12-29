@@ -1,6 +1,6 @@
 import type { RunnerHardware } from '../../lib/runnerHardware.js';
 import type { Agent } from '../database/agents.js';
-import { saveAgent } from '../database/agents.js';
+import { refreshAgent, saveAgent } from '../database/agents.js';
 import type { AgentManager } from '../agentManager/index.js';
 import {
   resolveRunnerService,
@@ -74,6 +74,7 @@ export async function selectTaskNode(
 
 /** Called only by the holder of the durable agent/task claim, before workspace or prompt delivery. */
 export async function placeTaskRunner(manager: AgentManager, agent: Agent, task: TaskPlacement) {
+  await refreshAgent(agent);
   const previous = agent.runnerNode || null;
   const runner = agentRunner(manager, agent);
   const next = await selectTaskNode(runner, task, previous);

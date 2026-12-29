@@ -7,16 +7,18 @@ import {
   recordTokenUsage,
   getTaskByIdPrefix,
 } from '../database.js';
+import { v4 as uuidv4 } from 'uuid';
 import { WsEmitter } from '../../ws/emitter.js';
 import { projectObject, type FieldProjection } from '../../lib/projection.js';
 import type { Task, TaskWriteInput } from '../database/tasks.js';
 import type { RecurrenceInput, RecurrenceTask } from '../taskRecurrence.js';
-import type { Agent } from '../database/agents.js';
+import { setAgentSyncListener, type Agent, type AgentSyncEvent } from '../database/agents.js';
 import type { NativeToolCall } from '../nativeTools.js';
 import type { LoopTurnMetrics } from './loopMetrics.js';
 import type { SessionClaims } from '../../middleware/session.js';
 import type { SecurityFlag, TaskTrustLevel } from '../../lib/taskTrust.js';
 
+import { crudMethods } from './crud.js';
 import { lifecycleMethods } from './lifecycle.js';
 import { chatMethods, type StreamOptions } from './chat.js';
 import { toolsMethods } from './tools.js';
@@ -656,7 +658,44 @@ export class AgentManager {
     this._codeIndexTimers = new Map(); // repoId -> timer
   }
 
+  /** Another API process changed, or deleted, an agent held here: saveAgent has
+   * already merged it into the in-memory object (database/agents.ts). */
+  _onAgentSync(event: AgentSyncEvent) {
+    const agent = this.agents.get(event.agent.id);
+    if (agent !== event.agent) return;
+    if (event.deleted) {
+      this.abortControllers.get(agent.id)?.abort();
+      crudMethods._forgetAgent.call(this, agent.id);
+      this._emit('agent:deleted', { id: agent.id, ownerId: agent.ownerId || null });
+      return;
+    }
+    if (event.refreshed.includes('mcpAuth')) {
+      this.mcpManager?.disconnectAgent(agent.id).catch(() => {});
+    }
+    // Pushed directly: this runs inside a save, which will store the entry.
+    const logs = Array.isArray(agent.actionLogs) ? agent.actionLogs : [];
+    agent.actionLogs = logs;
+    const report = (message: string) =>
+      logs.push({
+        id: uuidv4(),
+        type: 'warning',
+        message,
+        error: null,
+        taskId: null,
+        taskTitle: null,
+        timestamp: new Date().toISOString(),
+      });
+    if (event.conflicts.length > 0) {
+      report(`Changed in two API instances at once, latest kept: ${event.conflicts.join(', ')}`);
+    }
+    if (event.overwritten.length > 0) {
+      report(`Replaced by an older API version: ${event.overwritten.join(', ')}`);
+    }
+    if (event.refreshed.length > 0) this._emit('agent:updated', this._sanitize(agent));
+  }
+
   async loadFromDatabase() {
+    setAgentSyncListener(event => this._onAgentSync(event));
     try {
       const agents = await getAllAgents();
       for (const agent of agents) {

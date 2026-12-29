@@ -95,6 +95,10 @@ on purpose and must be changed on both sides together:
 - **DB migrations are append-only.** `api/src/services/database/migrations.ts`
   keeps a checksum for each applied migration and refuses to boot if one
   changes. Add a new migration at the end of the list. Never edit an old one.
+- **Agent writes are versioned** (`docs/adr/0002-ecritures-concurrentes-agents.md`).
+  Several API processes hold the same agents in memory. Persist with `saveAgent`,
+  which merges concurrent changes into the object you pass. Any SQL that updates
+  `agents`, migrations included, must set `version = version + 1`.
 - **Secrets**: never log tokens. Keep secret filtering in place
   (`api/src/services/secretFilter.ts`, `runner-service/src/secret_filter.py`,
   `log_redaction.py`). Never commit `.env`.

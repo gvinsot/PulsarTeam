@@ -1,5 +1,6 @@
 import { getPool } from './connection.js';
 import { errorMessage } from '../../lib/errors.js';
+import { mergeAgent } from './agentMerge.js';
 
 /**
  * What persistence needs off an agent. The object is stored whole in the
@@ -69,6 +70,7 @@ interface AgentRow {
   data: Agent;
   board_id?: string | null;
   owner_id?: string | null;
+  version?: number;
 }
 
 /**
@@ -111,9 +113,16 @@ export async function getAllAgents(): Promise<Agent[]> {
 
   try {
     const result = await pool.query<AgentRow>(
-      'SELECT data, board_id, owner_id FROM agents ORDER BY created_at'
+      'SELECT data, board_id, owner_id, version FROM agents ORDER BY created_at'
     );
-    return result.rows.map(rowToAgent);
+    return result.rows.map(row => {
+      const agent = rowToAgent(row);
+      // AgentManager keeps these objects and saves them back.
+      if (row.version !== undefined) {
+        syncStateOf(agent).base = { version: row.version, json: JSON.stringify(agent) };
+      }
+      return agent;
+    });
   } catch (err) {
     console.error('Failed to load agents:', errorMessage(err));
     return [];
@@ -167,25 +176,242 @@ export function serializeAgentData(agent: PersistableAgent): string {
   });
 }
 
-export async function saveAgent(agent: PersistableAgent) {
-  const pool = getPool();
-  if (!pool) return;
+// ── Concurrent writers ─────────────────────────────────────────────────────
+//
+// Several API processes hold the same agents in memory (prod and QA share the
+// database, and two instances overlap during a deployment). A write is therefore
+// conditional on the `version` this process last saw. When another writer got
+// there first, the row is re-read, merged into the in-memory agent
+// (agentMerge.ts) and the write is retried. A trigger (migration 202612290001)
+// bumps `version` for writers that do not know about it. Any new SQL that
+// updates `agents` must set `version = version + 1`.
+// Decision record: docs/adr/0002-ecritures-concurrentes-agents.md.
 
-  try {
-    await pool.query(
-      `INSERT INTO agents (id, data, owner_id, board_id, updated_at)
-       VALUES ($1, $2, $3, $4, NOW())
-       ON CONFLICT (id) DO UPDATE SET data = $2, owner_id = $3, board_id = $4, updated_at = NOW()`,
-      [agent.id, serializeAgentData(agent), agent.ownerId || null, agent.boardId || null]
-    );
-    delete agent.persistenceError;
-    return true;
-  } catch (err) {
-    agent.persistenceError =
-      'Échec de sauvegarde : cet historique pourrait être perdu au redémarrage.';
-    console.error(`Failed to save agent ${agent.id}:`, errorMessage(err));
-    return false;
+/** What `saveAgent` / `refreshAgent` learned about other writers. Field names
+ * only: values can be secrets. */
+export interface AgentSyncEvent {
+  agent: PersistableAgent;
+  /** Fields replaced in memory by another process's change. */
+  refreshed: string[];
+  /** Fields changed on both sides: the value of this process was kept. */
+  conflicts: string[];
+  /** An API version unaware of `version` wrote the row since the last sync. */
+  unversionedWrite: boolean;
+  /** Fields where that write replaced a newer value. */
+  overwritten: string[];
+  /** The agent was deleted elsewhere. */
+  deleted: boolean;
+}
+
+let syncListener: ((event: AgentSyncEvent) => void) | null = null;
+
+/** Called synchronously, before the merged agent is written: what the listener
+ * changes on the agent is part of that write. */
+export function setAgentSyncListener(listener: ((event: AgentSyncEvent) => void) | null) {
+  syncListener = listener;
+}
+
+interface SyncState {
+  /** Last state known to match the row. JSON text: parsed only on a conflict. */
+  base: { version: number; json: string } | null;
+  /** The operation in progress; the next one starts after it. */
+  tail: Promise<unknown> | null;
+  /** A save that has not started yet: it will include any later change. */
+  queuedSave: Promise<boolean | undefined> | null;
+}
+
+const syncStates = new WeakMap<object, SyncState>();
+
+function syncStateOf(agent: object): SyncState {
+  let state = syncStates.get(agent);
+  if (!state) {
+    state = { base: null, tail: null, queuedSave: null };
+    syncStates.set(agent, state);
   }
+  return state;
+}
+
+/** One database operation at a time per agent, or this process would conflict
+ * with itself. Starts synchronously when nothing is running. */
+function enqueue<T>(state: SyncState, operation: () => Promise<T>): Promise<T> {
+  const run = state.tail ? state.tail.then(operation, operation) : operation();
+  state.tail = run;
+  const release = () => {
+    if (state.tail === run) state.tail = null;
+  };
+  run.then(release, release);
+  return run;
+}
+
+interface SyncRow extends AgentRow {
+  version: number;
+  unversioned_version: number | null;
+  unversioned_conflicts: string[];
+}
+
+/** `owner_id`/`board_id` as the foreign keys see them: a NULL column next to a
+ * JSONB id that no longer exists stays NULL, or the next write would fail. */
+const SYNC_SELECT = `SELECT data, version, unversioned_version, unversioned_conflicts,
+         COALESCE(owner_id, (SELECT u.id FROM users u WHERE u.id::text = data->>'ownerId')) AS owner_id,
+         COALESCE(board_id, (SELECT b.id FROM boards b WHERE b.id::text = data->>'boardId')) AS board_id
+       FROM agents`;
+
+function notify(event: AgentSyncEvent) {
+  const { agent } = event;
+  if (event.deleted) {
+    console.warn(`⚠️ [AgentSync] Agent ${agent.id} no longer exists in the database, not saved`);
+  }
+  if (event.unversionedWrite) {
+    console.warn(
+      `⚠️ [AgentSync] Agent ${agent.id} was written by an older API version` +
+        (event.overwritten.length > 0 ? `, replacing: ${event.overwritten.join(', ')}` : '')
+    );
+  }
+  if (event.conflicts.length > 0) {
+    console.warn(
+      `⚠️ [AgentSync] Agent ${agent.id} changed in two instances, kept this one's: ${event.conflicts.join(', ')}`
+    );
+  }
+  try {
+    syncListener?.(event);
+  } catch (err) {
+    console.error(`[AgentSync] Listener failed for agent ${agent.id}:`, errorMessage(err));
+  }
+}
+
+/** Merge a newer row into the in-memory agent. Synchronous on purpose: no
+ * change made by this process can slip in between the comparison and the merge. */
+function absorbRow(agent: PersistableAgent, state: SyncState, row: SyncRow) {
+  const remote: Record<string, unknown> = {
+    ...row.data,
+    ownerId: row.owner_id ?? null,
+    boardId: row.board_id ?? null,
+  };
+  const live = agent as unknown as Record<string, unknown>;
+  const unversionedWrite =
+    row.unversioned_version !== null && row.unversioned_version > (state.base?.version ?? 0);
+  const overwritten = unversionedWrite ? row.unversioned_conflicts : [];
+  const { changes, conflicts } = mergeAgent({
+    base: state.base ? JSON.parse(state.base.json) : null,
+    local: JSON.parse(serializeAgentData(agent)),
+    live,
+    remote,
+    overwritten,
+  });
+  for (const [field, value] of changes) {
+    if (value === undefined) delete live[field];
+    else live[field] = value;
+  }
+  state.base = { version: row.version, json: JSON.stringify(remote) };
+  notify({
+    agent,
+    refreshed: [...changes.keys()],
+    conflicts,
+    unversionedWrite,
+    overwritten,
+    deleted: false,
+  });
+}
+
+const MAX_SAVE_ATTEMPTS = 8;
+
+async function persistAgent(agent: PersistableAgent, state: SyncState): Promise<boolean> {
+  const pool = getPool();
+  if (!pool) return false;
+  for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt++) {
+    const json = serializeAgentData(agent);
+    const values = [agent.id, json, agent.ownerId || null, agent.boardId || null];
+    const written = state.base
+      ? await pool.query<{ version: number }>(
+          `UPDATE agents
+              SET data = $2, owner_id = $3, board_id = $4, updated_at = NOW(), version = version + 1
+            WHERE id = $1 AND version = $5
+            RETURNING version`,
+          [...values, state.base.version]
+        )
+      : await pool.query<{ version: number }>(
+          `INSERT INTO agents (id, data, owner_id, board_id, updated_at)
+           VALUES ($1, $2, $3, $4, NOW())
+           ON CONFLICT (id) DO NOTHING
+           RETURNING version`,
+          values
+        );
+    if (written.rows[0]) {
+      state.base = { version: written.rows[0].version, json };
+      return true;
+    }
+
+    const current = await pool.query<SyncRow>(`${SYNC_SELECT} WHERE id = $1`, [agent.id]);
+    if (current.rows[0]) {
+      absorbRow(agent, state, current.rows[0]);
+    } else if (state.base) {
+      // Writing it back would bring a deleted agent back to life.
+      notify({
+        agent,
+        refreshed: [],
+        conflicts: [],
+        unversionedWrite: false,
+        overwritten: [],
+        deleted: true,
+      });
+      return false;
+    }
+  }
+  // Nothing is lost: the merged state is in memory and the next save retries.
+  throw new Error(`still conflicting after ${MAX_SAVE_ATTEMPTS} attempts`);
+}
+
+/**
+ * Persist an agent, merging what other processes wrote meanwhile INTO `agent`
+ * (see above). Resolves to true once stored, false when it could not be.
+ * A call made while an earlier save is still waiting to start shares it.
+ */
+export function saveAgent(agent: PersistableAgent): Promise<boolean | undefined> {
+  if (!getPool()) return Promise.resolve(undefined);
+  const state = syncStateOf(agent);
+  if (state.queuedSave) return state.queuedSave;
+
+  const waits = state.tail !== null;
+  const save = enqueue(state, async () => {
+    state.queuedSave = null;
+    try {
+      const saved = await persistAgent(agent, state);
+      if (saved) delete agent.persistenceError;
+      else agent.persistenceError = 'Échec de sauvegarde : cet agent n’existe plus en base.';
+      return saved;
+    } catch (err) {
+      agent.persistenceError =
+        'Échec de sauvegarde : cet historique pourrait être perdu au redémarrage.';
+      console.error(`Failed to save agent ${agent.id}:`, errorMessage(err));
+      return false;
+    }
+  });
+  if (waits) state.queuedSave = save;
+  return save;
+}
+
+/**
+ * Bring an in-memory agent up to date without writing it. Used before a run
+ * starts, where acting on another instance's outdated repo, runner node or
+ * security profile would matter. A read failure keeps the current copy: the
+ * conditional write still protects the row.
+ */
+export async function refreshAgent(agent: PersistableAgent): Promise<void> {
+  const state = syncStateOf(agent);
+  if (!getPool() || !state.base) return;
+  await enqueue(state, async () => {
+    const pool = getPool();
+    if (!pool || !state.base) return;
+    try {
+      const result = await pool.query<SyncRow>(`${SYNC_SELECT} WHERE id = $1 AND version <> $2`, [
+        agent.id,
+        state.base.version,
+      ]);
+      if (result.rows[0]) absorbRow(agent, state, result.rows[0]);
+    } catch (err) {
+      console.error(`Failed to refresh agent ${agent.id}:`, errorMessage(err));
+    }
+  });
 }
 
 export async function deleteAgentFromDb(id: string) {

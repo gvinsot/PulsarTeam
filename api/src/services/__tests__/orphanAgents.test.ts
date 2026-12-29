@@ -87,12 +87,15 @@ class FakeDb {
     };
     if (sql.includes('board_id')) projected.board_id = row.board_id;
     if (sql.includes('owner_id')) projected.owner_id = row.owner_id;
+    if (sql.includes('version')) projected.version = 1;
     return projected;
   }
 
   asPool(): Pool {
     const query = async (sql: string, params: unknown[] = []) => {
-      if (sql.includes('INSERT INTO agents')) {
+      // One writer only here, so the version never moves: concurrent writes are
+      // covered by agentConcurrentWrites.test.ts.
+      if (sql.includes('INSERT INTO agents') || sql.includes('UPDATE agents')) {
         const [id, data, ownerId, boardId] = params;
         if (typeof id !== 'string' || typeof data !== 'string') {
           throw new Error('fake db: unexpected saveAgent parameters');
@@ -109,7 +112,7 @@ class FakeDb {
           owner_id: typeof ownerId === 'string' ? ownerId : null,
           board_id: typeof boardId === 'string' ? boardId : null,
         });
-        return { rows: [], rowCount: 1 };
+        return { rows: [{ version: 1 }], rowCount: 1 };
       }
       if (sql.includes('FROM agents WHERE id = $1')) {
         const row = typeof params[0] === 'string' ? this.agents.get(params[0]) : undefined;

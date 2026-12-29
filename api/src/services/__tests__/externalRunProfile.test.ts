@@ -24,6 +24,7 @@ let runningThrows = false;
 
 mock.module('../database/agents.js', {
   namedExports: {
+    refreshAgent: async () => {},
     saveAgent: async (agent: any) => {
       saved.push(structuredClone(agent));
     },

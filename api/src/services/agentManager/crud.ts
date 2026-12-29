@@ -399,6 +399,19 @@ export const crudMethods = {
     return { error: null, reset };
   },
 
+  /** Drop all in-memory state for an agent. */
+  _forgetAgent(this: any, id: string): void {
+    this._taskQueues.delete(id);
+    this._chatLocks.delete(id);
+    const pendingTimer = this._updateTimers.get(id);
+    if (pendingTimer) clearTimeout(pendingTimer);
+    this._updateTimers.delete(id);
+    this._updatePending.delete(id);
+    this._conditionProcessing.delete(id);
+    this.abortControllers.delete(id);
+    this.agents.delete(id);
+  },
+
   async delete(this: any, id: string): Promise<boolean> {
     const agent = this.agents.get(id);
     if (!agent) return false;
@@ -413,16 +426,7 @@ export const crudMethods = {
         console.error(`Failed to disconnect MCP for agent ${id}:`, err.message);
       });
     }
-    // Clean up all in-memory state for this agent
-    this._taskQueues.delete(id);
-    this._chatLocks.delete(id);
-    const pendingTimer = this._updateTimers.get(id);
-    if (pendingTimer) clearTimeout(pendingTimer);
-    this._updateTimers.delete(id);
-    this._updatePending.delete(id);
-    this._conditionProcessing.delete(id);
-    this.abortControllers.delete(id);
-    this.agents.delete(id);
+    this._forgetAgent(id);
     await deleteAgentFromDb(id);
     this._emit('agent:deleted', { id, ownerId });
     return true;

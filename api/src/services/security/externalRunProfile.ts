@@ -33,7 +33,7 @@
 // Network confinement for CLI runners needs those fixed first; native agents
 // get the `run_command` filter below.
 
-import { saveAgent } from '../database/agents.js';
+import { refreshAgent, saveAgent } from '../database/agents.js';
 import { getTaskByActionRunningAgent } from '../database/tasks.js';
 import { isExternalTask } from '../../lib/taskTrust.js';
 import { isCliRunner } from '../runners.js';
@@ -164,6 +164,9 @@ export async function enterRunProfileForTask(
   agent: ProfileCarrier,
   task: { id: string; trustLevel?: string | null }
 ): Promise<void> {
+  // Another instance may have run this agent since: its profile and conversation
+  // decide whether the context has to be reset.
+  await refreshAgent(agent as Parameters<typeof refreshAgent>[0]);
   const wantExternal = isExternalTask(task);
   const current = agent.securityProfile || null;
   if (!wantExternal && !current) return;

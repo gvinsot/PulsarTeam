@@ -1,0 +1,334 @@
+/**
+ * Two API processes writing the same agent (docs/adr/0002-ecritures-concurrentes-agents.md).
+ *
+ * Runs on PGlite (Postgres compiled to WebAssembly, in process) with the real
+ * schema and migrations: the guarantee rests on a trigger and on conditional
+ * writes, which a fake `query()` would only restate.
+ *
+ * An "instance" is one set of in-memory agents, as `getAllAgents` returns them.
+ * `legacySave` is the statement of the API version before `agents.version`.
+ */
+import test, { before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+import type { Pool } from 'pg';
+import { setPool } from '../database/connection.js';
+import { ensureBaseSchema, type Queryable } from '../database/baseSchema.js';
+import { runSchemaMigrations } from '../database/migrations.js';
+import {
+  getAllAgents,
+  refreshAgent,
+  saveAgent,
+  setAgentSyncListener,
+  type Agent,
+  type AgentSyncEvent,
+} from '../database/agents.js';
+import { AgentManager } from '../agentManager/index.js';
+
+const db = new PGlite();
+let events: AgentSyncEvent[] = [];
+let id = '';
+
+const message = (content: string, minute = 0) => ({
+  role: 'user',
+  content,
+  timestamp: `2026-12-29T10:${String(minute).padStart(2, '0')}:00.000Z`,
+});
+const contents = (agent: Agent) =>
+  (agent.conversationHistory as { content: string }[]).map(m => m.content);
+
+async function instance(): Promise<Agent> {
+  const agent = (await getAllAgents()).find(a => a.id === id);
+  assert.ok(agent);
+  return agent;
+}
+
+async function stored() {
+  const { rows } = await db.query<{ data: Agent; version: number; owner_id: string | null }>(
+    'SELECT data, version, owner_id FROM agents WHERE id = $1',
+    [id]
+  );
+  return rows[0];
+}
+
+async function legacySave(agent: Agent) {
+  await db.query(
+    `INSERT INTO agents (id, data, owner_id, board_id, updated_at)
+     VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (id) DO UPDATE SET data = $2, owner_id = $3, board_id = $4, updated_at = NOW()`,
+    [agent.id, JSON.stringify(agent), agent.ownerId || null, agent.boardId || null]
+  );
+}
+
+before(async () => {
+  // PGlite's query() matches pg's for everything these modules use.
+  setPool(db as unknown as Pool);
+  await ensureBaseSchema(db as unknown as Queryable);
+  await runSchemaMigrations(db as unknown as Queryable);
+  await db.query(`SET application_name = 'pulsarteam-api-test'`);
+});
+
+after(async () => {
+  setAgentSyncListener(null);
+  setPool(null);
+  await db.close();
+});
+
+beforeEach(async () => {
+  events = [];
+  setAgentSyncListener(event => events.push(event));
+  id = randomUUID();
+  await saveAgent({
+    id,
+    name: 'Dev',
+    description: 'original',
+    instructions: 'original',
+    project: 'acme/one',
+    skills: ['a'],
+    credentials: { SHARED: 'old' },
+    conversationHistory: [message('hello')],
+    actionLogs: [],
+    runnerSessions: {},
+    projectContexts: {},
+    metrics: { totalMessages: 10, lastActiveAt: null },
+  } as Parameters<typeof saveAgent>[0]);
+});
+
+test('two instances editing different fields both keep their change', async () => {
+  const [one, two] = [await instance(), await instance()];
+  one.description = 'edited by one';
+  two.instructions = 'edited by two';
+  assert.equal(await saveAgent(one), true);
+  assert.equal(await saveAgent(two), true);
+
+  const { data } = await stored();
+  assert.equal(data.description, 'edited by one');
+  assert.equal(data.instructions, 'edited by two');
+  // The stale instance refreshed its own copy on the way.
+  assert.equal(two.description, 'edited by one');
+  assert.deepEqual(
+    events.flatMap(e => e.conflicts),
+    []
+  );
+});
+
+test('simultaneous saves from two instances are both kept', async () => {
+  const [one, two] = [await instance(), await instance()];
+  one.description = 'edited by one';
+  two.instructions = 'edited by two';
+  assert.deepEqual(await Promise.all([saveAgent(one), saveAgent(two)]), [true, true]);
+  const { data } = await stored();
+  assert.equal(data.description, 'edited by one');
+  assert.equal(data.instructions, 'edited by two');
+});
+
+test('same field: the last write wins and is reported without its value', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const [one, two] = [await instance(), await instance()];
+  one.credentials = { SHARED: 'secret-one', ONE: '1' };
+  two.credentials = { SHARED: 'secret-two', TWO: '2' };
+  await saveAgent(one);
+  await saveAgent(two);
+
+  assert.deepEqual((await stored()).data.credentials, { SHARED: 'secret-two', ONE: '1', TWO: '2' });
+  assert.deepEqual(events.at(-1)?.conflicts, ['credentials']);
+  const logged = warn.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+  assert.match(logged, /credentials/);
+  assert.doesNotMatch(logged, /secret/);
+});
+
+test('lists keep both additions and removals, counters add up', async () => {
+  const [one, two] = [await instance(), await instance()];
+  one.skills = ['a', 'b'];
+  one.conversationHistory?.push(message('from one', 1));
+  one.metrics = { totalMessages: 11, lastActiveAt: '2026-12-29T10:01:00Z' };
+  two.skills = [];
+  const own = message('from two', 2);
+  two.conversationHistory?.push(own);
+  two.metrics = { totalMessages: 13, lastActiveAt: null };
+  await saveAgent(one);
+  await saveAgent(two);
+
+  const { data } = await stored();
+  assert.deepEqual(data.skills, ['b']);
+  assert.deepEqual(contents(data).sort(), ['from one', 'from two', 'hello']);
+  assert.deepEqual(data.metrics, { totalMessages: 14, lastActiveAt: '2026-12-29T10:01:00Z' });
+  assert.ok(
+    two.conversationHistory?.includes(own),
+    'entries held by running code stay the same object'
+  );
+});
+
+test('a compaction elsewhere keeps the message added here, after the summary', async () => {
+  const one = await instance();
+  one.conversationHistory?.push(message('recent', 1));
+  await saveAgent(one);
+  const two = await instance();
+  one.conversationHistory = [message('summary'), ...(one.conversationHistory ?? []).slice(1)];
+  two.conversationHistory?.push(message('new', 2));
+  await saveAgent(one);
+  await saveAgent(two);
+  assert.deepEqual(contents((await stored()).data), ['summary', 'recent', 'new']);
+});
+
+test('a repo switch elsewhere parks the message added here with its repo', async () => {
+  const [one, two] = [await instance(), await instance()];
+  one.project = 'acme/two';
+  one.projectContexts = { 'acme/one': { conversationHistory: one.conversationHistory } };
+  one.conversationHistory = [message('about two', 1)];
+  two.conversationHistory?.push(message('about one', 2));
+  await saveAgent(one);
+  await saveAgent(two);
+
+  const { data } = await stored();
+  assert.equal(data.project, 'acme/two');
+  assert.deepEqual(contents(data), ['about two']);
+  const parked = (data.projectContexts as Record<string, Agent>)['acme/one'];
+  assert.deepEqual(contents(parked), ['hello', 'about one']);
+});
+
+test('an external run and a normal conversation are never mixed', async () => {
+  const [one, two] = [await instance(), await instance()];
+  one.securityProfile = { mode: 'external', taskId: 't1' };
+  one.conversationHistory = [message('untrusted', 1)];
+  two.conversationHistory?.push(message('private', 2));
+  await saveAgent(one);
+  await saveAgent(two);
+  assert.deepEqual(contents((await stored()).data), ['untrusted']);
+  assert.deepEqual(contents(two), ['untrusted']);
+  assert.ok(two.securityProfile, 'the restrictions come with the conversation');
+  assert.deepEqual(events.at(-1)?.conflicts, ['conversationHistory']);
+});
+
+test('saves of one instance never conflict with each other', async () => {
+  const agent = await instance();
+  const { version } = await stored();
+  const saves = ['1', '2', '3', '4'].map(value => {
+    agent.description = value;
+    return saveAgent(agent);
+  });
+  assert.deepEqual(await Promise.all(saves), [true, true, true, true]);
+  assert.equal((await stored()).data.description, '4');
+  assert.equal((await stored()).version, version + 2, 'waiting saves are written once');
+  assert.deepEqual(events, []);
+});
+
+test('a write from the previous API version is detected and its edit kept', async () => {
+  const [old, current] = [await instance(), await instance()];
+  const { version } = await stored();
+  old.description = 'edited by the old version';
+  await legacySave(old);
+  assert.equal((await stored()).version, version + 1);
+
+  current.instructions = 'edited by the new version';
+  await saveAgent(current);
+  const { data } = await stored();
+  assert.equal(data.description, 'edited by the old version');
+  assert.equal(data.instructions, 'edited by the new version');
+  assert.equal(events.at(-1)?.unversionedWrite, true);
+  assert.deepEqual(events.at(-1)?.overwritten, []);
+});
+
+test('the previous API version cannot revert a field it did not change', async () => {
+  const owner = randomUUID();
+  await db.query(`INSERT INTO users (id, username, password) VALUES ($1::uuid, $1::text, 'x')`, [
+    owner,
+  ]);
+  const [old, current] = [await instance(), await instance()];
+  current.instructions = 'new';
+  current.ownerId = owner;
+  current.conversationHistory?.push(message('new', 1));
+  await saveAgent(current);
+
+  // Its copy still has everything as it was. Two writes: the second must not
+  // mistake the restored values for its own.
+  old.description = 'old one';
+  await legacySave(old);
+  old.description = 'old two';
+  await legacySave(old);
+
+  const row = await stored();
+  assert.equal(row.data.description, 'old two');
+  assert.equal(row.data.instructions, 'new');
+  assert.equal(row.data.ownerId, owner);
+  assert.equal(row.owner_id, owner);
+  assert.deepEqual(contents(row.data), ['hello', 'new']);
+});
+
+test('a value replaced by the previous API version is reported, list entries recovered', async () => {
+  const [old, current] = [await instance(), await instance()];
+  current.instructions = 'new';
+  current.conversationHistory?.push(message('from new', 1));
+  await saveAgent(current);
+  old.instructions = 'old';
+  old.conversationHistory?.push(message('from old', 2));
+  await legacySave(old);
+
+  await refreshAgent(current);
+  assert.equal(current.instructions, 'old');
+  assert.deepEqual(contents(current).sort(), ['from new', 'from old', 'hello']);
+  assert.deepEqual([...(events.at(-1)?.overwritten ?? [])].sort(), [
+    'conversationHistory',
+    'instructions',
+  ]);
+});
+
+test('a manual SQL update is taken literally and detected', async () => {
+  const agent = await instance();
+  agent.description = 'edited';
+  await saveAgent(agent);
+  await db.query(`SET application_name = 'psql'`);
+  await db.query(
+    `UPDATE agents SET data = jsonb_set(data, '{description}', '"original"') WHERE id = $1`,
+    [id]
+  );
+  await db.query(`SET application_name = 'pulsarteam-api-test'`);
+  await refreshAgent(agent);
+  assert.equal(agent.description, 'original');
+});
+
+test('an owner deleted elsewhere is cleared instead of blocking every save', async () => {
+  const owner = randomUUID();
+  await db.query(`INSERT INTO users (id, username, password) VALUES ($1::uuid, $1::text, 'x')`, [
+    owner,
+  ]);
+  const agent = await instance();
+  agent.ownerId = owner;
+  await saveAgent(agent);
+  await db.query('DELETE FROM users WHERE id = $1', [owner]);
+  agent.description = 'edited';
+  assert.equal(await saveAgent(agent), true);
+  assert.equal(agent.ownerId, null);
+  assert.equal((await stored()).data.description, 'edited');
+});
+
+test('a late save does not bring a deleted agent back', async () => {
+  const agent = await instance();
+  await db.query('DELETE FROM agents WHERE id = $1', [id]);
+  assert.equal(await saveAgent(agent), false);
+  assert.equal(await stored(), undefined);
+  assert.equal(events.at(-1)?.deleted, true);
+});
+
+test('AgentManager records conflicts in the action log and drops deleted agents', async () => {
+  const emitted: string[] = [];
+  const io = { to: () => io, emit: (event: string) => emitted.push(event) };
+  const manager = new AgentManager(io, null, null, null);
+  await manager.loadFromDatabase();
+  const held = manager.agents.get(id);
+  assert.ok(held);
+
+  const other = await instance();
+  other.description = 'elsewhere';
+  await saveAgent(other);
+  held.description = 'here';
+  await saveAgent(held);
+  const { data } = await stored();
+  assert.equal(data.description, 'here');
+  assert.match(JSON.stringify(data.actionLogs), /Changed in two API instances.*description/);
+
+  await db.query('DELETE FROM agents WHERE id = $1', [id]);
+  await saveAgent(held);
+  assert.equal(manager.agents.has(id), false);
+});

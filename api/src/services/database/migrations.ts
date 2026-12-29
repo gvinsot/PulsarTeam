@@ -525,6 +525,81 @@ const MIGRATIONS: Migration[] = [
   sqlMigration('202612270001_task_dependencies', 'Dependencies between tasks of a board', [
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS dependencies JSONB NOT NULL DEFAULT '[]'::jsonb",
   ]),
+  // Optimistic concurrency on agents (docs/adr/0002-ecritures-concurrentes-agents.md).
+  // A writer that knows `version` changes it. One that does not (the previous API
+  // version, still running during the rollout) rewrites `data` whole from its own
+  // memory: `unversioned_data` is the last such copy, so a field equal to it was
+  // not touched by that writer and must not revert a newer value. The merge is
+  // limited to the API's own sessions: a manual UPDATE is taken literally.
+  sqlMigration('202612290001_agent_versions', 'versioned agent writes', [
+    'ALTER TABLE agents ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE agents ADD COLUMN IF NOT EXISTS unversioned_data JSONB',
+    'ALTER TABLE agents ADD COLUMN IF NOT EXISTS unversioned_version INTEGER',
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS unversioned_conflicts TEXT[] NOT NULL DEFAULT '{}'",
+    `CREATE OR REPLACE FUNCTION track_agent_version() RETURNS trigger LANGUAGE plpgsql AS $$
+     DECLARE
+       context_fields CONSTANT TEXT[] := ARRAY['project', 'projectChangedAt', 'securityProfile',
+         'conversationHistory', 'runnerSessions', 'loadedSkills', '_compactionArmed'];
+       runtime_fields CONSTANT TEXT[] := ARRAY['status', 'currentTask', 'currentThinking', 'updatedAt'];
+       written JSONB := NEW.data;
+       known JSONB;
+       merged JSONB;
+       field TEXT;
+       context_written BOOLEAN;
+       replaced TEXT[] := '{}';
+     BEGIN
+       IF NEW.version IS DISTINCT FROM OLD.version THEN
+         NEW.version := OLD.version + 1;
+         NEW.unversioned_data := COALESCE(OLD.unversioned_data, OLD.data);
+         RETURN NEW;
+       END IF;
+
+       NEW.version := OLD.version + 1;
+       NEW.unversioned_version := NEW.version;
+       IF OLD.unversioned_version IS DISTINCT FROM OLD.version THEN
+         NEW.unversioned_conflicts := '{}';
+       END IF;
+       IF written = OLD.data OR current_setting('application_name') NOT LIKE 'pulsarteam-api%' THEN
+         RETURN NEW;
+       END IF;
+
+       known := COALESCE(OLD.unversioned_data, OLD.data);
+       NEW.unversioned_data := written;
+       IF known = OLD.data THEN
+         RETURN NEW;
+       END IF;
+
+       merged := written;
+       -- The conversation, its repo and its security profile are never mixed.
+       -- JSON null and absent are the same: loading an agent turns one into the other.
+       SELECT bool_or(NULLIF(written->f, 'null') IS DISTINCT FROM NULLIF(known->f, 'null')) INTO context_written
+         FROM unnest(context_fields) AS f;
+       FOR field IN SELECT jsonb_object_keys(OLD.data || written) LOOP
+         IF NULLIF(written->field, 'null') IS NOT DISTINCT FROM NULLIF(OLD.data->field, 'null') THEN
+           CONTINUE;
+         END IF;
+         IF (field = ANY(context_fields) AND NOT context_written)
+            OR (field <> ALL(context_fields)
+                AND NULLIF(written->field, 'null') IS NOT DISTINCT FROM NULLIF(known->field, 'null')) THEN
+           merged := merged - field;
+           IF OLD.data ? field THEN
+             merged := merged || jsonb_build_object(field, OLD.data->field);
+           END IF;
+           IF field = 'ownerId' THEN NEW.owner_id := OLD.owner_id; END IF;
+           IF field = 'boardId' THEN NEW.board_id := OLD.board_id; END IF;
+         ELSIF NULLIF(OLD.data->field, 'null') IS DISTINCT FROM NULLIF(known->field, 'null')
+               AND field <> ALL(runtime_fields) AND left(field, 1) <> '_' THEN
+           replaced := replaced || field;
+         END IF;
+       END LOOP;
+       NEW.data := merged;
+       NEW.unversioned_conflicts := ARRAY(
+         SELECT DISTINCT unnest(NEW.unversioned_conflicts || replaced));
+       RETURN NEW;
+     END; $$`,
+    'DROP TRIGGER IF EXISTS track_agent_version ON agents',
+    'CREATE TRIGGER track_agent_version BEFORE UPDATE ON agents FOR EACH ROW EXECUTE FUNCTION track_agent_version()',
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */
