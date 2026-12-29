@@ -1,3 +1,4 @@
+import type { AgentManager } from './index.js';
 // ─── Parsing helpers ─────────────────────────────────────────────────────────
 import { getAccessibleBoardRepos, getReposForBoards } from '../database.js';
 
@@ -13,7 +14,10 @@ export const parsingMethods = {
    * (lib/agentScope.ts getAgentBoardScope); `null` means "no scope to apply"
    * and is reserved for a human admin session (the voice console).
    */
-  async _listAvailableProjects(this: any, boardIds: ReadonlySet<string> | null): Promise<string[]> {
+  async _listAvailableProjects(
+    this: AgentManager,
+    boardIds: ReadonlySet<string> | null
+  ): Promise<string[]> {
     try {
       const repos = boardIds
         ? await getReposForBoards([...boardIds])

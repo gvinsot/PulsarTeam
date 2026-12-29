@@ -6,6 +6,7 @@
 // native list_boards / list_tasks / list_projects tools, and the project list
 // injected into a leader's prompt.
 
+import { asManager } from './helpers/fakeManager.js';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -160,7 +161,7 @@ test('list_projects lists the tenant repos and never the instance-wide set', asy
 
 test('_listAvailableProjects(null) stays unscoped for a human admin session', async () => {
   accessibleBoardReposCalls = 0;
-  const projects = await mgr._listAvailableProjects(null);
+  const projects = await asManager(mgr)._listAvailableProjects(null);
   assert.deepEqual(projects, ['acme/alpha', 'acme/prolipsy']);
   assert.equal(accessibleBoardReposCalls, 1);
 });

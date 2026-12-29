@@ -1,13 +1,12 @@
+import type { AgentManager } from './index.js';
 // ─── Agent Getters: read-only lookups ────────────────────────────────────────
 
 import { canSeeAgent } from '../../lib/agentAccess.js';
 
 /** @this {import('./index.js').AgentManager} */
 export const gettersMethods = {
-  getAll(this: any, projection = null): any[] {
-    return Array.from(this.agents.values()).map((a: any) =>
-      this._projectSanitizedAgent(a, projection)
-    );
+  getAll(this: AgentManager, projection = null): any[] {
+    return Array.from(this.agents.values()).map(a => this._projectSanitizedAgent(a, projection));
   },
 
   /**
@@ -17,13 +16,13 @@ export const gettersMethods = {
    * @param userBoardIds - Set of board IDs the user has access to
    */
   getAllForUser(
-    this: any,
+    this: AgentManager,
     userId: string,
     role: string | null | undefined,
     userBoardIds?: Set<string>,
     projection = null
   ): any[] {
-    return this._agentsForUser(userId, role, userBoardIds).map((a: any) =>
+    return this._agentsForUser(userId, role, userBoardIds).map(a =>
       this._projectSanitizedAgent(a, projection)
     );
   },
@@ -45,23 +44,23 @@ export const gettersMethods = {
    *   (routes/lib/agentStatusHandlers.ts) are the callers that omit it.
    */
   _agentsForUser(
-    this: any,
+    this: AgentManager,
     userId: string,
     role: string | null | undefined,
     userBoardIds?: Set<string>
   ): any[] {
-    return Array.from(this.agents.values()).filter((a: any) =>
+    return Array.from(this.agents.values()).filter(a =>
       canSeeAgent(a, { userId, role }, userBoardIds)
     );
   },
 
-  getById(this: any, id: string, projection = null): any {
+  getById(this: AgentManager, id: string, projection = null): any {
     const agent = this.agents.get(id);
     if (!agent) return null;
     return this._projectSanitizedAgent(agent, projection);
   },
 
-  getLastMessages(this: any, agentId: string, limit: number = 1): any {
+  getLastMessages(this: AgentManager, agentId: string, limit: number = 1): any {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
 
@@ -70,7 +69,7 @@ export const gettersMethods = {
     const history = Array.isArray(agent.conversationHistory) ? agent.conversationHistory : [];
     const startIndex = Math.max(0, history.length - safeLimit);
 
-    const messages = history.slice(-safeLimit).map((m: any, idx: number) => ({
+    const messages = history.slice(-safeLimit).map((m, idx) => ({
       index: startIndex + idx,
       role: m.role,
       content: m.content,
@@ -90,12 +89,12 @@ export const gettersMethods = {
     };
   },
 
-  getLastMessagesByName(this: any, agentName: string, limit: number = 1): any {
+  getLastMessagesByName(this: AgentManager, agentName: string, limit: number = 1): any {
     if (!agentName) return null;
     const target = Array.from(this.agents.values()).find(
-      (a: any) => (a.name || '').toLowerCase() === String(agentName).toLowerCase()
+      a => (a.name || '').toLowerCase() === String(agentName).toLowerCase()
     );
     if (!target) return null;
-    return this.getLastMessages((target as any).id, limit);
+    return this.getLastMessages(target.id, limit);
   },
 };
