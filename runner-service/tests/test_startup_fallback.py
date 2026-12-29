@@ -12,7 +12,7 @@ from _cli_matrix import CLIS
 import fallback_llm_resolver as fallback
 import pty_session
 from backends import claude_interactive
-from startup_prompts import startup_dialog
+from startup_prompts import is_sensitive, startup_dialog
 
 QUESTION = "Use existing settings? [Y/n]"
 
@@ -114,6 +114,25 @@ SENSITIVE += [
         "123456", "123 456", "123-456", "12\n3456", "│ 123 │\n│ 456 │", "Received 12345678",
     )
 ]
+# Any request for typed input, whatever the field, and any layout of an unlabelled number.
+SENSITIVE += [
+    f"{text}{end}"
+    for end in ("\nPress Enter to continue", "? [y/n]")
+    for text in (
+        *(f"{verb} {field}: private-value"
+          for verb in ("Enter", "Type", "Input", "Provide", "Insert", "Submit", "Supply",
+                       "Specify", "Fill in", "Please enter", "Press Enter, type", "En\nter")
+          for field in ("value", "name", "a value", "an email", "account", "it below")),
+        "Entervalue private-value", "Press Enter value private-value",
+        "Enter your choice: private-value", "Enter your choice private-value",
+        "Enter continue-value", "Enter to continue: private-value", "Press Enter to continue private-value",
+        "Press Enter to continue\nprivate-value", "ＥＮＴＥＲ value: abcdefgh",
+        *(f"{'123456'[:i]}{cut}{'123456'[i:]}" for i in range(1, 6)
+          for cut in (".", "_", "-", ",", "/", "·", " . ", "\u200b", "\u00ad", "\t", "\n", " │\n│ ")),
+        "1.2.3.4.5.6", "1 2 3 4 5 6", "12.34.56", "1.2.3456", "12-34-56", "１２３４５６", "١٢٣٤٥٦",
+        "1. 23456", "12345\n6.", "2026-12-291", "127.0.0.1.123456", "v1.2.3-456789",
+    )
+]
 # An exception only holds before something known to be harmless.
 SENSITIVE += [
     text
@@ -180,11 +199,25 @@ def test_known_incomplete_and_sensitive_screens_are_not_delegated(screen):
     "Use the arrow keys to navigate, then press Enter to select\n› Simple\n  Full",
     "Enter your choice\n1. Simple\n2. Full",
     "Released 2026-12-29 on port 3000, then press Enter to continue",
+    "Enter your choice [1-2]:\n1. Simple\n2. Full",
+    "Select a provider\n› 1. Local\n  2. Enterprise\nEnter to confirm · Esc to cancel",
+    "Select a project type\n› 1. TypeScript\n  2. Python\n↑/↓ to move, Enter to select",
+    "Listening on http://127.0.0.1:3000 with Codex 0.157.1000. Press Enter to continue",
+    "Server on port 12345\nSelect layout\n1. Simple\n2. Full",
     "Setup: installing the app in /workspace. Press Enter to continue",
     "Root privileges are not provided.\nNeed help?\nInstall the docs. Press Enter to continue",
 ])
 def test_ordinary_screens_mentioning_code_are_still_delegated(screen):
     assert startup_dialog(screen) is not None
+
+
+def test_padded_screens_are_checked_quickly():
+    """The check runs on the event loop: no pattern may backtrack over the layout."""
+    started = time.monotonic()
+    for text in ("enter your choice", "press enter to", "1m tokens", "claude", "arrow keys to", "1."):
+        assert startup_dialog((text + " " * 500) * 7) is None
+        is_sensitive((text + " " * 500) * 7)
+    assert time.monotonic() - started < 1
 
 
 @pytest.fixture

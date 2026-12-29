@@ -14,6 +14,7 @@ the BACKEND singleton (and raises on unknown RUNNER_TYPE) at package import.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 
@@ -254,12 +255,23 @@ _SENSITIVE_LABEL = re.compile(
     r"(?:recovery|seed|backup)phrase|pin|otp|"
     r"verif|authenticat|authorization|bearer|activation|confirmationnumber|"
     # A request to type something is not a confirmation: no answer of ours can be right,
-    # and what is already typed may be a credential, whatever its name.
-    r"paste|(?:enter|type|input|provide)(?:in)?(?:your|the|this)"
-    r"(?!choice|selection|option|numberof)"
+    # and what is already typed may be a credential, whatever its name. The verb is enough;
+    # "Press Enter to continue" and the like are excluded below.
+    r"enter|type|input|provide|paste|insert|submit|supply|specify|fillin"
 )
-# A one-time code needs no label at all. Searched with the layout removed.
-_LONG_NUMBER = re.compile(r"\d{6}|(?<!\d)\d{3}-\d{3}(?!\d)")
+# A one-time code needs no label at all: six digits are sensitive whatever separates them,
+# except in these forms.
+_HARMLESS_NUMBER = re.compile(
+    r"""
+    (?:\bv|\bversion\s+|\b(?:claude\s?code|opencode|codex|cli)\s+v?)
+      \d{1,3}\.\d{1,3}\.\d{1,5}(?![\w-]|\.\d)
+    | (?<![\w.-])20\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?![\w-]|\.\d)
+    | (?<![\w.-])(?:127\.0\.0\.1|0\.0\.0\.0)(?::\d{2,5})?(?![\w-]|\.\d)
+    # The number of a menu option.
+    | ^[^\w\n]*\d[.)][ \t]+(?=[^\W\d])
+    """,
+    re.I | re.X | re.M,
+)
 # The only exceptions, matched on the screen as displayed so that each one is made of
 # whole words. When in doubt leave a use out: the cost is one manual answer, while a
 # wrong exception sends a credential to the provider. List what may follow a use, never
@@ -285,10 +297,17 @@ _HARMLESS_USE = re.compile(
     | \bcode\.(?:claude|visualstudio)\.com(?=/|\s|$)
     # Model sizes.
     | \b\d+(?:\.\d+)?[km]~tokens(?=~(?:END))
-    # Keys to press.
+    # Keys to press, and menus.
+    | \b(?:press|hit)~enter(?=~(?:END|(?:to~)?(?:CONFIRM)~(?:END)))
+    | \benter~(?:to~)?(?:CONFIRM)(?=~(?:END))
+    | \benter~(?:your~(?:choice|selection|option)|the~number~of~your~(?:choice|selection))
+      (?=(?:~[\[(]1-\d[\])])?(?:~:)?~(?:$|[❯›▶]|\d[.)]\s))
+    | \b(?:project|account|session|plan)~type(?=~(?:END))
     | \b(?:press|hit)~any~key(?=~(?:$|to~(?:continue|start|exit|close|skip)(?![\w-])))
     | \barrow~keys?(?=~(?:$|to~(?:choose|select|navigate|move|change|pick)(?![\w-])))
-    """.replace("END", r"$|[.,;!?)❯›▶]|\d[.)]\s").replace("~", _LAYOUT + "*"),
+    """.replace("END", r"$|[.,;!?)❯›▶·•↑↓]|\d[.)]\s")
+    .replace("CONFIRM", "confirm|continue|select|proceed|start|accept|close|exit|skip")
+    .replace("~", _LAYOUT + "*"),
     re.I | re.X,
 )
 # "Your code editor", "Enter Claude Code": what follows may well be a credential.
@@ -296,7 +315,7 @@ _ASKS_FOR = re.compile(r"(?:your|new|enter|paste|type|copy|input|provide|the)$",
 # Short enough to appear inside or across ordinary words, which are excluded below. Any
 # other occurrence counts, wherever the terminal cuts it ("YourP INis…").
 _HARMLESS_WORD = re.compile(
-    r"\b(?:then|typing|mapping|skipping|shipping|stopping|dropping|wrapping|helping|keeping|"
+    r"\b(?:then|enterprise|center|typescript|providers?|provided|typing|mapping|skipping|shipping|stopping|dropping|wrapping|helping|keeping|"
     r"developing|grouping|scraping|escaping|spinners?|spinning|pinned|opinions?|alpine)\b",
     re.I,
 )
@@ -321,8 +340,8 @@ def _drop_harmless(match: re.Match) -> str:
 def is_sensitive(text: str) -> bool:
     """Whether the text may ask for or show a credential, however it is laid out.
     Such a screen goes to the user, never to a model."""
-    text = text.replace("\0", "")
-    if _LONG_NUMBER.search(re.sub(_LAYOUT + "+", "", text)):
+    text = unicodedata.normalize("NFKC", text).replace("\0", "")
+    if re.search(r"\d{6}", re.sub(r"[\W_]+", "", _HARMLESS_NUMBER.sub("x", text))):
         return True
     text = _HARMLESS_USE.sub(_drop_harmless, text)
     text = _HARMLESS_GAP.sub("\\g<0>\0", _HARMLESS_WORD.sub("\0", text))
