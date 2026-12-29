@@ -66,6 +66,17 @@ Elle continue d’écrire sans connaître `version`. Un trigger la reconnaît à
 
 La migration `202612290002_agent_context` remplace la fonction du trigger. Elle applique les mêmes règles de choix du dépôt, de la date, du profil et de la conversation aux écritures sans version. Une modification de l’historique ou du dépôt par une ancienne instance ne peut donc pas, à elle seule, lever un confinement concurrent.
 
+### Signaler un conflit antérieur au démarrage
+
+Une instance qui démarre après l’écriture d’une ancienne version charge directement le résultat : elle n’a rien à fusionner et ne verrait donc pas le conflit. La migration `202612290004_agent_conflict_reports` ajoute `unversioned_reported`, la dernière écriture sans version dont les conflits ont été signalés.
+
+- `getAllAgents` lit les conflits non signalés. `loadFromDatabase` les signale au démarrage. À défaut, la première sauvegarde ou relecture de l’agent s’en charge. Une simple consultation (`GET /agents/orphans`) ne signale et n’acquitte rien.
+- `saveAgent` acquitte le conflit dans la même écriture que l’entrée du journal d’actions. Si l’instance s’arrête avant, la suivante le signale de nouveau : un doublon est possible, pas un oubli.
+- `unversioned_conflicts` n’est pas vidé à l’acquittement, car les instances déjà démarrées en ont besoin pour leur propre fusion.
+- Un second trigger (`track_agent_version_unreported`) garde les noms non signalés quand une nouvelle écriture sans version suit une requête SQL ou une instance qui ne connaît pas encore l’acquittement.
+
+Les conflits déjà présents en base lors de la migration sont signalés une fois. Une écriture sans version et sans conflit n’est pas signalée au démarrage : la copie chargée la contient déjà.
+
 ### Reconnaître une valeur ancienne
 
 La migration `202612290003_agent_writers` remplace la copie de référence unique (`unversioned_data`). Avec une seule copie, une ancienne instance C était comparée à ce qu’une autre ancienne instance B venait d’écrire. Les valeurs anciennes de C passaient alors pour des modifications et effaçaient celles de B sans signalement.
@@ -94,5 +105,5 @@ Toute nouvelle requête SQL qui modifie `agents` doit contenir `version = versio
 
 ## Reste à faire
 
-- Une fois la production et la QA à jour, supprimer par migration `agent_writer_copies`, `agent_past_values`, `unversioned_version`, `unversioned_conflicts` et la partie correspondante du trigger.
+- Une fois la production et la QA à jour, supprimer par migration `agent_writer_copies`, `agent_past_values`, `unversioned_version`, `unversioned_conflicts`, `unversioned_reported`, le trigger `track_agent_version_unreported` et la partie correspondante de `track_agent_version`.
 - Avant plusieurs réplicas permanents : partager les verrous de chat, les streams et les signaux de tâches. Diffuser aussi les changements d’agents (par exemple avec `LISTEN/NOTIFY`), y compris les agents créés ailleurs, qui ne sont chargés qu’au démarrage.

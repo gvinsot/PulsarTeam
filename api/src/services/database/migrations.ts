@@ -885,6 +885,26 @@ const MIGRATIONS: Migration[] = [
      END; $$`,
     'ALTER TABLE agents DROP COLUMN unversioned_data',
   ]),
+  // A process that loads a row after a version-unaware write has nothing to merge,
+  // so it must learn from the row itself that a conflict is still unreported.
+  // `unversioned_reported` is the last `unversioned_version` whose conflicts an
+  // instance reported. `version` cannot tell: plain SQL and instances older than
+  // this column bump it without reporting. NULL on existing rows: their conflicts are reported once more.
+  sqlMigration('202612290004_agent_conflict_reports', 'track reported legacy conflicts', [
+    'ALTER TABLE agents ADD COLUMN IF NOT EXISTS unversioned_reported INTEGER',
+    // track_agent_version() starts a new list after a version-aware write. Keep
+    // the names nobody reported. Runs after it: triggers fire in name order.
+    `CREATE FUNCTION keep_unreported_agent_conflicts() RETURNS trigger LANGUAGE plpgsql AS $$
+     BEGIN
+       NEW.unversioned_conflicts := ARRAY(
+         SELECT DISTINCT unnest(OLD.unversioned_conflicts || NEW.unversioned_conflicts));
+       RETURN NEW;
+     END; $$`,
+    `CREATE TRIGGER track_agent_version_unreported BEFORE UPDATE ON agents FOR EACH ROW
+       WHEN (NEW.unversioned_version IS DISTINCT FROM OLD.unversioned_version
+         AND OLD.unversioned_version > COALESCE(OLD.unversioned_reported, 0))
+       EXECUTE FUNCTION keep_unreported_agent_conflicts()`,
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

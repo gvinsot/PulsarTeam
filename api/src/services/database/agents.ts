@@ -71,6 +71,8 @@ interface AgentRow {
   board_id?: string | null;
   owner_id?: string | null;
   version?: number;
+  /** Conflicts of version-unaware writes that no instance has reported yet. */
+  unreported_conflicts?: string[] | null;
 }
 
 /**
@@ -113,13 +115,18 @@ export async function getAllAgents(): Promise<Agent[]> {
 
   try {
     const result = await pool.query<AgentRow>(
-      'SELECT data, board_id, owner_id, version FROM agents ORDER BY created_at'
+      `SELECT data, board_id, owner_id, version,
+              CASE WHEN unversioned_version > COALESCE(unversioned_reported, 0)
+                THEN unversioned_conflicts END AS unreported_conflicts
+         FROM agents ORDER BY created_at`
     );
     return result.rows.map(row => {
       const agent = rowToAgent(row);
       // AgentManager keeps these objects and saves them back.
       if (row.version !== undefined) {
-        syncStateOf(agent).base = { version: row.version, json: JSON.stringify(agent) };
+        const state = syncStateOf(agent);
+        state.base = { version: row.version, json: JSON.stringify(agent) };
+        state.unreported = row.unreported_conflicts ?? [];
       }
       return agent;
     });
@@ -182,7 +189,7 @@ export function serializeAgentData(agent: PersistableAgent): string {
 // database, and two instances overlap during a deployment). A write is therefore
 // conditional on the `version` this process last saw. When another writer got
 // there first, the row is re-read, merged into the in-memory agent
-// (agentMerge.ts) and the write is retried. A trigger (latest: migration 202612290003)
+// (agentMerge.ts) and the write is retried. A trigger (migrations 202612290003 and 0004)
 // bumps `version` for writers that do not know about it. Any new SQL that
 // updates `agents` must set `version = version + 1`.
 // Decision record: docs/adr/0002-ecritures-concurrentes-agents.md.
@@ -218,6 +225,8 @@ interface SyncState {
   tail: Promise<unknown> | null;
   /** A save that has not started yet: it will include any later change. */
   queuedSave: Promise<boolean | undefined> | null;
+  /** Conflicts found in the row when it was loaded, still to be reported. */
+  unreported: string[];
 }
 
 const syncStates = new WeakMap<object, SyncState>();
@@ -225,7 +234,7 @@ const syncStates = new WeakMap<object, SyncState>();
 function syncStateOf(agent: object): SyncState {
   let state = syncStates.get(agent);
   if (!state) {
-    state = { base: null, tail: null, queuedSave: null };
+    state = { base: null, tail: null, queuedSave: null, unreported: [] };
     syncStates.set(agent, state);
   }
   return state;
@@ -279,6 +288,27 @@ function notify(event: AgentSyncEvent) {
   }
 }
 
+/**
+ * Report the conflicts an older API version left in the row before this process
+ * loaded it. There is nothing to merge: the loaded copy already is the row.
+ * Not done by `getAllAgents`, which also serves plain listings. A save or a
+ * refresh does it when the owner of the agent has not.
+ */
+export function reportLoadedConflicts(agent: PersistableAgent) {
+  const state = syncStateOf(agent);
+  if (state.unreported.length === 0) return;
+  const overwritten = state.unreported;
+  state.unreported = [];
+  notify({
+    agent,
+    refreshed: [],
+    conflicts: [],
+    unversionedWrite: true,
+    overwritten,
+    deleted: false,
+  });
+}
+
 /** Merge a newer row into the in-memory agent. Synchronous on purpose: no
  * change made by this process can slip in between the comparison and the merge. */
 function absorbRow(agent: PersistableAgent, state: SyncState, row: SyncRow) {
@@ -318,13 +348,17 @@ const MAX_SAVE_ATTEMPTS = 8;
 async function persistAgent(agent: PersistableAgent, state: SyncState): Promise<boolean> {
   const pool = getPool();
   if (!pool) return false;
+  reportLoadedConflicts(agent);
   for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt++) {
     const json = serializeAgentData(agent);
     const values = [agent.id, json, agent.ownerId || null, agent.boardId || null];
+    // Any conflict known at `base.version` has been reported by now, and the
+    // report (AgentManager's action log) is part of this write: acknowledge it.
     const written = state.base
       ? await pool.query<{ version: number }>(
           `UPDATE agents
-              SET data = $2, owner_id = $3, board_id = $4, updated_at = NOW(), version = version + 1
+              SET data = $2, owner_id = $3, board_id = $4, updated_at = NOW(), version = version + 1,
+                  unversioned_reported = unversioned_version
             WHERE id = $1 AND version = $5
             RETURNING version`,
           [...values, state.base.version]
@@ -402,6 +436,7 @@ export async function refreshAgent(agent: PersistableAgent): Promise<void> {
   await enqueue(state, async () => {
     const pool = getPool();
     if (!pool || !state.base) return;
+    reportLoadedConflicts(agent);
     try {
       const result = await pool.query<SyncRow>(`${SYNC_SELECT} WHERE id = $1 AND version <> $2`, [
         agent.id,

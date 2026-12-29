@@ -553,6 +553,8 @@ test('rows written before writers were told apart stay protected after the upgra
   const upgrade = schemaMigrationsForTest.findIndex(m => m.id === '202612290003_agent_writers');
   await ensureBaseSchema(queryable);
   await runMigrations(queryable, schemaMigrationsForTest.slice(0, upgrade));
+  // Added by a later migration; the current code reads it.
+  await fresh.query('ALTER TABLE agents ADD COLUMN unversioned_reported INTEGER');
   await fresh.query(`SET application_name = 'pulsarteam-api-test'`);
   setPool(fresh as unknown as Pool);
   try {
@@ -582,6 +584,91 @@ test('rows written before writers were told apart stay protected after the upgra
     setPool(db as unknown as Pool);
     await fresh.close();
   }
+});
+
+/** The current API writes `instructions`, then an old instance replaces it. */
+async function legacyConflict() {
+  const [old, current] = [await instance(), await instance()];
+  current.instructions = 'secret from current';
+  await saveAgent(current);
+  old.instructions = 'secret from legacy';
+  await legacySave(old);
+  events = [];
+  return { old, current };
+}
+const reported = () => events.map(e => [e.unversionedWrite, e.overwritten]);
+
+for (const first of ['save', 'refresh'] as const) {
+  test(`an instance started after a legacy conflict reports it once (${first} first)`, async t => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    await legacyConflict();
+    const restarted = await instance();
+    if (first === 'refresh') await refreshAgent(restarted);
+    restarted.role = 'edited after restart';
+    assert.equal(await saveAgent(restarted), true);
+    await refreshAgent(restarted);
+    assert.deepEqual(reported(), [[true, ['instructions']]]);
+    const logged = warn.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+    assert.match(logged, /older API version, conflicts: instructions/);
+    assert.doesNotMatch(logged, /secret/);
+
+    // Stored along with the report: the next start has nothing left to say.
+    await saveAgent(await instance());
+    assert.equal(events.length, 1);
+  });
+}
+
+test('a legacy conflict is reported again when the instance stopped before saving', async () => {
+  await legacyConflict();
+  await refreshAgent(await instance());
+  await saveAgent(await instance());
+  await saveAgent(await instance());
+  assert.deepEqual(reported(), [
+    [true, ['instructions']],
+    [true, ['instructions']],
+  ]);
+});
+
+test('an acknowledged conflict is still reported to an instance that was running', async () => {
+  const { current } = await legacyConflict();
+  await saveAgent(await instance());
+  events = [];
+  await refreshAgent(current);
+  assert.deepEqual(reported(), [[true, ['instructions']]]);
+});
+
+test('an unreported conflict survives plain SQL and later legacy writes', async () => {
+  const { old } = await legacyConflict();
+  await db.query('UPDATE agents SET version = version + 1 WHERE id = $1', [id]);
+  old.role = 'edited by legacy';
+  await legacySave(old);
+  await saveAgent(await instance());
+  assert.deepEqual(reported(), [[true, ['instructions']]]);
+
+  // Once reported, the next legacy write starts a new list.
+  old.voice = 'set by legacy';
+  await legacySave(old);
+  await saveAgent(await instance());
+  assert.equal(events.length, 1);
+});
+
+test('AgentManager reports a legacy conflict when it starts, in the stored action log', async () => {
+  await legacyConflict();
+  const io = { to: () => io, emit: () => {} };
+  const start = async () => {
+    const manager = new AgentManager(io, null, null, null);
+    await manager.loadFromDatabase();
+    const agent = manager.agents.get(id);
+    assert.ok(agent);
+    return agent;
+  };
+  const entries = (agent: Agent) =>
+    JSON.stringify(agent.actionLogs).match(/Conflicts with an older API version: instructions/g);
+  const agent = await start();
+  assert.equal(entries(agent)?.length, 1);
+  await saveAgent(agent);
+  assert.equal(entries((await stored()).data)?.length, 1);
+  assert.equal(entries(await start())?.length, 1);
 });
 
 test('a manual SQL update is taken literally and detected', async () => {

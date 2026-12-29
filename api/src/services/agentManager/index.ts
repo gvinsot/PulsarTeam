@@ -12,7 +12,12 @@ import { WsEmitter } from '../../ws/emitter.js';
 import { projectObject, type FieldProjection } from '../../lib/projection.js';
 import type { Task, TaskWriteInput } from '../database/tasks.js';
 import type { RecurrenceInput, RecurrenceTask } from '../taskRecurrence.js';
-import { setAgentSyncListener, type Agent, type AgentSyncEvent } from '../database/agents.js';
+import {
+  reportLoadedConflicts,
+  setAgentSyncListener,
+  type Agent,
+  type AgentSyncEvent,
+} from '../database/agents.js';
 import { toLiveAgent, type LiveAgent, type TaskVerdict } from './types.js';
 import type { NativeToolCall } from '../nativeTools.js';
 import type { LoopTurnMetrics } from './loopMetrics.js';
@@ -793,6 +798,7 @@ export class AgentManager {
         // Tasks are no longer cached in memory — the DB is the single source of
         // truth and every reader/mutator goes through the task accessors directly.
         this.agents.set(agent.id, agent);
+        reportLoadedConflicts(agent);
       }
       console.log(`📂 Loaded ${agents.length} agents from database`);
 
