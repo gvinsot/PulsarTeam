@@ -27,10 +27,12 @@ notes and post-mortems).
 ```bash
 scripts/check.sh                  # all node projects: api frontend desktop
 scripts/check.sh api              # one project
+scripts/check.sh runner-service   # one Python service
+scripts/check.sh python           # the five Python services
 scripts/check.sh --fix frontend   # run prettier --write + eslint --fix first
 ```
 
-For each project the script runs `npm ci` (only when `node_modules` is missing),
+For each node project the script runs `npm ci` (only when `node_modules` is missing),
 `typecheck`, `lint`, `test`, `build`, `format:check`. Run it before you push.
 
 - `vite build` / `tsc` build do **not** prove types are right. Only `typecheck` does.
@@ -49,11 +51,16 @@ dependency). Without them, the script reports `desktop:npm ci` and skips that
 project. That is an environment gap, not a regression.
 
 Python services (`runner-service`, `mcp-browser`, `mcp-auth-browser`,
-`office-engine`, `io-limiter`) are not in CI. Run their tests with
-`python3 -m pytest -q tests` from the service folder (`io-limiter`: `pytest -q`).
-Some runner tests need the runner image's Linux users, so a few `KeyError:
-'username'` / subprocess failures outside that image are expected. Check that
-you did not add new failures.
+`office-engine`, `io-limiter`) are not in CI yet, so run the script before you
+push. For each one it runs
+`ruff check` (real errors only, rules in `ruff.toml`) and `pytest`, in a
+`<service>/.venv` it builds from `requirements-test.txt`. No failure is expected
+outside the images. Every skipped test prints its reason:
+
+- Tests that drive a real agent CLI skip when that CLI is not installed. They
+  run inside the runner image.
+- `mcp-auth-browser` Chromium tests need `BROWSER_E2E=1`. See
+  `docs/authenticated-browser.md` to run them locally.
 
 ## Repository map
 

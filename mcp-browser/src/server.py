@@ -516,8 +516,6 @@ async def extract(req: ExtractRequest):
     "`results` lists the result pages as {url, title}, in page order.",
 )
 async def search_web(req: SearchRequest):
-    from urllib.parse import quote_plus
-    
     try:
         # Use DuckDuckGo static HTML version - crawl4ai will handle the parsing
         search_url = f"https://html.duckduckgo.com/html/?q={quote_plus(req.query)}"

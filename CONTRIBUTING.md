@@ -40,6 +40,8 @@ steps locally:
 ```bash
 scripts/check.sh                  # api, frontend, desktop
 scripts/check.sh api              # one project
+scripts/check.sh runner-service   # one Python service
+scripts/check.sh python           # the five Python services
 scripts/check.sh --fix frontend   # prettier --write + eslint --fix first
 
 # or by hand, per project:
@@ -49,7 +51,18 @@ npm run lint          # eslint, with a pinned warning ceiling (see below)
 npm test              # node:test
 npm run build
 npm run format:check
+
+# or by hand, per Python service (in a virtualenv):
+cd runner-service
+pip install -r requirements-test.txt
+ruff check .          # real errors only, rules in ruff.toml
+python -m pytest -q -rs
 ```
+
+The Python services are `runner-service`, `mcp-browser`, `mcp-auth-browser`,
+`office-engine` and `io-limiter`. They are not in CI yet, so run these checks
+before pushing. A skipped test must state its reason. The ruff version is
+pinned in `ruff.toml` and in every `requirements-test.txt`: change them together.
 
 AI agents: start with [`AGENTS.md`](AGENTS.md), which covers the same rules
 plus the invariants that are easy to break.

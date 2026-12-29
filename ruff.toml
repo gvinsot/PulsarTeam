@@ -1,0 +1,30 @@
+# Lint for the Python services, run by `scripts/check.sh <service>`.
+#
+# Only rules that report real defects: syntax errors, undefined names, broken
+# format strings, shadowed definitions, misused control flow. No style rules
+# and no formatter, so enabling this did not rewrite the code. Add a rule family
+# in its own commit, together with the fixes it asks for.
+
+# Same version as the `ruff==` pin in every requirements-test.txt.
+required-version = "==0.17.8"
+
+[lint]
+select = [
+  "E9",  # syntax and IO errors
+  "F",   # pyflakes
+  "PLE", # pylint errors
+]
+ignore = [
+  "F401", # unused import: untidy, not a bug
+  "F541", # f-string without placeholder: untidy, not a bug
+  "F841", # unused local variable: untidy, not a bug
+]
+
+# The Python each service runs on (its image's; office-engine also ships in the
+# desktop sidecar, hence its `requires-python` floor). Newer syntax is an error.
+[per-file-target-version]
+"runner-service/**" = "py312"
+"mcp-browser/**" = "py311"
+"mcp-auth-browser/**" = "py312"
+"office-engine/**" = "py310"
+"io-limiter/**" = "py313"

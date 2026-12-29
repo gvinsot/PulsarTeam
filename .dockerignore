@@ -3,6 +3,7 @@
 .env
 .env.*
 **/node_modules
+**/.venv
 dist
 **/dist
 npm-debug.log

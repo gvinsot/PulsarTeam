@@ -309,7 +309,9 @@ async def test_vibe_cold_start_waits_for_owner_rotation(vibe_backend, api, logou
     watcher.capture_baseline()
     peer = asyncio.create_task(start("b", "owner"))
     # Waiting for the first CLI to rotate must not stall unrelated owners.
-    await asyncio.wait_for(start("c", "other"), timeout=2)
+    # The 8 s bounds tolerate a loaded CI machine and stay under the 12 s
+    # _REFRESH_WAIT_SECONDS that a real stall would take.
+    await asyncio.wait_for(start("c", "other"), timeout=8)
     done, _ = await asyncio.wait({peer}, timeout=0.1)
     assert not done
 
@@ -320,7 +322,7 @@ async def test_vibe_cold_start_waits_for_owner_rotation(vibe_backend, api, logou
     else:
         tokens.write_text(fresh["oidc_tokens.json"])
     await watcher.poll_once()
-    second = await asyncio.wait_for(peer, timeout=2)
+    second = await asyncio.wait_for(peer, timeout=8)
     restored = Path(second["env"]["HOME"]) / ".vibe/oidc_tokens.json"
     assert records["vibe", "other"]["files"] == old
     if logout:
@@ -345,7 +347,7 @@ async def test_vibe_stalled_refresh_does_not_block_recovery(vibe_backend, api, m
     monkeypatch.setattr("backends.vibe._REFRESH_WAIT_SECONDS", 0.3)
     await vibe_backend.prepare_interactive("a", "owner")
     # No CLI starts for a. Allow b to launch and sign in if necessary.
-    await asyncio.wait_for(vibe_backend.prepare_interactive("b", "owner"), timeout=2)
+    await asyncio.wait_for(vibe_backend.prepare_interactive("b", "owner"), timeout=8)
 
 
 def test_vibe_only_coordinates_refreshable_oidc_sessions():

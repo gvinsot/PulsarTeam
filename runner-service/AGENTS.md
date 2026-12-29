@@ -8,14 +8,14 @@ surface and the root [`AGENTS.md`](../AGENTS.md) for repo rules.
 ## Commands (run from `runner-service/`)
 
 ```bash
+../scripts/check.sh runner-service            # ruff + full suite
 python3 -m pytest -q tests                    # full suite (~75 s)
 python3 -m pytest -q tests/test_codex.py -k name
 ```
 
-Tests put `src/` on `sys.path` themselves. A few tests expect the runner image's
-per-agent Linux users and real CLIs. Outside that image, expect a handful of
-`KeyError: 'username'` / subprocess failures. Compare against `main` before and
-after your change. Not in CI.
+Tests put `src/` on `sys.path` themselves. Not in CI yet. The suite
+needs `tmux` and `ripgrep`. Tests that drive a real CLI skip without it, with "<cli> is not installed", so run them in the runner image after changing
+launch flags. Any failure is a regression, in or out of the image.
 
 ## Where things live
 

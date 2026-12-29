@@ -14,3 +14,8 @@ frontend/browser-session-extension/vendor/
 .swiftproof/
 .aider*
 .claude/scheduled_tasks.lock
+
+# scripts/check.sh virtualenvs and tool caches
+.venv/
+.pytest_cache/
+.ruff_cache/
