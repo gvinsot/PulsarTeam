@@ -36,11 +36,27 @@ SENSITIVE = [
     "P\nIN: 1234\nPress Enter to continue",
     # The product name is not a free pass for a code.
     "Your Claude code: 123456\nPress Enter to continue",
+    "Your Claude code is ABCDEFGH\nPress Enter to continue",
+    "Your Claude Code is ABCDEFGH\nPress Enter to continue",
+    "Your new key private-value\nPress Enter to continue",
+    "Your code review-value\nPress Enter to continue",
+    "Run code ABCDEFGH\nPress Enter to continue",
+]
+# Generic labels are sensitive whatever the value looks like and however it is introduced.
+SENSITIVE += [
+    f"{intro}\nPress Enter to continue"
+    for label in ("token", "secret", "code", "PIN", "key")
+    for intro in (
+        f"Your {label} is private-value", f"Your {label} is ABCDEFGH", f"Your {label} is abcdefgh",
+        f"Your {label}\nprivate-value", f"Your {label} → private-value",
+        f"Your new {label} is: private-value", f"Here is your {label} private-value",
+    )
 ]
 # A narrow terminal can cut the label or the value at any character.
 SENSITIVE += [
     f"{text[:i]}{cut}{text[i:]}\nPress Enter to continue"
-    for text in ("Code: 123456", "Your code is 123456")
+    for text in ("Code: 123456", "Your code is 123456", "Your token is private-value",
+                 "Your secret is private-value", "Your code is ABCDEFGH")
     for cut in ("\n", " │\n│ ")
     for i in range(1, len(text))
 ]
@@ -86,6 +102,13 @@ def test_known_incomplete_and_sensitive_screens_are_not_delegated(screen):
     "OpenCode 1.0.2000\nPress Enter to continue",
     "VS Code detected on port 3000. Press Enter to continue",
     "Your codebase has 12345 files. Press Enter to continue",
+    "Claude Code is ready\nPress Enter to continue",
+    "Claude can make mistakes, especially when running code.\n"
+    "Only use it with code you trust\nhttps://code.claude.com/docs/en/security\n"
+    "Press Enter to continue",
+    "Select a model\n› 1. Large (1M tokens)\n  2. Small (200k tokens)",
+    "Typing shortcuts and key bindings are ready. Press Enter to continue",
+    "Your keyboard is supported. Press Enter to continue",
 ])
 def test_ordinary_screens_mentioning_code_are_still_delegated(screen):
     assert startup_dialog(screen) is not None

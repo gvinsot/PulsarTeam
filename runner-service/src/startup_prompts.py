@@ -271,6 +271,32 @@ _SENSITIVE_ASSIGNMENT = re.compile(
 )
 _LAYOUT = r"[\s|\u2500-\u257f]"
 _OTP = re.compile(rf"\b(?:t{_LAYOUT}*)?o{_LAYOUT}*t{_LAYOUT}*p\b", re.I)
+# The rules above need a value of a known shape, but "Your token is private-value" has
+# none. So a generic label is sensitive by default, whatever follows it, except in the
+# harmless uses below. Do not add value formats here: extend the harmless uses if an
+# ordinary startup screen is held back.
+_HARMLESS_LABEL = re.compile(
+    # Product names, in their own spelling: "Your Claude code" is not one.
+    r"(?:Claude-?Code|CLAUDECODE|claude-?code|[Oo]pen-?[Cc]ode|OPENCODE|VS-?Code|vscode)"
+    r"(?!(?i:is|:|=)[A-Z0-9])|"
+    r"(?i:codex|codebase)|"
+    # Source code.
+    r"(?i:sourcecode|code(?:theme|editor|style|review|assistant|agent|block|snippet|completion))"
+    r"(?!(?i:is)|[-:=])|"
+    r"(?i:write|writing|edit|editing|run|running|execute|executing|review|reviewing|with)code"
+    r"(?=[.,;!]|and|in|on|with|youtrust|Press)|"
+    r"code\.(?:claude|visualstudio)\.com|/code(?=/)|"
+    # Model sizes and quotas.
+    r"\d[KkMm]?(?i:tokens)(?!(?i:is|are)|[:=])|(?i:tokens?(?:usage|limit|count|budget))(?!(?i:is)|[:=])"
+)
+_GENERIC_LABEL = re.compile(
+    r"code|token|secret|(?:recovery|seed|backup)phrase|"
+    r"(?<!any)key(?:is|[:=])|"
+    r"(?:your|paste|provide|input|copy)[a-z]{0,12}key(?!s|board|bind|chain|map)",
+    re.I,
+)
+# Too short to be searched without word boundaries ("typing").
+_PIN = re.compile(rf"\bp{_LAYOUT}*i{_LAYOUT}*n\b", re.I)
 _SENSITIVE_URL = re.compile(r"https?://.*[?&#][\w-]*(?:code|token|key|secret)=", re.I)
 
 
@@ -284,6 +310,9 @@ def is_sensitive(text: str) -> bool:
         or _SENSITIVE_ASSIGNMENT.search(squashed)
         or _SENSITIVE_URL.search(squashed)
         or _OTP.search(text)
+        or _PIN.search(text)
+        # A separator, so that removing a harmless use cannot join its neighbours.
+        or _GENERIC_LABEL.search(_HARMLESS_LABEL.sub("\0", squashed))
     )
 
 
