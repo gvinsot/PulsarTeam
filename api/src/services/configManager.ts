@@ -16,9 +16,8 @@ const DEFAULTS = {
   taskReminderCooldownMinutes: '2',
   // LLM config id used to simplify the repo call-graph analysis. Empty = no LLM step.
   codeGraphLlmConfigId: '',
-  // LLM config id consulted by the Claude paid-plan interactive runner when an
-  // unknown Y/N or list prompt appears in the TUI. Empty = use safe defaults
-  // ("y" for Y/N, "1" for list).
+  // All CLI runners share this startup fallback. Keep the original key so
+  // existing installations retain their selected model.
   claudeFallbackLlmConfigId: '',
   // LLM config id used to automatically pick the best agent role for a workflow
   // action whose role is set to "automatic" (role === '__auto__'). The model

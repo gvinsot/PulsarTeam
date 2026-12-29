@@ -14,7 +14,7 @@ The TUI is meant for humans, so we have to deal with:
 
 For prompts we can't auto-answer with a static rule (e.g. "Should I delete
 this file?"), we optionally consult an external OpenAI-compatible LLM
-configured via env vars. When no fallback LLM is configured we fall back to
+configured in Settings or via env vars. When no fallback LLM is configured we fall back to
 the safest default: "y" for Y/N and "1" (first option) for arrow-key lists.
 
 Public API:
@@ -45,7 +45,6 @@ import termios
 import subprocess
 from typing import Optional, Callable
 
-import httpx
 import pyte
 
 from config import (
@@ -53,8 +52,7 @@ from config import (
     CLAUDE_INTERACTIVE_TIMEOUT,
     logger,
 )
-from backends.fallback_llm_resolver import resolve_fallback_llm
-from backends.claude_token_store import run_blocking
+from fallback_llm_resolver import ask_fallback_llm
 from startup_prompts import BYPASS_PERMS_RE, PAUSE, build_trust_re, trust_answer_keys
 
 
@@ -272,129 +270,6 @@ def _looks_like_arrow_selector(tail: str) -> bool:
     if "❯" not in tail:
         return False
     return bool(_ARROW_HINT_RE.search(tail))
-
-
-# ─── Fallback LLM ──────────────────────────────────────────────────────────
-
-async def _ask_fallback_llm(question: str, kind: str) -> Optional[str]:
-    """Send the interactive prompt to a configured OpenAI-compatible LLM
-    and return a single-token decision. Returns None when no LLM is
-    configured or the call fails — caller picks a safe default.
-
-    The LLM config is resolved at call time from (in order):
-      1. env vars CLAUDE_FALLBACK_LLM_URL/KEY/MODEL (operator override)
-      2. the admin-selected entry exposed via /api/internal/runner-llm/claude-fallback
-
-    kind: "yn"     → expect 'y' or 'n'.
-          "choice" → expect a digit '1'..'9' (numbered list, type the digit).
-          "arrow"  → expect a digit '1'..'9' (arrow-key menu, 1 = first
-                      option; caller turns this into N-1 down arrows + Enter).
-          "any"    → expect a single char ('y','n','1'-'9') OR the literal
-                      string 'enter' to confirm the highlighted default.
-                      Used as a catch-all advisor on unrecognised TUI screens
-                      so we don't deadlock on a screen we don't have a regex
-                      pattern for yet.
-    """
-    # resolve_fallback_llm does a blocking httpx call on a cache miss — keep
-    # it off the event loop.
-    cfg = await run_blocking(resolve_fallback_llm)
-    if not cfg:
-        return None
-
-    if kind == "yn":
-        instructions = (
-            "You are answering a yes/no confirmation prompt that appeared in "
-            "a coding assistant terminal. Reply with exactly ONE character: "
-            "'y' to approve or 'n' to refuse. Prefer 'y' when the action is "
-            "obviously safe and consistent with completing the user's task; "
-            "prefer 'n' for irreversible destructive operations the user did "
-            "not explicitly request (rm -rf, force push, etc.)."
-        )
-    elif kind == "arrow":
-        instructions = (
-            "You are answering an arrow-key selector that appeared in a "
-            "coding assistant terminal. The options are listed in order; the "
-            "currently-highlighted option is preceded by `❯`. Reply with "
-            "exactly ONE digit (1-9) corresponding to the OPTION INDEX "
-            "(1 = first option) that lets the assistant proceed with the "
-            "user's task. For onboarding / login screens, prefer the "
-            "subscription / default option; never pick options labeled "
-            "'Cancel', 'Quit', 'Skip permissions', or 'Untrusted'."
-        )
-    elif kind == "any":
-        instructions = (
-            "You are reading a terminal screen displayed by Claude Code's CLI "
-            "during startup. The runner is stuck waiting for input and we "
-            "don't have a hardcoded handler for this screen. Decide what to "
-            "press so the CLI proceeds to the actual chat (the user is "
-            "waiting). Reply with EXACTLY one of:\n"
-            "  - 'y' or 'n' for a yes/no question\n"
-            "  - '1' through '9' to pick an option number\n"
-            "  - 'enter' to press Enter (confirms the highlighted default)\n"
-            "If the screen looks like a warning to accept, like 'Accept', "
-            "'Continue', or a trust folder confirmation: prefer the option "
-            "that proceeds (often the highlighted default — reply 'enter'). "
-            "Never reply with anything that would cancel, exit, or quit."
-        )
-    else:
-        instructions = (
-            "You are answering a multiple-choice prompt that appeared in a "
-            "coding assistant terminal. Reply with exactly ONE digit (1-9) "
-            "corresponding to the safest option that lets the assistant "
-            "proceed with the user's task. Prefer options labeled 'Yes', "
-            "'Allow', 'Approve' over 'No' / 'Cancel'; never pick options "
-            "labeled 'Delete forever' / 'Skip permissions' / 'Untrusted'."
-        )
-
-    body = {
-        "model": cfg["model"],
-        "messages": [
-            {"role": "system", "content": instructions},
-            {"role": "user", "content": f"Prompt:\n{question.strip()}\n\nYour reply (single character):"},
-        ],
-        "temperature": 0,
-        # "any" needs room for "enter" (5 chars); the others only need 1.
-        "max_tokens": 8 if kind == "any" else 4,
-    }
-
-    url = cfg["endpoint"].rstrip("/")
-    if not url.endswith("/chat/completions"):
-        url = url + "/chat/completions"
-
-    try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            r = await client.post(
-                url,
-                headers={
-                    "Authorization": f"Bearer {cfg['apiKey']}",
-                    "Content-Type": "application/json",
-                },
-                json=body,
-            )
-        if r.status_code != 200:
-            logger.warning(f"[Interactive] Fallback LLM returned {r.status_code}: {r.text[:200]}")
-            return None
-        data = r.json()
-        try:
-            reply = (data.get("choices", [{}])[0].get("message", {}).get("content") or "").strip().lower()
-        except (AttributeError, LookupError, TypeError):
-            logger.warning("[Interactive] Fallback LLM returned an unexpected payload", exc_info=True)
-            return None
-        if not reply:
-            return None
-        # "any" advisor: accept "enter" as a literal symbolic Enter (returned
-        # as the empty string so the caller's _ship_keystroke("") sends just
-        # \r). Otherwise fall through to single-char extraction.
-        if kind == "any" and "enter" in reply:
-            return ""
-        # Take the first meaningful char
-        for ch in reply:
-            if ch in "yn123456789":
-                return ch
-        return None
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
-        logger.warning(f"[Interactive] Fallback LLM call failed: {e}", exc_info=True)
-        return None
 
 
 # ─── PTY driver ────────────────────────────────────────────────────────────
@@ -682,7 +557,10 @@ def _drive_pty_blocking(
         full_tail = _strip_ansi(raw_buf.decode("utf-8", "replace"))[-2048:]
 
         if _looks_like_yn_prompt(tail):
-            answer = (fallback_resolver(tail, "yn") if fallback_resolver else None) or "y"
+            answer = fallback_resolver(tail, "yn") if fallback_resolver else "y"
+            if answer is None:
+                detection_offset = len(raw_buf)
+                return None
             logger.info(f"[Interactive] Y/N prompt → '{answer}' (prompt_sent={prompt_sent})")
             _ship_keystroke(answer)
             last_auto_answer_at = time.monotonic()
@@ -755,7 +633,10 @@ def _drive_pty_blocking(
             stream_raw_offset = len(raw_buf)
             return "2"
         if _looks_like_numbered_choice(tail):
-            answer = (fallback_resolver(tail, "choice") if fallback_resolver else None) or "1"
+            answer = fallback_resolver(tail, "choice") if fallback_resolver else "1"
+            if answer is None:
+                detection_offset = len(raw_buf)
+                return None
             logger.info(f"[Interactive] Numbered-choice → '{answer}' (prompt_sent={prompt_sent})")
             _ship_keystroke(answer)
             last_auto_answer_at = time.monotonic()
@@ -768,12 +649,12 @@ def _drive_pty_blocking(
             # When no LLM is configured, default to 1 (the first / pre-
             # highlighted option, which for onboarding screens is the
             # subscription/Claude default).
-            raw = fallback_resolver(full_tail, "arrow") if fallback_resolver else None
-            try:
-                target = int(raw) if raw else 1
-            except (TypeError, ValueError):
-                target = 1
-            target = max(1, min(9, target))
+            raw = fallback_resolver(full_tail, "arrow") if fallback_resolver else "1"
+            if raw is None:
+                resolved_screens.add("arrow")
+                detection_offset = len(raw_buf)
+                return None
+            target = int(raw)
             logger.info(f"[Interactive] Arrow-selector → option #{target} (prompt_sent={prompt_sent})")
             # Navigate from the top assuming the highlight starts at option 1.
             # That holds for the screens we know about (login method, etc.);
@@ -1112,7 +993,10 @@ async def run_interactive(
 
     def _sync_resolver(question: str, kind: str) -> Optional[str]:
         try:
-            fut = asyncio.run_coroutine_threadsafe(_ask_fallback_llm(question, kind), loop)
+            default = {"yn": "y", "choice": "1", "arrow": "1"}.get(kind)
+            fut = asyncio.run_coroutine_threadsafe(
+                ask_fallback_llm(question, kind, unconfigured=default), loop
+            )
             return fut.result(timeout=25)
         except Exception as e:
             logger.warning(f"[Interactive] Resolver bridge failed: {e}", exc_info=True)

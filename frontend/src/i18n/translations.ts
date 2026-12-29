@@ -6,6 +6,15 @@ const translations = {
     en: 'Voice is unavailable: the speech services cannot be reached.',
     fr: 'La voix est indisponible : les services vocaux sont injoignables.',
   },
+  'settings.cliFallback.title': {
+    en: 'CLI runners — Interactive fallback LLM',
+    fr: 'Runners CLI — LLM de secours interactif',
+  },
+  'settings.cliFallback.description': {
+    en: 'All CLI runners can send a startup confirmation or menu to this model when no built-in rule applies. The model can answer yes or no, select an option or confirm with Enter. Without a model, you may need to respond in the terminal.',
+    fr: 'Au démarrage, tous les runners CLI peuvent envoyer une demande de confirmation ou un menu à ce modèle si aucune règle intégrée ne s’applique. Le modèle peut répondre par oui ou non, choisir une option ou valider avec Entrée. Sans modèle, vous devrez parfois répondre dans le terminal.',
+  },
+  'settings.cliFallback.none': { en: '— No model —', fr: '— Aucun modèle —' },
   'dependencies.title': { en: 'Dependencies', fr: 'Dépendances' },
   'dependencies.hint': {
     en: 'This task is blocked until these tasks reach the chosen step.',

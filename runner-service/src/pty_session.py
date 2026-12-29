@@ -56,7 +56,8 @@ from config import logger
 # Leaf module (re/dataclasses only) — pty_session must not import anything
 # from the backends package, whose __init__ instantiates the BACKEND
 # singleton at import time.
-from startup_prompts import PAUSE, STARTUP_PROMPTS
+from startup_prompts import PAUSE, STARTUP_PROMPTS, StartupDialog, startup_dialog
+from fallback_llm_resolver import ask_fallback_llm
 from secret_filter import redact_secrets
 
 # What running a tmux subcommand can raise (missing binary, timeout, preexec
@@ -822,6 +823,11 @@ class PtySession:
     # _maybe_auto_answer_startup_prompt).
     _auto_answer_attempts: dict = field(default_factory=dict)
     _last_auto_answer_at: float = 0.0
+    # Armed only for a newly created CLI, never on a tmux reattach.
+    _startup_until: float = 0.0
+    _startup_task: Optional[asyncio.Task] = None
+    _startup_attempts: int = 0
+    _startup_sample_at: float = 0.0
     _creds_watcher: Optional[_FileWatcher] = None
     _creds_sync_task: Optional[asyncio.Task] = None
     _files_watcher: Optional[_FileWatcher] = None
@@ -1033,6 +1039,7 @@ class PtySession:
         self._tmux_run(["set-option", "-t", name, "window-size", "latest"])
         self._tmux_run(["set-option", "-t", name, "remain-on-exit", "on"])
         self._keep_outer_scrollback()
+        self._startup_until = time.monotonic() + 45.0
         logger.info(f"[Terminal] Created tmux session {name} for agent {self.agent_id} (cmd={self.cmd!r})")
 
     def _keep_outer_scrollback(self) -> None:
@@ -1422,6 +1429,7 @@ class PtySession:
                         if draft is not None and not _codex_empty_draft(draft):
                             raise TerminalInputConflict("Codex composer contains a draft; automatic input was not delivered")
                         if screen_is_input_ready(screen, recipe):
+                            self._finish_startup()
                             return True
                         await asyncio.sleep(0.2)
                         continue
@@ -1448,6 +1456,7 @@ class PtySession:
                     self._auto_answer_buf[-window:].decode("utf-8", errors="replace")
                 )[-4096:].lower()
                 if screen_is_input_ready(tail, recipe):
+                    self._finish_startup()
                     return True
             if not per_frame:
                 await asyncio.sleep(0.2)
@@ -1834,6 +1843,7 @@ class PtySession:
                 raise TerminalInputConflict("Codex automatic input requires bracketed paste")
             ready = await self.wait_until_input_ready(timeout=ready_timeout)
             self._check_input_epoch(epoch)
+            self._finish_startup()
             if not ready:
                 if codex:
                     raise TimeoutError("Codex input is not ready; prompt was not delivered")
@@ -1892,6 +1902,7 @@ class PtySession:
                 raise InterruptedError("Terminal input interrupted by Stop")
             if data:
                 self._input_epoch += 1
+                self._finish_startup()
             return await self._write_input(data)
 
     async def _write_input(self, data: bytes) -> bool:
@@ -1939,6 +1950,7 @@ class PtySession:
         """
         self._input_epoch += 1
         self._last_stop_epoch = self._input_epoch
+        self._finish_startup()
         if not self.is_alive():
             return {
                 "interrupted": False,
@@ -2069,12 +2081,78 @@ class PtySession:
             self._last_screen_change_at = max(self._last_screen_change_at, output_at)
         self._screen_text = text
 
+    def _finish_startup(self) -> None:
+        self._startup_until = 0.0
+        if self._startup_task and not self._startup_task.done():
+            self._startup_task.cancel()
+
+    def _check_startup_dialog(self) -> None:
+        """Consult the model once per settled dialog, outside the PTY reader."""
+        if not self._startup_until:
+            return
+        now = time.monotonic()
+        screen = self._screen_text
+        if now >= self._startup_until or self.auth_error or not self.is_alive():
+            self._finish_startup()
+            return
+        if not screen:
+            return
+        recipe = _ready_recipe(self.cmd)
+        if screen_is_input_ready(screen.lower(), recipe):
+            self._finish_startup()
+            return
+        if self._startup_task and not self._startup_task.done():
+            return
+        if (self._startup_attempts >= 4
+                or self._startup_sample_at == self._last_screen_change_at
+                or now - max(self._last_screen_change_at, self._last_auto_answer_at) < 1.0):
+            return
+        self._startup_sample_at = self._last_screen_change_at
+        if any(marker in screen.lower() for marker in recipe.busy):
+            return
+        if recipe is _READY_RECIPES["codex"] and _codex_draft(screen) is not None:
+            return
+        dialog = startup_dialog(screen)
+        if dialog:
+            self._startup_attempts += 1
+            self._startup_task = asyncio.create_task(self._answer_startup_dialog(screen, dialog))
+
+    async def _answer_startup_dialog(self, screen: str, dialog: StartupDialog) -> None:
+        """Discard late decisions and never type model-generated free text."""
+        try:
+            reply = await asyncio.wait_for(ask_fallback_llm(dialog.question, dialog.kind), 20)
+            keys = dialog.keys(reply)
+            if not keys or self._last_screen_change_at != self._startup_sample_at:
+                return
+            if await asyncio.to_thread(self._capture_screen_text) != screen:
+                return
+            selected = dialog.selected
+            for index, key in enumerate(keys):
+                if index and dialog.kind == "arrow":
+                    await asyncio.sleep(0.12)
+                    current = await asyncio.to_thread(self._capture_screen_text)
+                    menu = startup_dialog(current or "")
+                    if not menu or not dialog.same_menu(menu) or menu.selected != selected:
+                        return
+                if (time.monotonic() >= self._startup_until or not self.is_alive()
+                        or self.auth_error or self._last_auto_answer_at > self._startup_sample_at):
+                    return
+                self._write_keystroke(key)
+                if key in (b"\x1b[B", b"\x1b[A"):
+                    selected += 1 if key == b"\x1b[B" else -1
+            self._last_auto_answer_at = time.monotonic()
+        except TimeoutError:
+            logger.warning("[Terminal] Startup fallback timed out for agent %s", self.agent_id)
+        except Exception:
+            logger.exception("[Terminal] Startup fallback failed for agent %s", self.agent_id)
+
     async def _screen_watch_loop(self) -> None:
         warned = False
         while not self._closed:
             try:
                 await asyncio.sleep(SCREEN_SAMPLE_INTERVAL_SEC)
                 await self._sample_screen()
+                self._check_startup_dialog()
             except asyncio.CancelledError:
                 return
             except Exception as e:  # noqa: BLE001 - never let one sample kill the loop
@@ -2316,6 +2394,7 @@ class PtySession:
                 await self._close()
 
     async def _close(self) -> None:
+        self._finish_startup()
         # Final creds sync BEFORE we mark closed and tear the proc down — the
         # user may have done /login at the last moment and the polling
         # interval may not have fired yet. Safe even if no token is fresh:

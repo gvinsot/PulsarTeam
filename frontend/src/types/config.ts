@@ -493,7 +493,7 @@ export interface Settings {
   taskReminderCooldownMinutes: string;
   /** '' = feature off. An LlmConfig.id. */
   codeGraphLlmConfigId: string;
-  /** '' = use safe defaults. */
+  /** Shared by all CLI runners. The original settings key is kept for compatibility. */
   claudeFallbackLlmConfigId: string;
   /** '' = automatic role selection unavailable. */
   roleRouterLlmConfigId: string;

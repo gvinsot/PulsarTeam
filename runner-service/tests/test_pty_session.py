@@ -29,6 +29,7 @@ def test_tmux_reattach_checks_project_after_runner_restart(monkeypatch, old_cwd,
 
     monkeypatch.setattr(session, "_tmux_run", tmux)
     session._ensure_tmux_session()
+    assert (session._startup_until > time.monotonic()) == replace
     assert any(c[0] == "kill-session" for c in calls) == replace
     assert any("new-session" in c for c in calls) == replace
     if replace:

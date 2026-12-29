@@ -236,3 +236,85 @@ STARTUP_PROMPTS: tuple[StartupPrompt, ...] = (
         keys_label="Down+Enter",
     ),
 )
+
+
+# The shared terminal can contain a user's draft or an entire task. Only
+# recognise actionable startup dialogs, never arbitrary quiet terminal text.
+_YES_NO = re.compile(r"\by(?:es)?\s*/\s*n(?:o)?\b[\])]?\s*[:?]?\s*$", re.I)
+_OPTION = re.compile(r"^([❯›▶>])?\s*([1-9])[.)]\s+\S")
+_MENU = re.compile(r"\b(select|choose|pick|enter your choice|use (?:the )?arrow)\b", re.I)
+_CONFIRM = re.compile(r"\b(?:press |hit )?enter (?:to )?(?:confirm|continue|select)\b", re.I)
+_SENSITIVE = re.compile(
+    r"\b(password|passphrase|api[ _-]?key|device code|verification code|"
+    r"access token|authorization code|one.time code)\b|https?://\S*[?&](?:code|token)=",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class StartupDialog:
+    kind: str
+    question: str
+    count: int = 0
+    selected: int = 0
+
+    def same_menu(self, other: StartupDialog) -> bool:
+        """Only the highlight may change between an arrow key and Enter."""
+        def labels(question: str) -> str:
+            return re.sub(r"(?m)^[ \t]*[❯›▶>]?[ \t]*", "", question)
+
+        return (self.kind == other.kind == "arrow"
+                and self.count == other.count and labels(self.question) == labels(other.question))
+
+    def keys(self, reply: str | None) -> tuple:
+        if self.kind == "enter" and reply == "":
+            return (b"\r",)
+        if self.kind == "yn" and reply in ("y", "n"):
+            return (reply.encode(), b"\r")
+        if not reply or len(reply) != 1 or reply not in "123456789" or int(reply) > self.count:
+            return ()
+        if self.kind == "choice":
+            return (reply.encode(), b"\r")
+        delta = int(reply) - self.selected
+        arrow = b"\x1b[B" if delta > 0 else b"\x1b[A"
+        return (arrow,) * abs(delta) + (b"\r",)
+
+
+def startup_dialog(screen: str) -> StartupDialog | None:
+    """Parse the visible dialog, leaving even partial known prompts to their recipes."""
+    screen = screen.strip()
+    if not screen or len(screen) > 4096 or _SENSITIVE.search(screen):
+        return None
+    if any(prompt.pattern.search(screen) for prompt in STARTUP_PROMPTS):
+        return None
+    lines = [line.strip() for line in screen.splitlines() if line.strip()]
+    if _YES_NO.search(lines[-1]):
+        return StartupDialog("yn", "\n".join(lines[-2:]))
+
+    numbered = [m for line in lines if (m := _OPTION.match(line))]
+    confirm = _CONFIRM.search(lines[-1])
+    if numbered:
+        if not (_MENU.search(screen) or confirm) or len(numbered) < 2:
+            return None
+        if [int(m[2]) for m in numbered] != list(range(1, len(numbered) + 1)):
+            return None
+        markers = [int(m[2]) for m in numbered if m[1]]
+        if not markers:
+            return StartupDialog("choice", screen, len(numbered))
+        if len(markers) == 1:
+            return StartupDialog("arrow", screen, len(numbered), markers[0])
+        return None
+
+    # Plain arrow menus have a heading followed by one line per option.
+    heading = next((i for i, line in enumerate(lines) if _MENU.search(line)), None)
+    if heading is not None:
+        options = lines[heading + 1:]
+        if confirm:
+            options = options[:-1]
+        markers = [i for i, s in enumerate(options, 1) if s.startswith(_SELECTION_MARKERS)]
+        if len(markers) == 1 and 2 <= len(options) <= 9:
+            return StartupDialog("arrow", "\n".join(lines[heading:]), len(options), markers[0])
+        return None
+    if confirm and not any(line.startswith(_SELECTION_MARKERS) for line in lines):
+        return StartupDialog("enter", "\n".join(lines[-3:]))
+    return None

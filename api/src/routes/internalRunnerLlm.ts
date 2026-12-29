@@ -17,8 +17,8 @@ const LOCAL_PROVIDERS = new Set(['vllm', 'ollama']);
  * Internal endpoints consumed by the runner service:
  *
  *   GET /claude-fallback
- *     Resolve the "fallback LLM" used when the Claude paid-plan interactive
- *     driver hits a Y/N or list prompt it has no hardcoded answer for.
+ *     Resolve the interactive fallback LLM for all CLI runners. The original
+ *     path remains valid for runners deployed before the shared PTY support.
  *
  *   GET /agents/:agentId
  *     Resolve the agent's selected provider/model/apiKey/endpoint so a CLI

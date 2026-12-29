@@ -163,10 +163,8 @@ CLAUDE_INTERACTIVE_IDLE_SECS = float(os.getenv("CLAUDE_INTERACTIVE_IDLE_SECS", "
 # Hard cap on how long a single interactive turn may run end-to-end.
 CLAUDE_INTERACTIVE_TIMEOUT = int(os.getenv("CLAUDE_INTERACTIVE_TIMEOUT", str(TIMEOUT)))
 
-# When the TUI shows an interactive prompt we don't have a hardcoded answer
-# for, consult a configured OpenAI-compatible LLM. All three vars are required
-# for the fallback to activate; if any is missing we default to "1" (= the
-# first / safest option) for selection prompts and "y" for Y/N prompts.
+# All CLI runners share the legacy Claude override. URL and key together
+# take precedence over the model selected in Admin Settings.
 CLAUDE_FALLBACK_LLM_URL = os.getenv("CLAUDE_FALLBACK_LLM_URL", "").strip()
 CLAUDE_FALLBACK_LLM_KEY = read_secret("CLAUDE_FALLBACK_LLM_KEY", default=os.getenv("CLAUDE_FALLBACK_LLM_KEY", "")).strip()
 CLAUDE_FALLBACK_LLM_MODEL = os.getenv("CLAUDE_FALLBACK_LLM_MODEL", "gpt-4o-mini").strip()

@@ -12,6 +12,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { api } from '../../api';
+import { useLanguage } from '../../contexts/LanguageContext';
 import { errorMessage } from '../../utils/errors';
 import type {
   AgentTemplateRole,
@@ -34,6 +35,7 @@ interface SettingsTabProps {
 // `active` flips true when the Settings tab is selected; each activation
 // re-fetches settings, reminder config, reset roles and LLM configs.
 export default function SettingsTab({ active, showToast }: SettingsTabProps) {
+  const { t } = useLanguage();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsLoading, setSettingsLoading] = useState(false);
   const [settingsSaving, setSettingsSaving] = useState(false);
@@ -50,7 +52,7 @@ export default function SettingsTab({ active, showToast }: SettingsTabProps) {
   const [resetLoading, setResetLoading] = useState(false);
   const [resetConfirm, setResetConfirm] = useState(false);
 
-  // LLM configs (for the Code Graph / Claude fallback LLM pickers)
+  // LLM configs (for the Code Graph / CLI fallback LLM pickers)
   const [llmConfigs, setLlmConfigs] = useState<LlmConfig[]>([]);
   // Decision models (provider 'decision') only do typed classification, so they
   // are listed apart: the Role Router accepts them and nothing else here does.
@@ -385,28 +387,24 @@ export default function SettingsTab({ active, showToast }: SettingsTabProps) {
         </select>
       </div>
 
-      {/* Claude Paid Plan — Fallback LLM */}
+      {/* All CLI runners share the original Claude setting. */}
       <div className="p-5 bg-dark-800 rounded-xl border border-dark-700 space-y-3">
         <div>
           <h4 className="text-sm font-semibold text-dark-200 flex items-center gap-2">
             <Cpu className="w-4 h-4 text-orange-400" />
-            Claude Paid Plan — Interactive Fallback LLM
+            {t('settings.cliFallback.title')}
           </h4>
-          <p className="text-xs text-dark-400 mt-1">
-            The Claude CLI is driven through a PTY (no <code>-p</code>) to keep subscription
-            pricing. When the TUI shows a Y/N or list prompt we don't have a hardcoded answer for,
-            this LLM is consulted to choose the safest option. Leave unset to fall back to safe
-            defaults ("y" / first option).
-          </p>
+          <p className="text-xs text-dark-400 mt-1">{t('settings.cliFallback.description')}</p>
         </div>
         <select
+          aria-label={t('settings.cliFallback.title')}
           value={settings.claudeFallbackLlmConfigId || ''}
           onChange={e =>
             setSettings(s => (s ? { ...s, claudeFallbackLlmConfigId: e.target.value } : s))
           }
           className="w-full px-3 py-2 bg-dark-900 border border-dark-600 rounded-lg text-sm text-dark-100 focus:outline-none focus:border-indigo-500"
         >
-          <option value="">— None (use safe defaults) —</option>
+          <option value="">{t('settings.cliFallback.none')}</option>
           {llmConfigs.map(c => (
             <option key={c.id} value={c.id}>
               {c.name} ({c.provider}/{c.model})

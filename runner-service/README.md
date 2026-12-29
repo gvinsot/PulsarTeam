@@ -154,13 +154,22 @@ subscription pricing. The runner runs in **interactive mode**: the CLI is
 spawned without `-p`, driven through a PTY, and the assistant's reply is
 captured by waiting for an idle window.
 
-Interactive mode has to answer any Y/N or numbered-choice prompts the TUI
-emits. The driver responds with safe defaults (`y` / first option). For
-non-trivial prompts you can wire up an external LLM that will be asked
-to choose.
+The one-shot Claude driver uses the interactive fallback below and retains
+its own defaults (`y` / first option) when no model is configured.
+Its timing controls are `CLAUDE_INTERACTIVE_IDLE_SECS` and
+`CLAUDE_INTERACTIVE_TIMEOUT`.
+
+## Interactive startup fallback for all CLI runners
+
+The shared terminal handles known startup dialogs with built-in rules first.
+For other yes/no confirmations, numbered choices, arrow menus and Enter
+prompts, it can send the dialog text to an OpenAI-compatible model. Without
+a valid decision, the terminal leaves the dialog for manual input. This
+assistance ends when the CLI is ready, someone types, a workflow submits
+input, or 45 seconds elapse. Reattaching to a running CLI never enables it.
 
 **Recommended:** select the LLM from the **team-api Admin Settings**
-("Claude Paid Plan — Interactive Fallback LLM" card). The runner fetches
+("CLI runners — Interactive fallback LLM" card). The runner fetches
 the resolved endpoint/api-key/model from
 `GET /api/internal/runner-llm/claude-fallback` (authenticated with the
 shared `CODER_API_KEY`) and caches it for 60s. This avoids touching
@@ -174,9 +183,6 @@ and take priority over the admin setting:
 - `CLAUDE_FALLBACK_LLM_KEY` — bearer token (also readable from
   `/run/secrets/CLAUDE_FALLBACK_LLM_KEY`)
 - `CLAUDE_FALLBACK_LLM_MODEL` — model name (default `gpt-4o-mini`)
-- `CLAUDE_INTERACTIVE_IDLE_SECS` — silence window for "reply finished"
-  detection (default `4.0`)
-- `CLAUDE_INTERACTIVE_TIMEOUT` — per-turn hard cap (default = `TIMEOUT`)
 
 ## Mock backend
 
