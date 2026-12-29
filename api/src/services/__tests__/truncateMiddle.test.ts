@@ -1,3 +1,4 @@
+import { asManager } from './helpers/fakeManager.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { truncateMiddle } from '../../lib/truncateMiddle.js';
@@ -92,27 +93,29 @@ for (const path of [
   }
 }
 
+const compaction = asManager(compactionMethods);
+
 test('context truncation keeps tool output tails and fits the token budget', () => {
   const messages = [
     { role: 'system', content: 'System instructions' },
     { role: 'tool', content: 'START\n' + 'x'.repeat(49989) + 'ERROR' },
   ];
-  assert.equal(compactionMethods._truncateMessagesToFit(messages, 2000, 1024), true);
+  assert.equal(compaction._truncateMessagesToFit(messages, 2000, 1024), true);
   assert.equal(messages[0].content, 'System instructions');
   assert.ok(messages[1].content.startsWith('START'));
   assert.ok(messages[1].content.endsWith('ERROR'));
-  assert.ok(compactionMethods._estimateTokens(messages) <= 2000 - 1024 - 300);
+  assert.ok(compaction._estimateTokens(messages) <= 2000 - 1024 - 300);
 });
 
 test('context truncation leaves fitting messages and non-tool truncation behavior unchanged', () => {
   const fitting = [{ role: 'tool', content: 'ERROR' }];
-  assert.equal(compactionMethods._truncateMessagesToFit(fitting, 2000, 1024), false);
+  assert.equal(compaction._truncateMessagesToFit(fitting, 2000, 1024), false);
   assert.equal(fitting[0].content, 'ERROR');
   const messages = [
     { role: 'system', content: 'System instructions' },
     { role: 'user', content: 'START' + 'x'.repeat(50000) + 'END' },
   ];
-  assert.equal(compactionMethods._truncateMessagesToFit(messages, 2000, 1024), true);
+  assert.equal(compaction._truncateMessagesToFit(messages, 2000, 1024), true);
   assert.ok(messages[1].content.startsWith('START'));
   assert.match(messages[1].content, /truncated from .* to .* chars to fit context window/);
 });

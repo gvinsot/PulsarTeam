@@ -1,3 +1,5 @@
+import type { LiveAgent } from './types.js';
+import type { AgentManager } from './index.js';
 // ─── Compaction: thresholds, token helpers, history compaction, context switch ─
 import { createProvider } from '../llmProviders.js';
 import { saveAgent } from '../database.js';
@@ -18,7 +20,7 @@ export const compactionMethods = {
    * Compute dynamic compaction thresholds based on context window size.
    */
   _compactionThresholds(
-    this: any,
+    this: AgentManager,
     contextLimit: number
   ): { maxRecent: number; compactTrigger: number; compactReset: number; safetyRatio: number } {
     if (contextLimit >= 200000) {
@@ -35,7 +37,7 @@ export const compactionMethods = {
   /**
    * Rough token estimation (~3 chars per token).
    */
-  _estimateTokens(this: any, messages: any[]): number {
+  _estimateTokens(this: AgentManager, messages: any[]): number {
     let chars = 0;
     for (const m of messages) {
       chars += (m.content || '').length;
@@ -50,7 +52,12 @@ export const compactionMethods = {
   /**
    * Compute a safe maxTokens value that won't exceed the model's context window.
    */
-  _safeMaxTokens(this: any, messages: any[], agent: any, llmConfig: any = null): number {
+  _safeMaxTokens(
+    this: AgentManager,
+    messages: any[],
+    agent: LiveAgent,
+    llmConfig: any = null
+  ): number {
     const contextLength = llmConfig?.contextLength || agent.contextLength || 131072;
     const desiredMaxTokens = llmConfig?.maxTokens || agent.maxTokens || 4096;
     const estimatedInput = this._estimateTokens(messages);
@@ -92,7 +99,7 @@ export const compactionMethods = {
     return Object.assign(new Error(message), { status, cause: err });
   },
 
-  _isContextExceededError(this: any, errMsg: string): boolean {
+  _isContextExceededError(this: AgentManager, errMsg: string): boolean {
     const lower = (errMsg || '').toLowerCase();
     return [
       'context length',
@@ -110,7 +117,10 @@ export const compactionMethods = {
     ].some(kw => lower.includes(kw));
   },
 
-  _parseRateLimitReset(this: any, text: string): { retryAt: number; resetLabel: string } | null {
+  _parseRateLimitReset(
+    this: AgentManager,
+    text: string
+  ): { retryAt: number; resetLabel: string } | null {
     if (!text) return null;
     const match = text.match(
       /(?:hit your limit|rate.limit|limit.reached)[\s\S]*?resets?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*(?:\(([^)]+)\))?/i
@@ -158,7 +168,7 @@ export const compactionMethods = {
    * Truncate individual messages so total estimated tokens fits within context limit.
    */
   _truncateMessagesToFit(
-    this: any,
+    this: AgentManager,
     messages: any[],
     contextLimit: number,
     reserveOutputTokens: number = 1024
@@ -207,7 +217,11 @@ export const compactionMethods = {
   /**
    * Compact (summarize) the conversation history to free up context space.
    */
-  async _compactHistory(this: any, agent: any, keepRecent: number = 10): Promise<void> {
+  async _compactHistory(
+    this: AgentManager,
+    agent: LiveAgent,
+    keepRecent: number = 10
+  ): Promise<void> {
     const history = agent.conversationHistory;
     if (history.length <= keepRecent + 2) {
       agent.conversationHistory = history.slice(-keepRecent);
@@ -253,11 +267,10 @@ export const compactionMethods = {
     const { project, securityProfile } = agent;
     const contextChanged = () =>
       agent.project !== project || agent.securityProfile?.taskId !== securityProfile?.taskId;
-    const arrivedMeanwhile = () =>
-      agent.conversationHistory.filter((m: unknown) => !compacted.has(m));
+    const arrivedMeanwhile = () => agent.conversationHistory.filter(m => !compacted.has(m));
 
-    const existingSummary = history.find((m: any) => m.type === 'compaction-summary');
-    const realHistory = history.filter((m: any) => m.type !== 'compaction-summary');
+    const existingSummary = history.find(m => m.type === 'compaction-summary');
+    const realHistory = history.filter(m => m.type !== 'compaction-summary');
 
     const toSummarize = realHistory.slice(0, realHistory.length - keepRecent);
     const toKeep = realHistory.slice(-keepRecent);
@@ -386,9 +399,7 @@ export const compactionMethods = {
       for (const m of toSummarize) {
         const content = m.content || '';
         if (m.role === 'assistant') {
-          const nativeToolTrace = Array.isArray((m as any).nativeToolTrace)
-            ? (m as any).nativeToolTrace
-            : [];
+          const nativeToolTrace = Array.isArray(m.nativeToolTrace) ? m.nativeToolTrace : [];
           for (const trace of nativeToolTrace) {
             const args = trace?.arguments || {};
             if (trace?.name === 'read_file' && args.path) filesRead.add(String(args.path));
