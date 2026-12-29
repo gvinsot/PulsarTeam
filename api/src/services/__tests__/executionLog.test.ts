@@ -1,3 +1,4 @@
+import { asManager } from './helpers/fakeManager.js';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -34,7 +35,7 @@ function setup(runner = 'codex', messages: any[] = []) {
     emit,
     save: (success = true, options: { prompt?: string | null } = {}) =>
       actionLogsMethods._saveExecutionLog.call(
-        manager,
+        asManager(manager),
         null as any,
         task.id,
         'executor',

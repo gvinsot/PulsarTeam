@@ -1,3 +1,4 @@
+import type { AgentManager } from './index.js';
 // ─── Action Logs & Execution Log ────────────────────────────────────────────
 import { v4 as uuidv4 } from 'uuid';
 import { saveAgent, updateTaskFields, getTaskById, getTasksByAssignee } from '../database.js';
@@ -17,7 +18,7 @@ const TERMINAL_HISTORY_NOTICES = new Set([
 /** @this {import('./index.js').AgentManager} */
 export const actionLogsMethods = {
   async addActionLog(
-    this: any,
+    this: AgentManager,
     agentId: string,
     type: string,
     message: string,
@@ -60,7 +61,7 @@ export const actionLogsMethods = {
     // its own unassigned task). DB-sourced now that there is no in-memory store;
     // patch the entry + re-emit only when one is found.
     try {
-      const active = (await getTasksByAssignee(agentId)).find((t: any) =>
+      const active = (await getTasksByAssignee(agentId)).find(t =>
         this._isActiveTaskStatus(t.status)
       );
       if (active && !entry.taskId) {
@@ -76,7 +77,7 @@ export const actionLogsMethods = {
     return entry;
   },
 
-  clearActionLogs(this: any, agentId: string): boolean {
+  clearActionLogs(this: AgentManager, agentId: string): boolean {
     const agent = this.agents.get(agentId);
     if (!agent) return false;
     agent.actionLogs = [];
@@ -86,7 +87,7 @@ export const actionLogsMethods = {
   },
 
   async _saveExecutionLog(
-    this: any,
+    this: AgentManager,
     _creatorAgentId: string | null,
     taskId: string,
     executorId: string,
@@ -104,7 +105,7 @@ export const actionLogsMethods = {
 
     const rawMessages = (executor.conversationHistory || []).slice(startMsgIdx);
 
-    const executionMessages = rawMessages.map((m: any) => {
+    const executionMessages = rawMessages.map(m => {
       const entry: any = {
         role: m.role,
         content: m.content || '',
