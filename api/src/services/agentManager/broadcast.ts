@@ -1,26 +1,28 @@
+import type { LiveAgent } from './types.js';
+import type { AgentManager } from './index.js';
 // ─── Broadcast & Handoff ────────────────────────────────────────────────────
 import { transferUserFiles } from './helpers.js';
 
 /** @this {import('./index.js').AgentManager} */
 export const broadcastMethods = {
   async broadcastMessage(
-    this: any,
+    this: AgentManager,
     message: string,
     streamCallback: any,
     agentIdFilter: Set<string> | null = null
   ): Promise<any[]> {
-    let agents = Array.from(this.agents.values()).filter((a: any) => a.enabled !== false);
+    let agents = Array.from(this.agents.values()).filter(a => a.enabled !== false);
     if (agentIdFilter) {
-      agents = agents.filter((a: any) => agentIdFilter.has(a.id));
+      agents = agents.filter(a => agentIdFilter.has(a.id));
     }
     const results: any[] = [];
 
-    const promises = agents.map(async (agent: any) => {
+    const promises = agents.map(async (agent: LiveAgent) => {
       try {
         const response = await this.sendMessage(
           agent.id,
           message,
-          (chunk: any) => streamCallback && streamCallback(agent.id, chunk)
+          chunk => streamCallback && streamCallback(agent.id, chunk)
         );
         results.push({ agentId: agent.id, agentName: agent.name, response, error: null });
       } catch (err: any) {
@@ -38,7 +40,7 @@ export const broadcastMethods = {
   },
 
   async handoff(
-    this: any,
+    this: AgentManager,
     fromId: string,
     toId: string,
     context: string,
@@ -50,7 +52,7 @@ export const broadcastMethods = {
 
     const handoffMessage = `[HANDOFF from ${fromAgent.name}]: ${context}\n\nPrevious conversation context:\n${fromAgent.conversationHistory
       .slice(-10)
-      .map((m: any) => `${m.role}: ${m.content}`)
+      .map(m => `${m.role}: ${m.content}`)
       .join('\n')}`;
 
     this._emit('agent:handoff', {

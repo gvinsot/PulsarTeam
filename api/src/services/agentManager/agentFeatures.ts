@@ -1,3 +1,5 @@
+import type { LiveAgent } from './types.js';
+import type { AgentManager } from './index.js';
 // ─── Agent Features: RAG Documents, Skills, MCP Servers ─────────────────────
 import { v4 as uuidv4 } from 'uuid';
 import { saveAgent } from '../database.js';
@@ -14,7 +16,7 @@ function _pluginMcpIds(plugin: any): string[] {
   return Array.from(ids);
 }
 
-function _syncPluginMcps(agent: any, skillManager: any): void {
+function _syncPluginMcps(agent: LiveAgent, skillManager: any): void {
   const explicit = new Set(agent.mcpServersExplicit || []);
   const pluginIds = Array.isArray(agent.skills) ? agent.skills : [];
   const pluginMcpIds = new Set<string>();
@@ -90,7 +92,7 @@ async function fetchUrlContent(url: string): Promise<string> {
 /** @this {import('./index.js').AgentManager} */
 export const agentFeaturesMethods = {
   // ─── RAG Document Management ───────────────────────────────────────
-  addRagDocument(this: any, agentId: string, name: string, content: string): any {
+  addRagDocument(this: AgentManager, agentId: string, name: string, content: string): any {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
     const doc = {
@@ -106,7 +108,12 @@ export const agentFeaturesMethods = {
     return doc;
   },
 
-  async addRagUrlDocument(this: any, agentId: string, name: string, url: string): Promise<any> {
+  async addRagUrlDocument(
+    this: AgentManager,
+    agentId: string,
+    name: string,
+    url: string
+  ): Promise<any> {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
     const content = await fetchUrlContent(url);
@@ -125,10 +132,10 @@ export const agentFeaturesMethods = {
     return doc;
   },
 
-  async refreshRagUrlDocument(this: any, agentId: string, docId: string): Promise<any> {
+  async refreshRagUrlDocument(this: AgentManager, agentId: string, docId: string): Promise<any> {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
-    const doc = agent.ragDocuments.find((d: any) => d.id === docId);
+    const doc = agent.ragDocuments.find(d => d.id === docId);
     if (!doc || doc.type !== 'url' || !doc.url) return null;
     doc.content = await fetchUrlContent(doc.url);
     doc.lastFetched = new Date().toISOString();
@@ -137,17 +144,17 @@ export const agentFeaturesMethods = {
     return doc;
   },
 
-  deleteRagDocument(this: any, agentId: string, docId: string): boolean {
+  deleteRagDocument(this: AgentManager, agentId: string, docId: string): boolean {
     const agent = this.agents.get(agentId);
     if (!agent) return false;
-    agent.ragDocuments = agent.ragDocuments.filter((d: any) => d.id !== docId);
+    agent.ragDocuments = agent.ragDocuments.filter(d => d.id !== docId);
     saveAgent(agent);
     this._emit('agent:updated', this._sanitize(agent));
     return true;
   },
 
   // ─── Skills ────────────────────────────────────────────────────────
-  assignSkill(this: any, agentId: string, skillId: string): any {
+  assignSkill(this: AgentManager, agentId: string, skillId: string): any {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
     if (!agent.skills) agent.skills = [];
@@ -161,7 +168,7 @@ export const agentFeaturesMethods = {
     return agent.skills;
   },
 
-  removeSkill(this: any, agentId: string, skillId: string): boolean {
+  removeSkill(this: AgentManager, agentId: string, skillId: string): boolean {
     const agent = this.agents.get(agentId);
     if (!agent) return false;
     if (!agent.skills) agent.skills = [];
