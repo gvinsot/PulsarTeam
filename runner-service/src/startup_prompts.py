@@ -251,7 +251,7 @@ _LAYOUT = r"[\s|\u2500-\u257f]"
 # draws borders through it, and cursor-positioned TUIs lose its spaces.
 _SENSITIVE_LABEL = re.compile(
     r"code|token|secret|key|password|passwd|pwd|passphrase|credential|2fa|mfa|mnemonic|"
-    r"(?:recovery|seed|backup)phrase"
+    r"(?:recovery|seed|backup)phrase|pin|otp"
 )
 # The only exceptions, matched on the screen as displayed so that each one is made of
 # whole words. When in doubt leave a use out: the cost is one manual answer, while a
@@ -284,12 +284,19 @@ _HARMLESS_USE = re.compile(
 )
 # "Your code editor", "Enter Claude Code": what follows may well be a credential.
 _ASKS_FOR = re.compile(r"(?:your|new|enter|paste|type|copy|input|provide|the)$", re.I)
-# Too short to be searched across words ("skip in"), but a compacted label has no word
-# boundary ("YourPINis…"): searched inside each displayed word, wrapped lines rejoined.
-_SHORT_LABEL = re.compile(r"pin|otp|\bp[\W_]*i[\W_]*n\b|\bo[\W_]*t[\W_]*p\b", re.I)
+# Short enough to appear inside or across ordinary words, which are excluded below. Any
+# other occurrence counts, wherever the terminal cuts it ("YourP INis…").
 _HARMLESS_WORD = re.compile(
     r"\b(?:typing|mapping|skipping|shipping|stopping|dropping|wrapping|helping|keeping|"
     r"developing|grouping|scraping|escaping|spinners?|spinning|pinned|opinions?|alpine)\b",
+    re.I,
+)
+# "skip in", "not possible": only the gap after a whole known word is excluded, so a label
+# further on is still found. Leave out words that a cut label can produce: "to PIN" gives
+# "toP IN", "a PIN" gives "aPI N", "TOTP" gives "TOT P".
+_HARMLESS_GAP = re.compile(
+    r"\b(?:(?:skip|up|help|app|step|stop|setup|startup|backup|popup|keep|group|loop|drop|"
+    r"desktop|laptop|develop|mcp|pip)(?=[\W_]+in)|(?:not|cannot|root|boot|robot)(?=[\W_]+p))",
     re.I,
 )
 
@@ -305,12 +312,9 @@ def _drop_harmless(match: re.Match) -> str:
 def is_sensitive(text: str) -> bool:
     """Whether the text may ask for or show a credential, however it is laid out.
     Such a screen goes to the user, never to a model."""
-    text = text.replace("\0", "")
-    letters = re.sub(r"[^a-z0-9\0]+", "", _HARMLESS_USE.sub(_drop_harmless, text).lower())
-    return bool(
-        _SENSITIVE_LABEL.search(letters)
-        or _SHORT_LABEL.search(unwrap(_HARMLESS_WORD.sub("\0", text)))
-    )
+    text = _HARMLESS_USE.sub(_drop_harmless, text.replace("\0", ""))
+    text = _HARMLESS_GAP.sub("\\g<0>\0", _HARMLESS_WORD.sub("\0", text))
+    return bool(_SENSITIVE_LABEL.search(re.sub(r"[^a-z0-9\0]+", "", text.lower())))
 
 
 def unwrap(text: str) -> str:

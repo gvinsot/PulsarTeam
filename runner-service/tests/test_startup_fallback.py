@@ -88,6 +88,21 @@ SENSITIVE += [
     for cut in ("\n", " │\n│ ")
     for i in range(1, len(text))
 ]
+# Cursor-positioned layouts also cut inside a line.
+SENSITIVE += [
+    f"{text[:i]}{cut}{text[i:]}\nPress Enter to continue"
+    for text in ("YourPINis123456", "YourOTPis123456", "EnterthePIN123456", "Your TOTP is 123456",
+                 "Go toPIN 123456", "Enter aPIN 123456", "Your code is 123456",
+                 "Enter the key private-value", "Your Claude Code is abcdefgh")
+    for cut in (" ", "    ", "\t", ".", "-", "_", "│", " │ ", "\u200b")
+    for i in range(1, len(text))
+]
+SENSITIVE += [
+    f"Your{a.join(label)}is123456\nPress Enter to continue"
+    for label in ("PIN", "OTP") for a in (" ", "\t", ".", "_", "│", " │\n│ ")
+]
+SENSITIVE += ["Skip insertPIN123456\nPress Enter to continue",
+              "Do not pasteP INis123456\nPress Enter to continue"]
 
 
 @pytest.mark.parametrize("screen, reply, keys", [
@@ -140,6 +155,8 @@ def test_known_incomplete_and_sensitive_screens_are_not_delegated(screen):
     "Select a tool\n› 1. Claude Code\n  2. OpenCode\n  3. Codex",
     "Use the arrow keys to choose\n› Simple\n  Full",
     "Skip in 5 seconds, do not panic. Press Enter to continue",
+    "Setup: installing the app in /workspace. Press Enter to continue",
+    "Root privileges are not provided.\nNeed help?\nInstall the docs. Press Enter to continue",
 ])
 def test_ordinary_screens_mentioning_code_are_still_delegated(screen):
     assert startup_dialog(screen) is not None
