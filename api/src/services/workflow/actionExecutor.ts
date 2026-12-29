@@ -16,7 +16,7 @@ import { waitForProjectSwitch } from '../agentManager/crud.js';
 
 import { ActionType, AgentMode, AUTO_ROLE, columnExists } from './taskStateMachine.js';
 import type { WorkflowAction, WorkflowColumn, WorkflowConfig } from './taskStateMachine.js';
-import type { Agent } from '../database/agents.js';
+import type { LiveAgent } from '../agentManager/types.js';
 import {
   findAgentByRole,
   findAgentForAssignment,
@@ -129,7 +129,7 @@ export interface ModeRunContext {
   gitBaselineHead?: string | null;
 }
 
-async function bindAgentRunner(agentManager: AgentManager, agent: Agent) {
+async function bindAgentRunner(agentManager: AgentManager, agent: LiveAgent) {
   if (!agentManager.executionManager?.bindAgent || !agent?.id) return;
   const llmConfig = agentManager.resolveLlmConfig?.(agent) || {};
   const task =
@@ -157,7 +157,7 @@ async function bindAgentRunner(agentManager: AgentManager, agent: Agent) {
  */
 async function _runViaCliTerminal(
   agentManager: AgentManager,
-  agent: Agent,
+  agent: LiveAgent,
   task: Task,
   prompt: string,
   gitBaselineHead: string | null = null
@@ -508,7 +508,7 @@ async function executeAssignAgent(
     agentsForTaskPlacement(agentManager, task),
     action.role,
     ownerId,
-    (agentId: any) => tasksByAgent.get(agentId) || [],
+    agentId => tasksByAgent.get(agentId) || [],
     task.id,
     task.boardId || null,
     task.repoFullName || null,
@@ -681,7 +681,7 @@ async function executeChangeStatus(
  * @returns {{ ok: true } | { ok: false; result: ActionResult }}
  */
 export async function _ensureAgentOnTaskRepo(
-  agent: Agent,
+  agent: LiveAgent,
   task: Task,
   actualTask: Task | null,
   { agentManager, mode, agentId: _agentId }: EnsureRepoContext
@@ -847,7 +847,7 @@ async function executeRunAgent(
     agentsForTaskPlacement(agentManager, task),
     role,
     ownerId,
-    (agentId: any) => tasksByAgent.get(agentId) || [],
+    agentId => tasksByAgent.get(agentId) || [],
     task.boardId || null,
     task.repoFullName || null
   ) as any;
@@ -1233,7 +1233,7 @@ const SIMPLE_MODES = {
 
 async function _runSimpleMode(
   modeName: 'title' | 'set_type',
-  agent: Agent,
+  agent: LiveAgent,
   task: Task,
   { agentManager, io: _io, execStartMsgIdx, execStartedAt }: ModeRunContext
 ): Promise<ActionResult> {
@@ -1281,7 +1281,7 @@ async function _runSimpleMode(
 }
 
 async function _runRefineMode(
-  agent: Agent,
+  agent: LiveAgent,
   task: Task,
   instructions: string,
   { agentManager, io: _io, execStartMsgIdx, execStartedAt }: ModeRunContext
@@ -1332,7 +1332,7 @@ async function _runRefineMode(
 const MAX_DECIDE_NO_DECISION = 4;
 
 async function _runDecideMode(
-  agent: Agent,
+  agent: LiveAgent,
   task: Task,
   instructions: string,
   columns: WorkflowColumn[],

@@ -400,7 +400,7 @@ export const crudMethods = {
   },
 
   /** Drop all in-memory state for an agent. */
-  _forgetAgent(this: any, id: string): void {
+  _forgetAgent(this: import('./index.js').AgentManager, id: string): void {
     this._taskQueues.delete(id);
     this._chatLocks.delete(id);
     const pendingTimer = this._updateTimers.get(id);

@@ -150,7 +150,7 @@ interface ProfileManager {
   } | null;
   addActionLog?: (agentId: string, type: string, message: string) => void;
   _emit?: (event: string, payload: unknown) => void;
-  _sanitize?: (agent: unknown) => unknown;
+  _sanitize?(agent: unknown): unknown;
 }
 
 /**

@@ -36,6 +36,7 @@ import { parseAgentProjection } from '../services/agentManager/projection.js';
 import { taskPlacementSchema } from '../schemas/tasks.js';
 import { validateDependencies } from '../services/workflow/dependencies.js';
 import { createTaskFromRequest } from './lib/createTask.js';
+import { toLiveAgent } from '../services/agentManager/types.js';
 import type { AgentManager } from '../services/agentManager/index.js';
 import {
   APPROVAL_REQUIRED_MESSAGE,
@@ -422,7 +423,7 @@ export function agentRoutes(agentManager: AgentManager) {
         return;
       }
       agent.conversationHistory = Array.isArray(fresh.conversationHistory)
-        ? fresh.conversationHistory
+        ? toLiveAgent(fresh).conversationHistory
         : [];
       // History diverged from whatever the runner's JSONL holds — force a fresh
       // CLI session on next call so the model sees the reloaded history.

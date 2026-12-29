@@ -1,7 +1,7 @@
 import { ROOT_TREE_LIMIT } from '../execution/executionProvider.js';
 import type { ExecutionManager } from '../execution/executionManager.js';
 
-type Checkout = { project: string; projectChangedAt?: string | null };
+type Checkout = { project: string | null; projectChangedAt?: string | null };
 type Runner = Pick<ExecutionManager, 'listDir'>;
 const guides = new WeakMap<Checkout, Checkout & { file: Promise<string | null> }>();
 

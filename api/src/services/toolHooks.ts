@@ -20,7 +20,7 @@ export interface HookCheckResult {
 }
 
 export function checkToolHooks(
-  config: ToolHooksConfig | undefined,
+  config: ToolHooksConfig | null | undefined,
   toolName: string,
   args: string[]
 ): HookCheckResult {

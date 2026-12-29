@@ -13,6 +13,7 @@ import { projectObject, type FieldProjection } from '../../lib/projection.js';
 import type { Task, TaskWriteInput } from '../database/tasks.js';
 import type { RecurrenceInput, RecurrenceTask } from '../taskRecurrence.js';
 import { setAgentSyncListener, type Agent, type AgentSyncEvent } from '../database/agents.js';
+import { toLiveAgent, type LiveAgent, type TaskVerdict } from './types.js';
 import type { NativeToolCall } from '../nativeTools.js';
 import type { LoopTurnMetrics } from './loopMetrics.js';
 import type { SessionClaims } from '../../middleware/session.js';
@@ -71,6 +72,7 @@ export interface AgentManager {
   convertToBatch(id: string, size: number): Promise<any[] | null>;
   update(id: string, updates: any): Promise<any>;
   delete(id: string): Promise<boolean>;
+  _forgetAgent(id: string): void;
   resetInstructionsByRole(role: string): Promise<{ error: string | null; reset: string[] }>;
   updateAllProjects(project: string | null, agentIdFilter?: Set<string> | null): Promise<any[]>;
 
@@ -93,7 +95,7 @@ export interface AgentManager {
 
   // ── status.ts ──
   _tasksByAgentMap(): Promise<Map<string, any[]>>;
-  _buildAgentStatus(agent: any, todoList: any[]): any;
+  _buildAgentStatus(agent: LiveAgent, todoList: any[]): any;
   _countTasks(todoList: any[]): {
     waiting: number;
     active: number;
@@ -101,7 +103,7 @@ export interface AgentManager {
     error: number;
     total: number;
   };
-  _applyTokenFloor(agent: any, db: { input: number; output: number } | undefined): void;
+  _applyTokenFloor(agent: LiveAgent, db: { input: number; output: number } | undefined): void;
   _enrichAllAgentsStats(): Promise<void>;
   _enrichAgentStats(agentId: string): Promise<void>;
   getAgentStatus(id: string): Promise<any | null>;
@@ -215,20 +217,24 @@ export interface AgentManager {
   removeSkill(agentId: string, skillId: string): boolean;
 
   // ── conversation.ts ──
-  _teardownRuntimeConnections(agentId: string, agent: any, logTag: string): Promise<boolean>;
+  _teardownRuntimeConnections(agentId: string, agent: LiveAgent, logTag: string): Promise<boolean>;
   clearHistory(agentId: string): Promise<boolean>;
   reloadContext(agentId: string): Promise<boolean>;
   restartRuntime(agentId: string): Promise<boolean>;
   // `afterIndex` arrives straight from a route param, so a numeric string is
   // just as valid as a number — the implementation parseInt()s it either way.
   truncateHistory(agentId: string, afterIndex: number | string): any[] | null;
-  _switchProjectContext(agent: any, oldProject: string | null, newProject: string | null): void;
+  _switchProjectContext(
+    agent: LiveAgent,
+    oldProject: string | null,
+    newProject: string | null
+  ): void;
   buildVoiceInstructions(agentId: string): Promise<string>;
 
   // ── chat.ts ──
   _releaseChat(id: string, isTopLevel: boolean, status?: 'idle' | null): void;
   _failChat(
-    agent: any,
+    agent: LiveAgent,
     id: string,
     isTopLevel: boolean,
     errMessage: string,
@@ -246,26 +252,27 @@ export interface AgentManager {
   ): Promise<any>;
   _cleanMarkdown(response: string): string;
   _buildSystemPrompt(
-    agent: any,
+    agent: LiveAgent,
     id: string,
     delegationDepth: number,
     turnSkills?: Awaited<ReturnType<typeof import('./skillLoading.js').skillPrompt>>
   ): Promise<string>;
   buildRunnerInstructions(id: string): Promise<string>;
   _assembleMessages(
-    agent: any,
+    agent: LiveAgent,
     messages: any[],
     systemContent: string,
     userMessage: string,
     delegationDepth: number,
     messageMeta: any,
-    streamCallback: any
+    streamCallback: any,
+    images?: unknown[] | null
   ): Promise<{ managesContext: boolean; isTaskExecution: boolean; activeTaskId: string | null }>;
   _consumeStream(
     provider: any,
     messages: any[],
     ctx: {
-      agent: any;
+      agent: LiveAgent;
       id: string;
       useCliRunner: boolean;
       streamCallback: any;
@@ -288,7 +295,7 @@ export interface AgentManager {
     toolCalls: NativeToolCall[];
   }>;
   _streamAndContinue(
-    agent: any,
+    agent: LiveAgent,
     id: string,
     messages: any[],
     llmConfig: any,
@@ -308,7 +315,7 @@ export interface AgentManager {
   }>;
   _recordLoopMetrics(taskId: string, entry: LoopTurnMetrics): void;
   _processPostResponseActions(
-    agent: any,
+    agent: LiveAgent,
     id: string,
     fullResponse: string,
     delegationDepth: number
@@ -361,8 +368,8 @@ export interface AgentManager {
       trustLevel?: TaskTrustLevel | null;
       securityFlags?: SecurityFlag[];
     }
-  ): Promise<any | null>;
-  toggleTask(agentId: string, taskId: string): Promise<any | null>;
+  ): Promise<Task | null>;
+  toggleTask(agentId: string, taskId: string): Promise<Task | null>;
   // Same as _saveExecutionLog: `agentId` is the task's owning agent and is
   // null for a board-level task; the lookup no-ops in that case.
   setTaskStatus(
@@ -370,7 +377,7 @@ export interface AgentManager {
     taskId: string,
     status: string,
     options?: { skipAutoRefine?: boolean; by?: string | null }
-  ): Promise<any | null>;
+  ): Promise<Task | null>;
   _editTaskField<K extends keyof Task>(
     agentId: string,
     taskId: string,
@@ -378,32 +385,32 @@ export interface AgentManager {
     value: Task[K],
     options?: { by?: string; applyExtra?: (task: Task) => void }
   ): Promise<Task | null>;
-  updateTaskTitle(agentId: string | null, taskId: string, title: string): Promise<any | null>;
-  updateTaskText(agentId: string | null, taskId: string, text: string): Promise<any | null>;
+  updateTaskTitle(agentId: string | null, taskId: string, title: string): Promise<Task | null>;
+  updateTaskText(agentId: string | null, taskId: string, text: string): Promise<Task | null>;
   updateTaskRepo(
     agentId: string,
     taskId: string,
     repoFullName: string | null,
     repoProvider?: string | null
-  ): Promise<any | null>;
+  ): Promise<Task | null>;
   updateTaskSecondaryRepos(
     agentId: string,
     taskId: string,
     secondaryRepos: any
-  ): Promise<any | null>;
+  ): Promise<Task | null>;
   updateTaskStorage(
     agentId: string,
     taskId: string,
     storagePath: string | null,
     storageProvider?: string | null
-  ): Promise<any | null>;
+  ): Promise<Task | null>;
   updateTaskType(
     agentId: string | null,
     taskId: string,
     taskType: string,
     by?: string
-  ): Promise<any | null>;
-  updateTaskRecurrence(agentId: string, taskId: string, recurrence: any): Promise<any | null>;
+  ): Promise<Task | null>;
+  updateTaskRecurrence(agentId: string, taskId: string, recurrence: any): Promise<Task | null>;
   /** Applies a recurrence change to the PASSED task object (mutating it), and
    * returns the rule it created/patched, or null when recurrence is now off. */
   setTaskRecurrence(
@@ -422,20 +429,20 @@ export interface AgentManager {
   _isActiveTaskStatus(status: string): boolean;
   _getFirstColumnStatus(boardId: string): Promise<string>;
   addTaskCommit(
-    agentId: string,
+    agentId: string | null,
     taskId: string,
     hash: string,
     message: string,
     meta?: { pushed?: boolean }
-  ): Promise<any | null>;
-  removeTaskCommit(agentId: string, taskId: string, hash: string): Promise<any | null>;
-  setTaskAssignee(agentId: string, taskId: string, assigneeId: string): Promise<any | null>;
+  ): Promise<Task | null>;
+  removeTaskCommit(agentId: string, taskId: string, hash: string): Promise<Task | null>;
+  setTaskAssignee(agentId: string, taskId: string, assigneeId: string): Promise<Task | null>;
   deleteTask(agentId: string | null, taskId: string): Promise<boolean>;
-  restoreTask(taskId: string): Promise<any | null>;
-  hardDeleteTask(taskId: string): Promise<any>;
-  getDeletedTasks(): Promise<any[]>;
+  restoreTask(taskId: string): Promise<Task | null>;
+  hardDeleteTask(taskId: string): Promise<boolean>;
+  getDeletedTasks(): Promise<Task[]>;
   clearTasks(agentId: string): boolean;
-  transferTask(fromAgentId: string, taskId: string, toAgentId: string): Promise<any | null>;
+  transferTask(fromAgentId: string, taskId: string, toAgentId: string): Promise<Task | null>;
   executeTask(
     agentId: string,
     taskId: string,
@@ -452,11 +459,69 @@ export interface AgentManager {
   _refreshWorkflowManagedStatuses(): void;
   stopTaskLoop(): void;
   _processRecurringTasks(): Promise<void>;
-  _processRecurringTemplate(template: any, now: number): Promise<void>;
-  _countBlockingOccurrences(template: any, now: number): Promise<number>;
+  _processRecurringTemplate(template: TaskWriteInput, now: number): Promise<void>;
+  _countBlockingOccurrences(template: TaskWriteInput, now: number): Promise<number>;
   _processNextPendingTasks(): void;
   // `creatorAgentId` is the task's owning agent — null for a board-level task;
   // the implementation only logs it.
+  _checkTerminalAuthError(executorId: string): Promise<string | null>;
+  _pollTaskVerdict(
+    taskId: string,
+    taskText: string,
+    startStatus: string | undefined,
+    options?: { acceptCompletion?: boolean }
+  ): Promise<TaskVerdict | null>;
+  _waitIntervalOrVerdict(
+    taskId: string,
+    taskText: string,
+    startStatus: string | undefined,
+    ms: number,
+    onSlice?: (() => Promise<void>) | null
+  ): Promise<TaskVerdict | null>;
+  _sendPromptStreamed(
+    executorId: string,
+    executor: LiveAgent,
+    prompt: string,
+    options?: { terminalDriven?: boolean; label?: string }
+  ): Promise<void>;
+  _probeCliAuth(
+    taskId: string,
+    executorId: string,
+    executorName: string,
+    taskText: string,
+    startStatus: string | undefined
+  ): Promise<string | null>;
+  _immediateIdleRetry(
+    taskId: string,
+    executorId: string,
+    executorName: string,
+    taskText: string,
+    startStatus: string | undefined
+  ): Promise<string | null>;
+  _reminderLoop(
+    taskId: string,
+    executorId: string,
+    executorName: string,
+    taskText: string,
+    startStatus: string | undefined,
+    options?: { terminalDriven?: boolean; gitBaselineHead?: string | null }
+  ): Promise<string>;
+  _awaitExecutionVerdict(
+    creatorAgentId: string | null,
+    taskId: string,
+    executorId: string,
+    executorName: string,
+    taskText: string,
+    options: { terminalDriven: boolean; gitBaselineHead: string | null }
+  ): Promise<string>;
+  _watchExecutionPhases(
+    taskId: string,
+    executorId: string,
+    executorName: string,
+    taskText: string,
+    startStatus: string | undefined,
+    options: { terminalDriven: boolean; gitBaselineHead: string | null }
+  ): Promise<string>;
   _waitForExecutionComplete(
     creatorAgentId: string | null,
     taskId: string,
@@ -465,11 +530,16 @@ export interface AgentManager {
     taskText: string,
     options?: any
   ): Promise<string>;
-  _resumeActiveTask(agentId: string, agent: any, task: any, reserved?: () => void): Promise<void>;
-  getTask(taskId: string): Promise<any | null>;
-  saveTaskDirectly(task: any): any;
+  _resumeActiveTask(
+    agentId: string | null,
+    agent: LiveAgent | undefined,
+    task: Task,
+    reserved?: () => void
+  ): Promise<void>;
+  getTask(taskId: string): Promise<Task | null>;
+  saveTaskDirectly(task: Task): any;
   _enqueueAgentTask(agentId: string, taskFn: () => Promise<any>): Promise<any>;
-  _resolveTaskRef(idOrPrefix: string): Promise<{ task: any; agentId: string | null } | null>;
+  _resolveTaskRef(idOrPrefix: string): Promise<{ task: Task; agentId: string | null } | null>;
   /** Pops the auth error a CLI runner recorded for this task, if any. */
   _consumeTaskAuthError(taskId: string): string | null;
   /** Drops a stale stop signal so the next run isn't cancelled on arrival. */
@@ -487,7 +557,7 @@ export interface AgentManager {
   _isReassigningStatus(boardId: string | null, status: string): boolean;
 
   // ── workflow.ts ──
-  _evaluateCondition(cond: any, task: any): boolean;
+  _evaluateCondition(cond: any, task: Task): boolean;
   agentHasActiveTask(agentId: string, excludeTaskId?: string | null): Promise<boolean>;
   _validTransition(t: any): boolean;
   _columnExists(workflow: any, columnId: string): boolean;
@@ -502,7 +572,7 @@ export interface AgentManager {
     safetyRatio: number;
   };
   _estimateTokens(messages: any[]): number;
-  _safeMaxTokens(messages: any[], agent: any, llmConfig?: any): number;
+  _safeMaxTokens(messages: any[], agent: LiveAgent, llmConfig?: any): number;
   _isContextExceededError(errMsg: string): boolean;
   _classifyLlmRequestError(
     err: LlmRequestError,
@@ -516,7 +586,7 @@ export interface AgentManager {
     contextLimit: number,
     reserveOutputTokens?: number
   ): boolean;
-  _compactHistory(agent: any, keepRecent?: number): Promise<void>;
+  _compactHistory(agent: LiveAgent, keepRecent?: number): Promise<void>;
 }
 
 /** Active stream snapshot kept in memory so that reconnecting / late-joining
@@ -579,7 +649,7 @@ export function sameModelId(a: string | null | undefined, b: string | null | und
 }
 
 export class AgentManager {
-  agents: Map<string, Agent>;
+  agents: Map<string, LiveAgent>;
   abortControllers: Map<string, AbortController>;
   _taskQueues: Map<string, Promise<any>>;
   _chatLocks: Map<string, string>;
@@ -618,10 +688,14 @@ export class AgentManager {
   _loopProcessing: Set<string> | undefined;
   _taskResumeFailures: Map<string, { count: number; lastFailedAt: number }> | undefined;
   _workflowManagedStatuses: Set<string> | undefined;
+  /** Last logged content of _workflowManagedStatuses, to log only changes. */
+  _workflowManagedStatusesKey: string | undefined;
   _workflowManagedByBoard: Map<string, Set<string>> | undefined;
   _reassigningByBoard: Map<string, Set<string>> | undefined;
   _reassigningStatuses: Set<string> | undefined;
   _staleActionCleanupDone: boolean | undefined;
+  _envLockWarned: boolean | undefined;
+  _signalPurgeTick: number | undefined;
 
   constructor(
     io: any,
@@ -698,20 +772,14 @@ export class AgentManager {
     setAgentSyncListener(event => this._onAgentSync(event));
     try {
       const agents = await getAllAgents();
-      for (const agent of agents) {
+      for (const stored of agents) {
+        const agent = toLiveAgent(stored);
         agent.status = 'idle';
         agent.currentTask = null;
         agent.currentThinking = '';
-        agent.actionLogs = agent.actionLogs || [];
-        agent.skills = agent.skills || [];
-        agent.mcpServers = agent.mcpServers || [];
-        agent.mcpAuth = agent.mcpAuth || {};
-        agent.credentials = agent.credentials || {};
         agent.isVoice = agent.isVoice || false;
         agent.voice = agent.voice || 'alloy';
         agent.ttsEnabled = agent.ttsEnabled || false;
-        agent.projectContexts = agent.projectContexts || {};
-        agent.runnerSessions = agent.runnerSessions || {};
         // A switch interrupted by a restart never finished; older rows may
         // still carry the flag from before it was excluded from persistence.
         agent.projectSwitching = false;
@@ -816,7 +884,7 @@ export class AgentManager {
    * config declaring a cost for it wins; otherwise the chain above applies.
    */
   _resolveUsageCost(
-    agent: any,
+    agent: LiveAgent,
     inputTokens: number,
     outputTokens: number,
     reportedModel?: string,
@@ -831,7 +899,7 @@ export class AgentManager {
     const configs = this._getLlmConfigsCached();
     if (reportedModel && !sameModelId(reportedModel, resolved.model)) {
       const reported = configs.find(
-        (c: any) =>
+        c =>
           sameModelId(c.model, reportedModel) &&
           (c.costPerInputToken != null || c.costPerOutputToken != null)
       );
@@ -842,16 +910,13 @@ export class AgentManager {
     if (resolved.costPerInputToken != null && resolved.costPerOutputToken != null) {
       return price(resolved.costPerInputToken, resolved.costPerOutputToken);
     }
-    const byId = agent.llmConfigId
-      ? configs.find((c: any) => c.id === agent.llmConfigId)
-      : undefined;
+    const byId = agent.llmConfigId ? configs.find(c => c.id === agent.llmConfigId) : undefined;
     const model = resolved.model || 'unknown';
     const candidate =
       byId && (byId.costPerInputToken != null || byId.costPerOutputToken != null)
         ? byId
         : configs.find(
-            (c: any) =>
-              c.model === model && (c.costPerInputToken != null || c.costPerOutputToken != null)
+            c => c.model === model && (c.costPerInputToken != null || c.costPerOutputToken != null)
           );
     if (candidate) {
       return price(candidate.costPerInputToken || 0, candidate.costPerOutputToken || 0);
@@ -860,7 +925,7 @@ export class AgentManager {
   }
 
   _recordUsage(
-    agent: any,
+    agent: LiveAgent,
     inputTokens: number,
     outputTokens: number,
     contextTokens: number = 0,
@@ -888,7 +953,7 @@ export class AgentManager {
   }
 
   _recordUsageDirect(
-    agent: any,
+    agent: LiveAgent,
     inputTokens: number,
     outputTokens: number,
     costUsd: number,
@@ -931,7 +996,7 @@ export class AgentManager {
 
   // ─── Utility methods ────────────────────────────────────────────────
 
-  _sanitize(agent: any) {
+  _sanitize(agent: LiveAgent) {
     const { mcpAuth, credentials, ...rest } = agent;
     const sanitizedMcpAuth: Record<string, any> = {};
     if (mcpAuth && typeof mcpAuth === 'object') {
@@ -965,12 +1030,12 @@ export class AgentManager {
     return sanitized;
   }
 
-  _projectSanitizedAgent(agent: any, projection: FieldProjection | null | undefined) {
+  _projectSanitizedAgent(agent: LiveAgent, projection: FieldProjection | null | undefined) {
     const sanitized = this._sanitize(agent);
     return projection ? projectObject(sanitized, projection, ['id']) : sanitized;
   }
 
-  _sanitizeForList(agent: any) {
+  _sanitizeForList(agent: LiveAgent) {
     return this._projectSanitizedAgent(agent, defaultAgentListProjection());
   }
 
@@ -1052,7 +1117,7 @@ export class AgentManager {
     userBoardIds: Set<string>
   ): ActiveStream[] {
     const accessible = this._agentsForUser(userId, role, userBoardIds);
-    const accessibleIds = new Set(accessible.map((a: any) => a.id));
+    const accessibleIds = new Set(accessible.map(a => a.id));
     const out: ActiveStream[] = [];
     for (const [id, stream] of this._activeStreams) {
       if (accessibleIds.has(id)) out.push(stream);
@@ -1067,7 +1132,9 @@ export class AgentManager {
    * is the single source of truth, so this is a thin wrapper over the
    * prefix-capable accessor, resolving tasks regardless of owner.
    */
-  async _resolveTaskRef(idOrPrefix: string): Promise<{ task: any; agentId: string | null } | null> {
+  async _resolveTaskRef(
+    idOrPrefix: string
+  ): Promise<{ task: Task; agentId: string | null } | null> {
     const dbTask = await getTaskByIdPrefix(idOrPrefix);
     if (!dbTask) return null;
     return { task: dbTask, agentId: dbTask.agentId ?? null };
@@ -1164,10 +1231,15 @@ export class AgentManager {
 }
 
 // ─── Apply mixins to prototype ───────────────────────────────────────
-Object.assign(AgentManager.prototype, lifecycleMethods);
-Object.assign(AgentManager.prototype, chatMethods);
-Object.assign(AgentManager.prototype, toolsMethods);
-Object.assign(AgentManager.prototype, parsingMethods);
-Object.assign(AgentManager.prototype, tasksMethods);
-Object.assign(AgentManager.prototype, workflowMethods);
-Object.assign(AgentManager.prototype, compactionMethods);
+// `satisfies` ties the mixins to the interface above: a method missing from it,
+// or implemented with another signature, does not compile.
+const mixins = {
+  ...lifecycleMethods,
+  ...chatMethods,
+  ...toolsMethods,
+  ...parsingMethods,
+  ...tasksMethods,
+  ...workflowMethods,
+  ...compactionMethods,
+} satisfies Partial<AgentManager>;
+Object.assign(AgentManager.prototype, mixins);

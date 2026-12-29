@@ -26,8 +26,8 @@ export function byRecency(a: any, b: any): number {
  * to render it (leader gating differs) and what header to wrap it in. */
 export function agentRosterLines(agents: any[], excludeId: string): string[] {
   return agents
-    .filter((a: any) => a.id !== excludeId && a.enabled !== false)
-    .map((a: any) => {
+    .filter(a => a.id !== excludeId && a.enabled !== false)
+    .map(a => {
       const statusTag = ` [${a.status}]`;
       const projectTag = a.project ? ` [project: ${a.project}]` : ' [no project]';
       const taskInfo = a.currentTask
