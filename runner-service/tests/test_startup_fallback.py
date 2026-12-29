@@ -91,7 +91,7 @@ SENSITIVE += [
 # Cursor-positioned layouts also cut inside a line.
 SENSITIVE += [
     f"{text[:i]}{cut}{text[i:]}\nPress Enter to continue"
-    for text in ("YourPINis123456", "YourOTPis123456", "EnterthePIN123456", "Your TOTP is 123456",
+    for text in ("Enter your verification: abcdefgh", "YourPINis123456", "YourOTPis123456", "EnterthePIN123456", "Your TOTP is 123456",
                  "Go toPIN 123456", "Enter aPIN 123456", "Your code is 123456",
                  "Enter the key private-value", "Your Claude Code is abcdefgh")
     for cut in (" ", "    ", "\t", ".", "-", "_", "│", " │ ", "\u200b")
@@ -103,6 +103,27 @@ SENSITIVE += [
 ]
 SENSITIVE += ["Skip insertPIN123456\nPress Enter to continue",
               "Do not pasteP INis123456\nPress Enter to continue"]
+# Other labels, requests for typed input, and numbers with no label at all.
+SENSITIVE += [
+    f"{text}\nPress Enter to continue"
+    for text in (
+        *(f"{intro} {value}" for value in ("123456", "abcdefgh", "private-value") for intro in (
+            "Enter your verification:", "Your verification is", "Verify:", "Authenticator:",
+            "Authorization:", "Enter the value:", "Type your answer:", "Paste it here:",
+            "Enterthevalue", "Enter the name")),
+        "123456", "123 456", "123-456", "12\n3456", "│ 123 │\n│ 456 │", "Received 12345678",
+    )
+]
+# An exception only holds before something known to be harmless.
+SENSITIVE += [
+    text
+    for use in ("Press any key", "Hit any key", "Use the arrow keys", "The key bindings",
+                "Select a code theme", "Open code review", "Up to 200k tokens", "Welcome to Claude Code")
+    for sep in (" ", "\n", " │\n│ ", ": ", " is ", " = ", " - ")
+    for value in ("private-value", "abcdefgh", "ABCDEFGH")
+    for text in (f"{use}{sep}{value}", f"{use}{sep}{value}\nPress Enter to continue",
+                 f"{use}{sep}{value}? [y/n]")
+]
 
 
 @pytest.mark.parametrize("screen, reply, keys", [
@@ -155,6 +176,10 @@ def test_known_incomplete_and_sensitive_screens_are_not_delegated(screen):
     "Select a tool\n› 1. Claude Code\n  2. OpenCode\n  3. Codex",
     "Use the arrow keys to choose\n› Simple\n  Full",
     "Skip in 5 seconds, do not panic. Press Enter to continue",
+    "Press any key to continue, or press Enter to continue",
+    "Use the arrow keys to navigate, then press Enter to select\n› Simple\n  Full",
+    "Enter your choice\n1. Simple\n2. Full",
+    "Released 2026-12-29 on port 3000, then press Enter to continue",
     "Setup: installing the app in /workspace. Press Enter to continue",
     "Root privileges are not provided.\nNeed help?\nInstall the docs. Press Enter to continue",
 ])

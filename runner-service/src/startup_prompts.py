@@ -251,35 +251,44 @@ _LAYOUT = r"[\s|\u2500-\u257f]"
 # draws borders through it, and cursor-positioned TUIs lose its spaces.
 _SENSITIVE_LABEL = re.compile(
     r"code|token|secret|key|password|passwd|pwd|passphrase|credential|2fa|mfa|mnemonic|"
-    r"(?:recovery|seed|backup)phrase|pin|otp"
+    r"(?:recovery|seed|backup)phrase|pin|otp|"
+    r"verif|authenticat|authorization|bearer|activation|confirmationnumber|"
+    # A request to type something is not a confirmation: no answer of ours can be right,
+    # and what is already typed may be a credential, whatever its name.
+    r"paste|(?:enter|type|input|provide)(?:in)?(?:your|the|this)"
+    r"(?!choice|selection|option|numberof)"
 )
+# A one-time code needs no label at all. Searched with the layout removed.
+_LONG_NUMBER = re.compile(r"\d{6}|(?<!\d)\d{3}-\d{3}(?!\d)")
 # The only exceptions, matched on the screen as displayed so that each one is made of
 # whole words. When in doubt leave a use out: the cost is one manual answer, while a
-# wrong exception sends a credential to the provider. "~" stands for optional layout.
+# wrong exception sends a credential to the provider. List what may follow a use, never
+# what may not: "Press any key private-value". "~" stands for optional layout, "END" for
+# the end of a phrase.
 _HARMLESS_USE = re.compile(
     r"""
-    (?<![a-z0-9])(?:codex|codebase|keyboard|keybindings?|key~bindings)(?![\w-])(?!~[:=→])
+    (?<![a-z0-9])(?:codex|codebase|keyboard|keybindings?)(?![\w-])(?!~[:=→])
+    | \bkey~bindings(?=~(?:END|(?:is|are)~(?:ready|available|enabled)(?![\w-])))
     # Product names, only before something known not to be a value.
     | (?P<product>claude~-?code|open-?code|vs~-?code)(?=~(?:
-          $ | [.,;!?)❯›▶]
+          END
         | v?\d+(?:\.\d+){2,}(?![\w-])
-        | \d[.)]\s
         | (?:press|detected|can|will|may|wants|requires
             |is~(?:ready|installed|running|starting|available|up~to~date))(?![\w-])
       ))
     # Source code.
     | \b(?P<topic>code~(?:theme|editor|style|review|assistant|agent|block|snippet|completion)s?)
-      (?![\w-])(?!~(?:is\b|[:=→]))
+      (?=~(?:END))
     | \b(?:write|writing|edit|editing|run|running|execute|executing|review|reviewing)~code
       (?=[.,;!]~(?:$|only\b|press\b))
     | \bwith~code~you~trust\b
     | \bcode\.(?:claude|visualstudio)\.com(?=/|\s|$)
     # Model sizes.
-    | \b\d+(?:\.\d+)?[km]~tokens(?![\w-])(?!~(?:is\b|are\b|[:=→]))
+    | \b\d+(?:\.\d+)?[km]~tokens(?=~(?:END))
     # Keys to press.
-    | \b(?:press|hit)~any~key(?![\w-])(?!~(?:is\b|[:=→]))
-    | \barrow~keys?(?![\w-])(?!~(?:is\b|[:=→]))
-    """.replace("~", _LAYOUT + "*"),
+    | \b(?:press|hit)~any~key(?=~(?:$|to~(?:continue|start|exit|close|skip)(?![\w-])))
+    | \barrow~keys?(?=~(?:$|to~(?:choose|select|navigate|move|change|pick)(?![\w-])))
+    """.replace("END", r"$|[.,;!?)❯›▶]|\d[.)]\s").replace("~", _LAYOUT + "*"),
     re.I | re.X,
 )
 # "Your code editor", "Enter Claude Code": what follows may well be a credential.
@@ -287,7 +296,7 @@ _ASKS_FOR = re.compile(r"(?:your|new|enter|paste|type|copy|input|provide|the)$",
 # Short enough to appear inside or across ordinary words, which are excluded below. Any
 # other occurrence counts, wherever the terminal cuts it ("YourP INis…").
 _HARMLESS_WORD = re.compile(
-    r"\b(?:typing|mapping|skipping|shipping|stopping|dropping|wrapping|helping|keeping|"
+    r"\b(?:then|typing|mapping|skipping|shipping|stopping|dropping|wrapping|helping|keeping|"
     r"developing|grouping|scraping|escaping|spinners?|spinning|pinned|opinions?|alpine)\b",
     re.I,
 )
@@ -312,7 +321,10 @@ def _drop_harmless(match: re.Match) -> str:
 def is_sensitive(text: str) -> bool:
     """Whether the text may ask for or show a credential, however it is laid out.
     Such a screen goes to the user, never to a model."""
-    text = _HARMLESS_USE.sub(_drop_harmless, text.replace("\0", ""))
+    text = text.replace("\0", "")
+    if _LONG_NUMBER.search(re.sub(_LAYOUT + "+", "", text)):
+        return True
+    text = _HARMLESS_USE.sub(_drop_harmless, text)
     text = _HARMLESS_GAP.sub("\\g<0>\0", _HARMLESS_WORD.sub("\0", text))
     return bool(_SENSITIVE_LABEL.search(re.sub(r"[^a-z0-9\0]+", "", text.lower())))
 
