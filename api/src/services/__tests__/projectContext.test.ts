@@ -1,4 +1,4 @@
-import { asManager } from './helpers/fakeManager.js';
+import { asAgent, asManager } from './helpers/fakeManager.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { RunnerExecutionProvider } from '../execution/runnerExecutionProvider.js';
@@ -48,6 +48,20 @@ test('returning to a repository restores its own history and clears transient th
   const history = agent.conversationHistory;
   change('owner/a', 'owner/a');
   assert.equal(agent.conversationHistory, history);
+});
+
+test('a confined repo switch neither restores nor parks normal-run context', () => {
+  const parked = { conversationHistory: [{ role: 'user', content: 'private' }] };
+  const agent = asAgent({
+    securityProfile: { mode: 'external', taskId: 'external' },
+    conversationHistory: [{ role: 'user', content: 'untrusted' }],
+    runnerSessions: { cli: 'external' },
+    projectContexts: { 'owner/b': parked },
+  });
+  conversationMethods._switchProjectContext.call(asManager({}), agent, 'owner/a', 'owner/b');
+  assert.deepEqual(agent.conversationHistory, []);
+  assert.deepEqual(agent.runnerSessions, {});
+  assert.deepEqual(agent.projectContexts, { 'owner/b': parked });
 });
 
 test('manual and bulk switches await preparation and preserve history on failure', async () => {

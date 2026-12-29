@@ -6,10 +6,10 @@
  *
  *  - a field changed on one side only takes that side's value;
  *  - lists and maps merge entry by entry, counters add both increments;
- *  - a value changed on both sides keeps the LOCAL one (the last to be written)
- *    and is reported in `conflicts`, by field name only, never by value;
+ *  - a value changed on both sides normally keeps the last write. A concurrent
+ *    restriction beats removal. Conflicts contain field names only;
  *  - the conversation is tied to a repo and to a security profile. It is never
- *    mixed across a change of either: one side's context is taken whole.
+ *    reused unless both match the merged record.
  */
 
 type Fields = Record<string, unknown>;
@@ -38,15 +38,7 @@ export interface MergeInput {
  * here. `_`-prefixed fields (retry counters, caches) belong with these. */
 const RUNTIME_FIELDS = new Set(['status', 'currentTask', 'currentThinking']);
 
-/** Fields that only make sense together: see the header. */
-const CONTEXT_FIELDS = [
-  'project',
-  'projectChangedAt',
-  'securityProfile',
-  'conversationHistory',
-  'runnerSessions',
-  'loadedSkills',
-];
+const CONVERSATION_FIELDS = ['conversationHistory', 'runnerSessions', 'loadedSkills'];
 
 const LIST_FIELDS = new Set([
   'conversationHistory',
@@ -224,38 +216,72 @@ function mergeField(key: string, input: MergeInput): { value: unknown; conflict:
 const historyOf = (side: Fields | null): unknown[] =>
   Array.isArray(side?.conversationHistory) ? side.conversationHistory : [];
 
-/** Which side's conversation context to keep whole, or null to merge normally. */
-function contextWinner({ base, local, remote }: MergeInput): 'local' | 'remote' | null {
-  const differs = (a: Fields, b: Fields) =>
-    !same(a.project, b.project) || !same(a.securityProfile, b.securityProfile);
-  if (!differs(local, remote)) return null;
-  return !base || differs(local, base) ? 'local' : 'remote';
+/** Resolve the two independent edits before choosing a conversation. A repo
+ * switch is never evidence that this writer meant to leave confinement. */
+function resolveContext(input: MergeInput, conflicts: Set<string>) {
+  const { base, local, remote } = input;
+  const repo = pick(base?.project, local.project, remote.project);
+  const profile = pick(base?.securityProfile, local.securityProfile, remote.securityProfile);
+  if (repo.conflict) conflicts.add('project');
+  if (profile.conflict) {
+    conflicts.add('securityProfile');
+    // An explicit exit is valid only if the other writer didn't replace
+    // the profile in the meantime.
+    if (!local.securityProfile && remote.securityProfile) profile.from = 'remote';
+  }
+  const project = input[repo.from].project;
+  const securityProfile = input[profile.from].securityProfile;
+  const matches = (side: Fields) =>
+    same(side.project, project) && same(side.securityProfile, securityProfile);
+  const useLocal = matches(local);
+  const useRemote = matches(remote);
+  const conversation =
+    useLocal && useRemote ? 'merge' : useLocal ? 'local' : useRemote ? 'remote' : 'reset';
+  return { repo: repo.from, profile: profile.from, conversation } as const;
 }
 
 export function mergeAgent(input: MergeInput): AgentMerge {
   const { base, local, live, remote } = input;
   const changes = new Map<string, unknown>();
   const conflicts = new Set<string>();
-  const winner = contextWinner(input);
+  const { repo, profile, conversation } = resolveContext(input, conflicts);
+
+  if (repo === 'remote') {
+    changes.set('project', remote.project);
+    changes.set('projectChangedAt', remote.projectChangedAt);
+  }
+  if (profile === 'remote') changes.set('securityProfile', remote.securityProfile);
+  if (conversation === 'remote' || conversation === 'reset') {
+    changes.set('currentThinking', '');
+    changes.set('_compactionArmed', undefined);
+    const source: Fields =
+      conversation === 'remote' ? remote : { conversationHistory: [], runnerSessions: {} };
+    for (const key of CONVERSATION_FIELDS) changes.set(key, source[key]);
+  }
 
   for (const key of new Set([...Object.keys(local), ...Object.keys(remote)])) {
     if (key === 'id' || key.startsWith('_') || RUNTIME_FIELDS.has(key)) continue;
-    if (winner && CONTEXT_FIELDS.includes(key)) {
-      if ((key === 'project' || key === 'securityProfile') && base) {
-        if (pick(base[key], local[key], remote[key]).conflict) conflicts.add(key);
-      }
-      if (winner === 'remote' && !same(local[key], remote[key])) changes.set(key, remote[key]);
-      continue;
-    }
+    if (key === 'project' || key === 'securityProfile') continue;
+    if (key === 'projectChangedAt' && !same(local.project, remote.project)) continue;
+    if (conversation !== 'merge' && CONVERSATION_FIELDS.includes(key)) continue;
     const { value, conflict } = mergeField(key, input);
     if (conflict) conflicts.add(key);
     if (value !== live[key]) changes.set(key, value);
   }
 
-  if (winner) {
+  if (conversation === 'reset') {
+    // Neither writer has worked in this (project, profile) pair. Even a
+    // single side's history or CLI session would cross a boundary.
+    if (historyOf(local).length || historyOf(remote).length) conflicts.add('conversationHistory');
+    for (const side of [local, remote]) {
+      if (isFields(side.runnerSessions) && Object.keys(side.runnerSessions).length)
+        conflicts.add('runnerSessions');
+      if (side.loadedSkills) conflicts.add('loadedSkills');
+    }
+  } else if (conversation !== 'merge') {
     // Messages the discarded context gained since `base` must not vanish.
-    const loser = winner === 'local' ? remote : local;
-    const kept = winner === 'local' ? local : remote;
+    const loser = conversation === 'local' ? remote : local;
+    const kept = input[conversation];
     const known = indexList(historyOf(base));
     const gained = [...indexList(historyOf(loser)).keys()].some(key => !known.has(key));
     if (gained) {

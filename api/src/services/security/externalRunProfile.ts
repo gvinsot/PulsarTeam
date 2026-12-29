@@ -185,7 +185,12 @@ export async function enterRunProfileForTask(
   agent.currentThinking = '';
   agent.runnerSessions = {};
   delete agent._compactionArmed;
-  await saveAgent(agent as Parameters<typeof saveAgent>[0]);
+  const saved = await saveAgent(agent as Parameters<typeof saveAgent>[0]);
+  // A concurrent external task can win over this run's attempted exit.
+  // Do not start a normal task in its context or announce a false release.
+  if (saved === false || agent.securityProfile?.taskId !== (wantExternal ? task.id : undefined)) {
+    throw new Error('Could not establish the requested agent security profile');
+  }
 
   // The CLI's permissions and instruction file are applied at spawn: closing
   // the session makes the next input spawn a CLI under the new profile.

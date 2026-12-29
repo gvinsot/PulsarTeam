@@ -19,6 +19,7 @@ import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
 const saved: any[] = [];
+let concurrentProfile: { mode: 'external'; taskId: string; since: string } | undefined;
 let runningTask: any = null;
 let runningThrows = false;
 
@@ -26,6 +27,7 @@ mock.module('../database/agents.js', {
   namedExports: {
     refreshAgent: async () => {},
     saveAgent: async (agent: any) => {
+      if (concurrentProfile) agent.securityProfile = concurrentProfile;
       saved.push(structuredClone(agent));
     },
   },
@@ -196,6 +198,21 @@ test('switching to another external task, or back to a regular one, resets again
   assert.equal(agent.securityProfile, undefined, 'released');
   assert.deepEqual(agent.conversationHistory, [], 'the injected text does not reach the next task');
   assert.deepEqual(mgr.closed, ['agent-1', 'agent-1']);
+});
+
+test('a normal task cannot start if the save absorbed another external profile', async t => {
+  const mgr = makeManager();
+  const agent = makeAgent({
+    securityProfile: { mode: 'external', taskId: EXTERNAL.id, since: '' },
+  });
+  concurrentProfile = { mode: 'external', taskId: OTHER_EXTERNAL.id, since: '' };
+  t.after(() => {
+    concurrentProfile = undefined;
+  });
+  await assert.rejects(enterRunProfileForTask(mgr, agent, INTERNAL), /security profile/);
+  assert.deepEqual(agent.securityProfile, concurrentProfile);
+  assert.deepEqual(mgr.logs, []);
+  assert.deepEqual(mgr.closed, []);
 });
 
 test('a regular task on a free agent changes nothing', async () => {

@@ -265,7 +265,9 @@ export const conversationMethods = {
     agent.currentThinking = '';
     if (!agent.projectContexts) agent.projectContexts = {};
 
-    if (oldProject) {
+    // Parked contexts belong to normal runs. A profile adopted during a
+    // concurrent save must neither read them nor park untrusted messages.
+    if (oldProject && !agent.securityProfile) {
       agent.projectContexts[oldProject] = {
         conversationHistory: [...agent.conversationHistory],
         _compactionArmed: agent._compactionArmed,
@@ -277,7 +279,7 @@ export const conversationMethods = {
       );
     }
 
-    if (newProject && agent.projectContexts[newProject]) {
+    if (newProject && !agent.securityProfile && agent.projectContexts[newProject]) {
       const saved = agent.projectContexts[newProject];
       agent.conversationHistory = [...saved.conversationHistory];
       agent._compactionArmed = saved._compactionArmed;

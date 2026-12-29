@@ -600,6 +600,104 @@ const MIGRATIONS: Migration[] = [
     'DROP TRIGGER IF EXISTS track_agent_version ON agents',
     'CREATE TRIGGER track_agent_version BEFORE UPDATE ON agents FOR EACH ROW EXECUTE FUNCTION track_agent_version()',
   ]),
+  // Mirror agentMerge.resolveContext for pre-version API processes. Their
+  // full-row UPSERT never goes through the TypeScript merge.
+  sqlMigration(
+    '202612290002_agent_context',
+    'merge agent repo and security profile independently',
+    [
+      `CREATE OR REPLACE FUNCTION track_agent_version() RETURNS trigger LANGUAGE plpgsql AS $$
+     DECLARE
+       conversation CONSTANT TEXT[] := ARRAY['conversationHistory', 'runnerSessions', 'loadedSkills', '_compactionArmed'];
+       runtime_fields CONSTANT TEXT[] := ARRAY['status', 'currentTask', 'currentThinking', 'updatedAt'];
+       written JSONB := NEW.data;
+       known JSONB := COALESCE(OLD.unversioned_data, OLD.data);
+       merged JSONB := written;
+       field TEXT;
+       keep_db BOOLEAN;
+       db_project JSONB;
+       db_profile JSONB;
+       project JSONB;
+       profile JSONB;
+       matches_db BOOLEAN;
+       matches_writer BOOLEAN;
+       replaced TEXT[] := '{}';
+     BEGIN
+       IF NEW.version IS DISTINCT FROM OLD.version THEN
+         NEW.version := OLD.version + 1;
+         NEW.unversioned_data := known;
+         RETURN NEW;
+       END IF;
+
+       NEW.version := OLD.version + 1;
+       NEW.unversioned_version := NEW.version;
+       IF OLD.unversioned_version IS DISTINCT FROM OLD.version THEN
+         NEW.unversioned_conflicts := '{}';
+       END IF;
+       IF written = OLD.data OR current_setting('application_name') NOT LIKE 'pulsarteam-api%' THEN
+         RETURN NEW;
+       END IF;
+       NEW.unversioned_data := written;
+       IF known = OLD.data THEN RETURN NEW; END IF;
+
+       -- A repo change says nothing about leaving confinement. An explicit
+       -- removal also loses to a concurrently replaced external profile.
+       db_project := NULLIF(OLD.data->'project', 'null');
+       db_profile := NULLIF(OLD.data->'securityProfile', 'null');
+       project := NULLIF(written->'project', 'null');
+       profile := NULLIF(written->'securityProfile', 'null');
+       IF project IS NOT DISTINCT FROM NULLIF(known->'project', 'null') THEN
+         project := db_project;
+       END IF;
+       IF profile IS NOT DISTINCT FROM NULLIF(known->'securityProfile', 'null')
+          OR (profile IS NULL AND db_profile IS DISTINCT FROM NULLIF(known->'securityProfile', 'null')) THEN
+         profile := db_profile;
+       END IF;
+       matches_db := project IS NOT DISTINCT FROM db_project AND profile IS NOT DISTINCT FROM db_profile;
+       matches_writer := project IS NOT DISTINCT FROM NULLIF(written->'project', 'null')
+                     AND profile IS NOT DISTINCT FROM NULLIF(written->'securityProfile', 'null');
+       IF NOT matches_db AND NOT matches_writer THEN
+         merged := (merged - conversation) || '{"conversationHistory":[],"runnerSessions":{}}'::jsonb;
+       END IF;
+
+       FOR field IN SELECT jsonb_object_keys(OLD.data || written) LOOP
+         IF field = ANY(conversation) AND NOT matches_db AND NOT matches_writer THEN
+           IF left(field, 1) <> '_' AND (NULLIF(OLD.data->field, 'null') IS DISTINCT FROM merged->field
+              OR NULLIF(written->field, 'null') IS DISTINCT FROM merged->field) THEN
+             replaced := replaced || field;
+           END IF;
+           CONTINUE;
+         END IF;
+         IF NULLIF(written->field, 'null') IS NOT DISTINCT FROM NULLIF(OLD.data->field, 'null') THEN
+           CONTINUE;
+         END IF;
+         keep_db := CASE
+           WHEN field = 'securityProfile' THEN profile IS NOT DISTINCT FROM db_profile
+           WHEN field = 'projectChangedAt' AND db_project IS DISTINCT FROM NULLIF(written->'project', 'null')
+             THEN project IS NOT DISTINCT FROM db_project
+           WHEN field = ANY(conversation) AND matches_db <> matches_writer THEN matches_db
+           ELSE NULLIF(written->field, 'null') IS NOT DISTINCT FROM NULLIF(known->field, 'null')
+         END;
+         IF keep_db THEN
+           merged := merged - field;
+           IF OLD.data ? field THEN merged := merged || jsonb_build_object(field, OLD.data->field); END IF;
+           IF field = 'ownerId' THEN NEW.owner_id := OLD.owner_id; END IF;
+           IF field = 'boardId' THEN NEW.board_id := OLD.board_id; END IF;
+         END IF;
+         -- Record only the names of discarded edits, whichever side won.
+         IF NULLIF((CASE WHEN keep_db THEN written ELSE OLD.data END)->field, 'null')
+            IS DISTINCT FROM NULLIF(known->field, 'null')
+            AND field <> ALL(runtime_fields) AND left(field, 1) <> '_' THEN
+           replaced := replaced || field;
+         END IF;
+       END LOOP;
+       NEW.data := merged;
+       NEW.unversioned_conflicts := ARRAY(
+         SELECT DISTINCT unnest(NEW.unversioned_conflicts || replaced));
+       RETURN NEW;
+     END; $$`,
+    ]
+  ),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

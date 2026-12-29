@@ -193,11 +193,11 @@ export interface AgentSyncEvent {
   agent: PersistableAgent;
   /** Fields replaced in memory by another process's change. */
   refreshed: string[];
-  /** Fields changed on both sides: the value of this process was kept. */
+  /** Fields requiring arbitration or a context reset. */
   conflicts: string[];
   /** An API version unaware of `version` wrote the row since the last sync. */
   unversionedWrite: boolean;
-  /** Fields where that write replaced a newer value. */
+  /** Fields with competing edits during that write. */
   overwritten: string[];
   /** The agent was deleted elsewhere. */
   deleted: boolean;
@@ -264,12 +264,12 @@ function notify(event: AgentSyncEvent) {
   if (event.unversionedWrite) {
     console.warn(
       `⚠️ [AgentSync] Agent ${agent.id} was written by an older API version` +
-        (event.overwritten.length > 0 ? `, replacing: ${event.overwritten.join(', ')}` : '')
+        (event.overwritten.length > 0 ? `, conflicts: ${event.overwritten.join(', ')}` : '')
     );
   }
   if (event.conflicts.length > 0) {
     console.warn(
-      `⚠️ [AgentSync] Agent ${agent.id} changed in two instances, kept this one's: ${event.conflicts.join(', ')}`
+      `⚠️ [AgentSync] Agent ${agent.id} changed in two instances, conflicts: ${event.conflicts.join(', ')}`
     );
   }
   try {

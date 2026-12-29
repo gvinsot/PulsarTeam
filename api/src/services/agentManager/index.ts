@@ -762,10 +762,10 @@ export class AgentManager {
         timestamp: new Date().toISOString(),
       });
     if (event.conflicts.length > 0) {
-      report(`Changed in two API instances at once, latest kept: ${event.conflicts.join(', ')}`);
+      report(`Changed in two API instances at once, conflicts: ${event.conflicts.join(', ')}`);
     }
     if (event.overwritten.length > 0) {
-      report(`Replaced by an older API version: ${event.overwritten.join(', ')}`);
+      report(`Conflicts with an older API version: ${event.overwritten.join(', ')}`);
     }
     if (event.refreshed.length > 0) this._emit('agent:updated', this._sanitize(agent));
   }

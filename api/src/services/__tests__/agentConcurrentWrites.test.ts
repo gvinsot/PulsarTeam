@@ -25,6 +25,7 @@ import {
   type AgentSyncEvent,
 } from '../database/agents.js';
 import { AgentManager } from '../agentManager/index.js';
+import { effectiveCredentials, restrictedToolRefusal } from '../security/externalRunProfile.js';
 
 const db = new PGlite();
 let events: AgentSyncEvent[] = [];
@@ -199,6 +200,137 @@ test('an external run and a normal conversation are never mixed', async () => {
   assert.deepEqual(contents(two), ['untrusted']);
   assert.ok(two.securityProfile, 'the restrictions come with the conversation');
   assert.deepEqual(events.at(-1)?.conflicts, ['conversationHistory']);
+});
+
+const external = { mode: 'external', taskId: 't1', since: '2026-12-29T10:00:00Z' };
+const switchedAt = '2026-12-29T10:01:00Z';
+
+function assertConfinedAfterSwitch(agent: Agent) {
+  assert.equal(agent.project, 'acme/two');
+  assert.equal(agent.projectChangedAt, switchedAt);
+  assert.deepEqual(agent.securityProfile, external);
+  assert.deepEqual(effectiveCredentials(agent), {});
+  assert.ok(restrictedToolRefusal(agent, 'mcp_call', []));
+  assert.deepEqual(agent.conversationHistory, []);
+  assert.deepEqual(agent.runnerSessions, {});
+  assert.equal(agent.loadedSkills, undefined);
+  assert.equal(agent._compactionArmed, undefined);
+}
+
+for (const first of ['profile', 'project']) {
+  test(`independent project and external profile edits survive both saves (${first} first)`, async () => {
+    const [project, profile] = [await instance(), await instance()];
+    project.project = 'acme/two';
+    project.projectChangedAt = switchedAt;
+    project.conversationHistory = [];
+    profile.securityProfile = external;
+    profile.conversationHistory = [];
+    const [older, newer] = first === 'profile' ? [profile, project] : [project, profile];
+    assert.equal(await saveAgent(older), true);
+    assert.equal(await saveAgent(newer), true);
+    assertConfinedAfterSwitch(newer);
+    assertConfinedAfterSwitch((await stored()).data);
+    assert.equal(await saveAgent(older), true);
+    assertConfinedAfterSwitch(older);
+    assertConfinedAfterSwitch((await stored()).data);
+  });
+}
+
+test('refresh starts an empty context when neither side has the merged repo and profile', async () => {
+  const [project, profile] = [await instance(), await instance()];
+  project.project = 'acme/two';
+  project.projectChangedAt = switchedAt;
+  project.conversationHistory = [message('private')];
+  project.runnerSessions = { cli: 'private' };
+  project.loadedSkills = { taskId: null, ids: ['private'] };
+  project._compactionArmed = true;
+  profile.securityProfile = external;
+  profile.conversationHistory = [message('untrusted')];
+  profile.runnerSessions = { cli: 'untrusted' };
+  await saveAgent(profile);
+  await refreshAgent(project);
+  assertConfinedAfterSwitch(project);
+  assert.ok(events.at(-1)?.conflicts.includes('conversationHistory'));
+  assert.deepEqual(project.projectContexts, {});
+  await saveAgent(project);
+  assertConfinedAfterSwitch((await stored()).data);
+});
+
+test('a concurrent profile removal cannot undo a new restriction, and is reported', async () => {
+  const confined = await instance();
+  confined.securityProfile = { ...external, taskId: 'previous' };
+  await saveAgent(confined);
+  const normal = await instance();
+  delete normal.securityProfile;
+  normal.conversationHistory = [message('private')];
+  confined.securityProfile = external;
+  confined.conversationHistory = [message('untrusted')];
+  await saveAgent(confined);
+  await saveAgent(normal);
+  assert.deepEqual(normal.securityProfile, external);
+  assert.deepEqual(contents(normal), ['untrusted']);
+  assert.ok(events.at(-1)?.conflicts.includes('securityProfile'));
+  assert.deepEqual((await stored()).data.securityProfile, external);
+  // An intentional exit from the current profile is still possible.
+  delete normal.securityProfile;
+  normal.conversationHistory = [];
+  await saveAgent(normal);
+  assert.equal((await stored()).data.securityProfile, undefined);
+});
+
+for (const legacy of ['project', 'profile']) {
+  test(`legacy ${legacy} edit preserves the other instance's context boundary`, async () => {
+    const [project, profile] = [await instance(), await instance()];
+    project.project = 'acme/two';
+    project.projectChangedAt = switchedAt;
+    project.conversationHistory = [message('private')];
+    profile.securityProfile = external;
+    profile.conversationHistory = [message('untrusted')];
+    const [old, current] = legacy === 'project' ? [project, profile] : [profile, project];
+    await saveAgent(current);
+    await legacySave(old);
+    assertConfinedAfterSwitch((await stored()).data);
+    await refreshAgent(current);
+    assertConfinedAfterSwitch(current);
+    assert.ok(events.at(-1)?.unversionedWrite);
+    assert.ok(events.at(-1)?.overwritten.includes('conversationHistory'));
+  });
+}
+
+test('conflicting external profiles keep the last writer and report only the field', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const [one, two] = [await instance(), await instance()];
+  one.securityProfile = { ...external, taskId: 'private-task-one' };
+  two.securityProfile = { ...external, taskId: 'private-task-two' };
+  one.conversationHistory = [message('private-one')];
+  two.conversationHistory = [message('private-two')];
+  await saveAgent(one);
+  await saveAgent(two);
+  const { data } = await stored();
+  assert.deepEqual(data.securityProfile, two.securityProfile);
+  assert.deepEqual(contents(data), ['private-two']);
+  const logged = warn.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+  assert.match(logged, /securityProfile/);
+  assert.doesNotMatch(logged, /private/);
+});
+
+test('a stale legacy profile removal loses to a new external task', async () => {
+  const old = await instance();
+  old.securityProfile = { ...external, taskId: 'previous' };
+  await legacySave(old);
+  const current = await instance();
+  current.securityProfile = external;
+  current.conversationHistory = [message('untrusted')];
+  await saveAgent(current);
+
+  delete old.securityProfile;
+  old.conversationHistory = [message('private')];
+  await legacySave(old);
+  const { data } = await stored();
+  assert.deepEqual(data.securityProfile, external);
+  assert.deepEqual(contents(data), ['untrusted']);
+  await refreshAgent(current);
+  assert.ok(events.at(-1)?.overwritten.includes('securityProfile'));
 });
 
 test('saves of one instance never conflict with each other', async () => {
