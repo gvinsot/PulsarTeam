@@ -17,22 +17,22 @@ npm run dev         # tsx --watch on :3001, needs Postgres + .env (docker compos
 
 ## Where things live
 
-| Need to change…                       | Look in                                                                       |
-| ------------------------------------- | ----------------------------------------------------------------------------- |
-| App wiring, router mounts             | `src/index.ts`                                                                |
-| HTTP routes                           | `src/routes/<domain>.ts` (+ `src/routes/lib/`)                                |
-| Request validation                    | `src/schemas/<domain>.ts` (zod) + `src/lib/validate.ts`                       |
-| AuthN / AuthZ                         | `src/middleware/{auth,authz,apiKeyAuth,csrf}.ts`, `src/lib/*Access.ts`        |
-| SQL / persistence                     | `src/services/database/<table>.ts`, re-exported by `src/services/database.ts` |
-| Schema changes                        | `src/services/database/migrations.ts` (append only)                           |
-| Agent lifecycle, chat, prompts        | `src/services/agentManager/` (`index.ts` is the class)                        |
-| Kanban workflow / task transitions    | `src/services/workflow/`                                                      |
-| Runner dispatch (claude-code, codex…) | `src/services/execution/`, `src/services/runners.ts`                          |
-| Built-in MCP servers                  | `src/services/*Mcp.ts`; key-scoped surfaces in `src/services/mcp/`            |
-| Code index / semantic search          | `src/services/codeSearch/` (has its own README)                               |
-| LLM providers                         | `src/services/llmProviders.ts`, `llmCompletion.ts`, `llmVendor.ts`            |
-| WebSocket events                      | `src/ws/events.ts` (mirror in `frontend/src/socketEvents.ts`)                 |
-| OpenAPI document                      | `src/services/apiDocs.ts`                                                     |
+| Need to change…                       | Look in                                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| App wiring, router mounts             | `src/index.ts`                                                                                                      |
+| HTTP routes                           | `src/routes/<domain>.ts` (+ `src/routes/lib/`)                                                                      |
+| Request validation                    | `src/schemas/<domain>.ts` (zod) + `src/lib/validate.ts`                                                             |
+| AuthN / AuthZ                         | `src/middleware/{auth,authz,apiKeyAuth,csrf}.ts`, `src/lib/*Access.ts`                                              |
+| SQL / persistence                     | `src/services/database/<table>.ts`, re-exported by `src/services/database.ts`                                       |
+| Schema changes                        | `src/services/database/migrations.ts` (append only)                                                                 |
+| Agent lifecycle, chat, prompts        | `src/services/agentManager/` (`index.ts` is the class, `chatTurn.ts` / `taskResume.ts` the steps of a turn / a run) |
+| Kanban workflow / task transitions    | `src/services/workflow/`                                                                                            |
+| Runner dispatch (claude-code, codex…) | `src/services/execution/`, `src/services/runners.ts`                                                                |
+| Built-in MCP servers                  | `src/services/*Mcp.ts`; key-scoped surfaces in `src/services/mcp/`                                                  |
+| Code index / semantic search          | `src/services/codeSearch/` (has its own README)                                                                     |
+| LLM providers                         | `src/services/llmProviders.ts`, `llmCompletion.ts`, `llmVendor.ts`                                                  |
+| WebSocket events                      | `src/ws/events.ts` (mirror in `frontend/src/socketEvents.ts`)                                                       |
+| OpenAPI document                      | `src/services/apiDocs.ts`                                                                                           |
 
 ## Tests
 

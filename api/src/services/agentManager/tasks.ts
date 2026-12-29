@@ -1,11 +1,18 @@
 import type { LiveAgent, TaskVerdict } from './types.js';
 import type { AgentManager } from './index.js';
-import { getActiveTaskForExecutor, getTaskByActionRunningAgent } from '../database.js';
-import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
 import type { RunnerHardware } from '../../lib/runnerHardware.js';
-import { waitForProjectSwitch } from './crud.js';
-import { projectRulesSection } from '../projectRules.js';
-import { clearStaleTaskPlan, taskPlanReminder } from './taskPlan.js';
+import { bindAgentRunner } from './runnerBinding.js';
+import { claimTask, executeRun, placeExecutor, type ResumeRun } from './taskResume.js';
+import {
+  clearRunSignals,
+  clearTaskSignal,
+  clearTaskSignals,
+  getTaskSignal,
+  isAwaitingCompletion,
+  purgeStaleTaskSignals,
+  setTaskSignal,
+} from './taskSignals.js';
+import { taskPlanReminder } from './taskPlan.js';
 import {
   findBlockedTaskIds,
   isTaskBlocked,
@@ -13,28 +20,17 @@ import {
 } from '../workflow/dependencies.js';
 import type { TaskDependency } from '../../lib/taskDependencies.js';
 import { isAgentBusy, isTaskRunning, reserveAgentForTask } from '../workflow/agentSelector.js';
-import {
-  claimRun,
-  releaseRun as releaseRunClaim,
-  refreshClaimedAgents,
-} from '../workflow/runClaims.js';
+import { releaseRun as releaseRunClaim, refreshClaimedAgents } from '../workflow/runClaims.js';
 // ─── Tasks: CRUD, execution, task loop, queue, wait, resume ──────────────────
 import { v4 as uuidv4 } from 'uuid';
-import {
-  placementDescription,
-  placeTaskRunner,
-  supportsTaskPlacement,
-} from '../execution/taskPlacement.js';
-import { enterRunProfileForTask } from '../security/externalRunProfile.js';
+import { placementDescription, supportsTaskPlacement } from '../execution/taskPlacement.js';
 import {
   APPROVAL_REQUIRED_MESSAGE,
   needsApproval,
-  taskContentForPrompt,
   type SecurityFlag,
   type TaskTrustLevel,
 } from '../../lib/taskTrust.js';
 import {
-  saveAgent,
   saveTaskToDb,
   deleteTaskFromDb,
   deleteTasksByAgent,
@@ -68,44 +64,35 @@ import {
   isActiveStatus,
   getWorkflowManagedStatuses,
   getReassigningStatuses,
-  isUserStopError,
   reArmInterruptedChains,
 } from '../workflow/index.js';
 import {
-  clearTaskErrorForRun,
   enrichAssignee,
   emitTaskUpdated,
   isAssigneeOffBoard,
-  persistTaskError,
   ASSIGNEE_BOARD_MISMATCH_ERROR,
 } from '../taskMutations.js';
-import {
-  reconcileTaskCommits,
-  getTaskCommitRun,
-  startTaskCommitRun,
-  finishTaskCommitRun,
-} from './tools/gitReconcile.js';
-import { killTaskBackgroundCommands } from './tools/backgroundCleanup.js';
+import { reconcileTaskCommits, getTaskCommitRun } from './tools/gitReconcile.js';
 import { normalizeSecondaryRepos } from '../taskRepos.js';
-import { ensureAgentWorkspace, resolveAgentGitCredentials } from '../execution/agentWorkspace.js';
 import { copyTaskAttachments } from '../database/taskAttachments.js';
-import { deliverTaskAttachments } from '../execution/taskAttachmentDelivery.js';
 import { errorMessage } from '../../lib/errors.js';
 import type { Task, TaskWriteInput, TaskRecurrence } from '../database/tasks.js';
 import type { RecurrenceInput, RecurrenceTask } from '../taskRecurrence.js';
 import { getCurrentEnvironment, isEnvironmentLocked } from '../../lib/environment.js';
-import { isCliRunner, SELF_COMPLETING_RUNNERS } from '../runners.js';
+import { isCliRunner } from '../runners.js';
 import {
   watchCliActivity,
   isCliRecentlyActive,
   isCliStalled,
-  noteCliActivity,
   noteCliPromptInjected,
 } from './cliActivity.js';
 import { canEditTask } from '../../lib/taskAccess.js';
 import { checkAgentAccess, type AgentAccessSubject } from '../../lib/agentAccess.js';
 import type { SessionClaims } from '../../middleware/session.js';
 import { expireDeployPauseIfDue, isDeployPaused } from '../deployPause.js';
+
+export { bindAgentRunner };
+export * from './taskSignals.js';
 
 /** Task access is independent of the caller-selected execution agent. Resolve
  * current edit permission before logging task content or changing any state. */
@@ -115,25 +102,6 @@ async function requireTaskExecutionAccess(
   user: SessionClaims
 ): Promise<void> {
   if (!(await canEditTask(agents, task, user))) throw new Error('Access denied');
-}
-
-export async function bindAgentRunner(manager: any, agent: LiveAgent): Promise<void> {
-  if (!manager.executionManager?.bindAgent || !agent?.id) return;
-  const llmConfig = manager.resolveLlmConfig?.(agent) || {};
-  const task =
-    (await getTaskByActionRunningAgent(agent.id)) ?? (await getActiveTaskForExecutor(agent.id));
-  llmConfig.reasoningEffort = resolveReasoningEffort(
-    task?.reasoningEffort,
-    llmConfig.reasoningEffort
-  );
-  const providerType = agent.runner || (llmConfig.managesContext ? 'claudecode' : 'sandbox');
-  const gitCreds = await resolveAgentGitCredentials(agent);
-  manager.executionManager.bindAgent(agent.id, providerType, {
-    ownerId: agent.ownerId || null,
-    gitCredentials: gitCreds,
-    permissions: agent.permissions || null,
-    llmConfig: agent.llmConfigId || llmConfig.reasoningEffort ? llmConfig : null,
-  });
 }
 
 function envInt(name: string, fallback: number): number {
@@ -169,63 +137,6 @@ const COMMIT_SWEEP_INTERVAL_MS = envInt('COMMIT_SWEEP_INTERVAL_MS', 60_000);
 // periods) no longer blocks the next run under overlap=skip — see
 // _countBlockingOccurrences.
 const RECURRENCE_STALE_RUN_MIN_MS = envInt('RECURRENCE_STALE_RUN_MIN_MS', 24 * 3600_000);
-
-// ── Ephemeral task signals ──────────────────────────────────────────────────
-// Transient coordination flags between async coroutines (NOT persisted).
-const _taskSignals = new Map<string, Record<string, any>>(); // taskId -> { completed, comment, stopped, watching, pendingOnEnter }
-
-export function setTaskSignal(taskId: string, key: string, value: any): void {
-  if (!_taskSignals.has(taskId)) _taskSignals.set(taskId, {});
-  _taskSignals.get(taskId)![key] = value;
-}
-
-export function getTaskSignal(taskId: string, key: string): any {
-  return _taskSignals.get(taskId)?.[key];
-}
-
-export function clearTaskSignal(taskId: string, key: string): void {
-  const signals = _taskSignals.get(taskId);
-  if (signals) {
-    delete signals[key];
-    if (Object.keys(signals).length === 0) _taskSignals.delete(taskId);
-  }
-}
-
-export function clearTaskSignals(taskId: string): void {
-  _taskSignals.delete(taskId);
-}
-
-// Tasks whose execution wait accepts an agent's completion signal right now.
-// recordTaskCompletion only raises 'completed' for these: a completion recorded
-// while nothing waits (a manager's update_task, an agent's follow-up comment
-// after its run ended) used to stay latched and end the NEXT run of the task the
-// moment its prompt was pasted — freeing the agent while its CLI worked on.
-const _awaitingCompletion = new Set<string>();
-
-export function setAwaitingCompletion(taskId: string, waiting: boolean): void {
-  if (waiting) _awaitingCompletion.add(taskId);
-  else _awaitingCompletion.delete(taskId);
-}
-
-export function isAwaitingCompletion(taskId: string): boolean {
-  return _awaitingCompletion.has(taskId);
-}
-
-/** Drop the run-scoped signals of a previous lifecycle (Stop, completion). */
-export function clearRunSignals(taskId: string): void {
-  clearTaskSignal(taskId, 'stopped');
-  clearTaskSignal(taskId, 'completed');
-  clearTaskSignal(taskId, 'comment');
-}
-
-/** Purge signals for task IDs that no longer exist in the active task set */
-export function purgeStaleTaskSignals(activeTaskIds: Set<string>): void {
-  for (const taskId of _taskSignals.keys()) {
-    if (!activeTaskIds.has(taskId)) {
-      _taskSignals.delete(taskId);
-    }
-  }
-}
 
 /** A run without the rule's files is better than no run: log and go on. */
 async function copyAttachmentsBestEffort(fromTaskId: string, toTaskId: string) {
@@ -2335,6 +2246,7 @@ export const tasksMethods = {
     });
   },
 
+  // One resume, step by step — each step is documented in taskResume.ts.
   async _resumeActiveTask(
     this: AgentManager,
     agentId: string | null,
@@ -2358,319 +2270,31 @@ export const tasksMethods = {
       throw new Error(`Agent or task already reserved: agent="${executorId}" task="${task.id}"`);
     }
 
-    // CLI runners always resume through their interactive PTY (not headless
-    // sendMessage), regardless of the transient agent.status.
-    const terminalDriven = !!(isCliRunner(executor) && this.executionManager?.sendTerminalInput);
-    // A task the loop resumes was started earlier and stays "started" after this
-    // run (the loop keeps nudging it until it leaves the column); an explicit run
-    // of a never-started task leaves no start stamp behind.
-    let keepStartedAt = !!task.startedAt;
-    let claim: Awaited<ReturnType<typeof claimRun>> | null = null;
+    const run: ResumeRun = {
+      manager: this,
+      task,
+      agentId,
+      executor,
+      executorId,
+      terminalDriven: !!(isCliRunner(executor) && this.executionManager?.sendTerminalInput),
+      keepStartedAt: !!task.startedAt,
+      startMsgIdx: 0,
+      executionStartedAt: new Date().toISOString(),
+      commitRunStarted: false,
+      injectedPrompt: null,
+    };
+    let claim: Awaited<ReturnType<typeof claimTask>> = null;
     try {
-      // Never paste a task into a CLI that is still busy — after an API restart
-      // its previous turn may still be running in the runner's PTY, and the
-      // runner pastes anyway once its readiness wait times out.
-      if (terminalDriven && !(await this._isCliQuiet(executorId))) {
-        console.log(
-          `⏸️ [TaskLoop] "${executor.name}"'s terminal is still active — not resuming task ${task.id} yet`
-        );
-        // Busy until its CLI goes quiet: nothing else is pasted into it meanwhile.
-        noteCliActivity(this, executorId, 'CLI still active');
-        return;
-      }
-      // The durable claim: makes the run visible (spinner, Stop, the move/delete
-      // guards, update_task's current-task resolution) and exclusive across the
-      // stacks and replicas sharing the database — and only while the task is
-      // still in the column this resume was decided for.
-      claim = await claimRun(task.id, executorId, 'resume', {
-        expectStatus: task.status,
-        onLost: () => setTaskSignal(task.id, 'stopped', true),
-      });
-      if (!claim.ok) {
-        if (reserved) {
-          console.warn(
-            `⚠️ [Resume] explicit run of task ${task.id} declined (${claim.reason}) — nothing was started`
-          );
-        }
-        return;
-      }
+      claim = await claimTask(run, !!reserved);
+      if (!claim) return;
       emitTaskUpdated(this, { ...claim.task }, { emitAgent: false, stampUpdatedAt: true });
-
-      // Confine (or release) the executor BEFORE anything below reads its history
-      // or sends it the task — see security/externalRunProfile.ts.
-      try {
-        await placeTaskRunner(this, executor, claim.task);
-      } catch (err) {
-        keepStartedAt = false;
-        await persistTaskError(this, task.id, errorMessage(err), {
-          by: executor.name,
-          agentName: executor.name,
-        });
-        return;
-      }
-      await enterRunProfileForTask(this, executor, task);
-
-      const streamCallback = (chunk: any) => {
-        this._emit('agent:stream:chunk', { agentId: executorId, chunk });
-        this._emit('agent:thinking', {
-          agentId: executorId,
-          thinking: executor.currentThinking || '',
-        });
-      };
-
-      this._emit('agent:stream:start', { agentId: executorId });
-
-      let startMsgIdx = executor.conversationHistory.length;
-      let executionStartedAt = new Date().toISOString();
-      let commitRunStarted = false;
-      // Prompt pasted into a CLI runner's terminal. Hoisted so BOTH the success
-      // and the error path can hand it to _saveExecutionLog — a terminal-driven
-      // run leaves no conversation history, so this is the only record of what
-      // the agent was asked.
-      let injectedPrompt: string | null = null;
-      // Ensure startedAt is set for managesContext history scoping
-      if (!task.startedAt) {
-        task.startedAt = claim.task.startedAt || executionStartedAt;
-      }
-
-      try {
-        await waitForProjectSwitch(executor);
-        // Repo selection drives the executor's project context. The task carries
-        // a `repoFullName` (hydrated from board_repos via the JOIN); if it
-        // differs from the executor's current repo we switch sandbox + history.
-        // Secondary repos are cloned alongside the primary. Hand the keep-set to
-        // the execution layer first so every subsequent ensure (even primary-only
-        // ones) preserves them; then re-ensure when the primary changed OR there
-        // are secondaries to (re)clone.
-        const taskRepo = task.repoFullName || null;
-        const secondaryRepos = normalizeSecondaryRepos(task.secondaryRepos, taskRepo);
-        // Runs on EVERY execution, including when the executor is already recorded
-        // as being on the task's repo: `executor.project` is API-side state that
-        // outlives the runner container, so that case is exactly the one where a
-        // recycled runner has no clone and no ~/.git-credentials, and every push
-        // fails with "could not read Username". The ensure is idempotent and
-        // TTL-debounced — see services/execution/agentWorkspace.ts.
-        if (this.executionManager) {
-          try {
-            // Provision the same container that will receive the task prompt.
-            // Without binding first, a fresh API process defaults to sandbox.
-            await bindAgentRunner(this, executor);
-            const gitCreds = await resolveAgentGitCredentials(executor);
-            const { switched } = await ensureAgentWorkspace(this.executionManager, executor, {
-              repo: taskRepo,
-              repoHtmlUrl: task.repoHtmlUrl,
-              secondaryRepos,
-              gitCredentials: gitCreds,
-            });
-            if (switched) {
-              console.log(
-                `🔄 [TaskLoop] Switching "${executor.name}" from "${executor.project || '(none)'}" to repo "${taskRepo}" for resume`
-              );
-              this._switchProjectContext?.(executor, executor.project, taskRepo);
-              executor.projectChangedAt = new Date().toISOString();
-            }
-            // Same container as the prompt: copy the task's files next to it.
-            task.materializedAttachments = await deliverTaskAttachments(
-              this.executionManager,
-              executor.id,
-              task.id
-            );
-          } catch (switchErr: any) {
-            console.error(
-              `🔄 [TaskLoop] Execution env switch failed for "${executor.name}": ${switchErr.message}`
-            );
-            throw switchErr;
-          }
-        }
-        if (taskRepo) {
-          executor.project = taskRepo;
-          await saveAgent(executor);
-          this._emit('agent:updated', this._sanitize(executor));
-        }
-
-        await clearTaskErrorForRun(this, task);
-        clearTaskSignal(task.id, 'completed');
-        clearTaskSignal(task.id, 'comment');
-
-        startMsgIdx = executor.conversationHistory.length;
-        executionStartedAt = new Date().toISOString();
-
-        // A plan written for another task (or in chat) is not this task's plan.
-        // The prompt already hides it (keyed by task id); dropping it also
-        // clears it from the UI. Re-running the SAME task keeps its plan.
-        if (clearStaleTaskPlan(executor, task.id)) {
-          await saveAgent(executor);
-          this._emit('agent:plan', {
-            agentId: executorId,
-            taskId: task.id,
-            items: [],
-            updatedAt: null,
-          });
-        }
-
-        // Check if the agent already started working on this task (has the task
-        // text in its conversation history).  If so, send a continuation nudge
-        // instead of the original message, which would cause a full reasoning reset.
-        const taskPrefix = task.text.slice(0, 80);
-        // API history can survive a repo switch while the interactive CLI has
-        // restarted. Always send the complete task to CLI runners.
-        const alreadySent =
-          !isCliRunner(executor) &&
-          executor.conversationHistory.some(
-            msg =>
-              msg.role === 'user' &&
-              typeof msg.content === 'string' &&
-              msg.content.includes(taskPrefix)
-          );
-        const messageToSend = alreadySent
-          ? `[SYSTEM REMINDER] You have an active task that needs to be completed:\n${taskContentForPrompt(task, 300)}${taskPlanReminder(executor, task.id)}\n\nContinue where you left off. When you are done, use the native update_task tool with the task ID, final column, and summary to complete it.`
-          : `Task ID: ${task.id}\n\n${taskContentForPrompt(task)}${await projectRulesSection(task)}`;
-
-        // Snapshot the repo HEAD(s) before the run: the wait-loop sweep and the
-        // finally reconcile below link every commit the executor makes — the only
-        // detection that works for CLI runners, whose git activity happens
-        // silently inside their PTY.
-        await startTaskCommitRun(this, executorId, task, executionStartedAt);
-        commitRunStarted = true;
-
-        // A Stop received during workspace preparation cancels prompt injection.
-        if (getTaskSignal(task.id, 'stopped')) {
-          keepStartedAt = false;
-          return;
-        }
-
-        // From here the agent's completion signal (update_task with a summary)
-        // ends this wait — and only this wait (see setAwaitingCompletion).
-        setAwaitingCompletion(task.id, true);
-        if (terminalDriven) {
-          injectedPrompt = messageToSend;
-          await bindAgentRunner(this, executor);
-          await this.executionManager.sendTerminalInput(executorId, messageToSend, {
-            submit: true,
-          });
-        } else {
-          await this.sendMessage(executorId, messageToSend, streamCallback);
-        }
-
-        // CLI runners like opencode, openclaw, hermes, and codex manage their own
-        // internal tool pipeline and exit when their work is done. For those
-        // runners, process exit is enough to satisfy the task wait; otherwise the
-        // loop would treat the idle runner as unfinished and keep reminding it.
-        if (!terminalDriven && executor.runner && SELF_COMPLETING_RUNNERS.has(executor.runner)) {
-          if (!getTaskSignal(task.id, 'completed') && !getTaskSignal(task.id, 'stopped')) {
-            console.log(
-              `✅ [TaskLoop] CLI runner "${executor.runner}" finished — auto-signaling task completion`
-            );
-            setTaskSignal(task.id, 'completed', true);
-          }
-        }
-
-        // _saveExecutionLog moved after _waitForExecutionComplete — captures full conversation
-
-        const waitResult = await this._waitForExecutionComplete(
-          agentId,
-          task.id,
-          executorId,
-          executor.name,
-          task.text,
-          {
-            terminalDriven,
-            gitBaselineHead: getTaskCommitRun(this, executorId)?.baselineHead ?? null,
-          }
-        );
-        if (waitResult === 'stopped' || waitResult === 'moved' || waitResult === 'deleted') {
-          keepStartedAt = false;
-        }
-
-        // A detected CLI auth failure (or other hard error) must fail the task
-        // rather than silently complete. Throw so the catch below runs the
-        // standard error path (markTaskError + error report + execution log).
-        if (waitResult === 'error') {
-          const authError = this._consumeTaskAuthError(task.id);
-          throw new Error(authError || 'CLI execution ended in error');
-        }
-
-        // Save execution log AFTER wait completes — captures the full conversation
-        // including retries, reminders, and tool calls.
-        this._saveExecutionLog(
-          agentId,
-          task.id,
-          executorId,
-          startMsgIdx,
-          executionStartedAt,
-          waitResult !== 'error' && waitResult !== 'timeout',
-          undefined,
-          { prompt: injectedPrompt }
-        );
-      } catch (err: any) {
-        const isUserStop = isUserStopError(err);
-        keepStartedAt = false;
-        console.error(`🔄 [TaskLoop] Error resuming task for ${executor.name}:`, err.message);
-        this._emit('agent:stream:error', { agentId: executorId, error: err.message });
-
-        // Save execution log for the error case — captures whatever conversation happened before the error
-        this._saveExecutionLog(
-          agentId,
-          task.id,
-          executorId,
-          startMsgIdx,
-          executionStartedAt,
-          false,
-          undefined,
-          { prompt: injectedPrompt }
-        );
-
-        const errorTimestamp = new Date().toISOString();
-
-        if (isUserStop) {
-          // User manually stopped — mark as stopped, keep in current column.
-          // Targeted write: a full save of a re-read snapshot reverted whatever
-          // landed in between (the claim release, a linked commit).
-          const stoppedTask = await updateTaskFields(task.id, {
-            executionStatus: 'stopped',
-            historyAppend: [
-              { status: task.status, at: errorTimestamp, by: 'user', type: 'stopped' },
-            ],
-          });
-          setTaskSignal(task.id, 'stopped', true);
-          if (stoppedTask) emitTaskUpdated(this, { ...stoppedTask }, { emitAgent: false });
-        } else {
-          // Real error — keep task in its originating column via errorFromStatus.
-          // persistTaskError (markTaskError) guards against the disappearance bug
-          // (errorFromStatus clobbered to 'error', or set to a deleted column).
-          await persistTaskError(this, task.id, err.message, {
-            by: executor.name,
-            agentName: executor.name,
-          });
-          this._emit('agent:error:report', {
-            agentId: executorId,
-            agentName: executor.name,
-            project: executor.project || null,
-            description: `[System Error] Task "${task.text?.slice(0, 100)}" failed: ${err.message}`,
-            timestamp: errorTimestamp,
-            isSystemError: true,
-            taskId: task.id,
-          });
-        }
-        if (executor.status === 'error') {
-          this.setStatus(executorId, 'idle', 'Auto-recovered after resume error');
-        }
-      } finally {
-        setAwaitingCompletion(task.id, false);
-        // End-of-run commit/push reconcile — mirrors executeRunAgent's finally.
-        // Runs after the CLI went quiet (_waitForExecutionComplete drains it), so
-        // the run's last commits land on THIS task, not on the next one the agent
-        // gets. Idempotent.
-        if (commitRunStarted)
-          await finishTaskCommitRun(this, executorId, task.id, 'ResumeEndReconcile');
-        await killTaskBackgroundCommands(this, executorId, 'ResumeEnd');
-        this._emit('agent:stream:end', { agentId: executorId });
-        this._emit('agent:updated', this._sanitize(executor));
-      }
+      if (await placeExecutor(run, claim.task)) await executeRun(run, claim.task);
     } finally {
-      if (claim?.ok) {
+      if (claim) {
         claim.stopHeartbeat();
-        const released = await releaseRunClaim(task.id, executorId, { keepStartedAt });
+        const released = await releaseRunClaim(task.id, executorId, {
+          keepStartedAt: run.keepStartedAt,
+        });
         if (released)
           emitTaskUpdated(this, { ...released }, { emitAgent: false, stampUpdatedAt: true });
       }
