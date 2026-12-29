@@ -163,7 +163,9 @@ Its timing controls are `CLAUDE_INTERACTIVE_IDLE_SECS` and
 
 The shared terminal handles known startup dialogs with built-in rules first.
 For other yes/no confirmations, numbered choices, arrow menus and Enter
-prompts, it can send the dialog text to an OpenAI-compatible model. Without
+prompts, it can send the dialog text to an OpenAI-compatible model. A screen
+that asks for or shows a credential (password, API key, one-time code…) is
+never sent or answered: it is left to the user. Without
 a valid decision, the terminal leaves the dialog for manual input. This
 assistance ends when the CLI is ready, someone types, a workflow submits
 input, or 45 seconds elapse. Reattaching to a running CLI never enables it.

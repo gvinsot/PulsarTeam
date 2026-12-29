@@ -15,6 +15,19 @@ from startup_prompts import startup_dialog
 
 QUESTION = "Use existing settings? [Y/n]"
 
+# The label is wrapped, compacted or boxed by the terminal.
+SENSITIVE = [
+    "Enter your verification\ncode: 123456\nPress Enter to continue",
+    "Enter your verifi\n  cation code: 123456\nPress Enter to continue",
+    "Enter your verificationcode: 123456\nPress Enter to continue",
+    "│ Enter your verification │\n│ code: 123456            │\nPress Enter to continue",
+    "Your one-time\ncode: 123456\nPress Enter to continue",
+    "Detected a custom API\nkey: 123456. Use it? [y/n]",
+    "Paste the\ncode 123456\nPress Enter to continue",
+    "Your code is\n123-456\nPress Enter to continue",
+    "Open https://login.test/device?user_\ncode=123456\nPress Enter to continue",
+]
+
 
 @pytest.mark.parametrize("screen, reply, keys", [
     (QUESTION, "y", (b"y", b"\r")),
@@ -40,9 +53,63 @@ def test_dialog_keystrokes(screen, reply, keys):
     "1. A list\n2. Of tasks",
     "Choose mode\n1. Incomplete",
     "Enter your verification code\nPress Enter to continue",
+    *SENSITIVE,
 ])
 def test_known_incomplete_and_sensitive_screens_are_not_delegated(screen):
     assert startup_dialog(screen) is None
+
+
+@pytest.mark.parametrize("screen", [
+    "Welcome to Claude Code 2.1.145\nPress Enter to continue",
+    "Welcome to ClaudeCode!\nPress Enter to continue",
+    "Select a login\n› Codex\n  Gemini\nPress Enter to continue",
+    "Codex works in your codebase. Press Enter to continue",
+    "Select a code theme\n› 1. Dark\n  2. Light",
+])
+def test_ordinary_screens_mentioning_code_are_still_delegated(screen):
+    assert startup_dialog(screen) is not None
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    """A configured provider that approves everything; returns what it was sent."""
+    sent = []
+
+    def handler(request):
+        sent.append(request.content.decode())
+        return httpx.Response(200, json={"choices": [{"message": {"content": "enter"}}]})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(fallback, "CLAUDE_FALLBACK_LLM_URL", "https://provider.test/v1")
+    monkeypatch.setattr(fallback, "CLAUDE_FALLBACK_LLM_KEY", "test-provider")
+    return sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("screen", ["Welcome!\nPress Enter to continue", *SENSITIVE])
+async def test_sensitive_screen_reaches_neither_provider_nor_keyboard(monkeypatch, provider, screen):
+    session, written = session_for(monkeypatch, ["vibe"], screen)
+    session._check_startup_dialog()
+    if session._startup_task:
+        await session._startup_task
+    if screen in SENSITIVE:
+        assert (provider, written) == ([], [])
+    else:
+        assert len(provider) == 1 and written == [b"\r"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("screen", [
+    *SENSITIVE,
+    "TOKEN=private-value\n" + QUESTION,
+    "TOKEN=private-\nvalue\n" + QUESTION,
+])
+async def test_no_caller_can_send_a_credential(provider, screen):
+    """The one-shot Claude driver has its own parser and calls the resolver directly."""
+    for kind in ("any", "enter", "yn", "choice", "arrow"):
+        assert await fallback.ask_fallback_llm(screen, kind, unconfigured="y") is None
+    assert provider == []
 
 
 def session_for(monkeypatch, cmd, screen=QUESTION):
@@ -148,7 +215,7 @@ async def test_no_model_or_env_override(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_model_selection_cache_redaction_and_exact_reply(monkeypatch):
+async def test_model_selection_cache_and_exact_reply(monkeypatch):
     calls = []
     replies = iter(["n", "yes, please", "enter", "n", "skip"])
 
@@ -162,8 +229,6 @@ async def test_model_selection_cache_redaction_and_exact_reply(monkeypatch):
             })
         assert request.url.path == "/v1/chat/completions"
         assert b"chosen" in request.content
-        assert b"private-value" not in request.content
-        assert b"[redacted]" in request.content
         return httpx.Response(200, json={"choices": [{"message": {"content": next(replies)}}]})
 
     client = httpx.AsyncClient
@@ -171,7 +236,7 @@ async def test_model_selection_cache_redaction_and_exact_reply(monkeypatch):
     monkeypatch.setattr(fallback, "_CACHE", {"fetched_at": 0.0, "value": None})
     monkeypatch.setattr(fallback, "_API_KEY", "test-runner")
     monkeypatch.setattr(fallback, "CLAUDE_FALLBACK_LLM_URL", "")
-    question = "TOKEN=private-value\n" + QUESTION
+    question = QUESTION
     assert await fallback.ask_fallback_llm(question, "yn") == "n"
     assert await fallback.ask_fallback_llm(question, "yn") is None
     assert await fallback.ask_fallback_llm(question, "any") == ""

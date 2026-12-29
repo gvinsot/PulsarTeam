@@ -244,11 +244,28 @@ _YES_NO = re.compile(r"\by(?:es)?\s*/\s*n(?:o)?\b[\])]?\s*[:?]?\s*$", re.I)
 _OPTION = re.compile(r"^([❯›▶>])?\s*([1-9])[.)]\s+\S")
 _MENU = re.compile(r"\b(select|choose|pick|enter your choice|use (?:the )?arrow)\b", re.I)
 _CONFIRM = re.compile(r"\b(?:press |hit )?enter (?:to )?(?:confirm|continue|select)\b", re.I)
-_SENSITIVE = re.compile(
-    r"\b(password|passphrase|api[ _-]?key|device code|verification code|"
-    r"access token|authorization code|one.time code)\b|https?://\S*[?&](?:code|token)=",
-    re.I,
+# Searched in a screen reduced to its letters and digits: a terminal wraps a label
+# anywhere, draws borders through it, and cursor-positioned TUIs lose its spaces.
+_SENSITIVE_LABEL = re.compile(
+    r"password|passphrase|passcode|credential|"
+    r"(?:api|secret|private|access|auth|license)key|"
+    r"(?:access|auth|authentication|refresh|bearer|session|security|api|personal)token|"
+    r"(?:device|user|verification|authorization|authentication|auth|security|onetime|"
+    r"confirmation|login|signin|pairing|recovery|backup|activation|access|pin|sms|2fa|mfa|digit)code(?!x)|"
+    r"(?:enter|paste|type|copy|input|provide)(?:the|your|this|a|following)*(?:code(?!x)|token|secret|pin(?!g))",
 )
+_SENSITIVE_VALUE = re.compile(r"\b(?:otp|totp)\b|\bcode\W*(?:is\W*)?(?:\d[\s-]?){4}", re.I)
+_SENSITIVE_URL = re.compile(r"https?://.*[?&#][\w-]*(?:code|token|key|secret)=", re.I)
+
+
+def is_sensitive(text: str) -> bool:
+    """Whether the text asks for or shows a credential, however it is laid out.
+    Such a screen goes to the user, never to a model."""
+    return bool(
+        _SENSITIVE_LABEL.search(re.sub(r"[\W_]+", "", text).lower())
+        or _SENSITIVE_VALUE.search(text)
+        or _SENSITIVE_URL.search(re.sub(r"[\s|\u2500-\u257f]+", "", text))
+    )
 
 
 @dataclass(frozen=True)
@@ -283,7 +300,7 @@ class StartupDialog:
 def startup_dialog(screen: str) -> StartupDialog | None:
     """Parse the visible dialog, leaving even partial known prompts to their recipes."""
     screen = screen.strip()
-    if not screen or len(screen) > 4096 or _SENSITIVE.search(screen):
+    if not screen or len(screen) > 4096 or is_sensitive(screen):
         return None
     if any(prompt.pattern.search(screen) for prompt in STARTUP_PROMPTS):
         return None
