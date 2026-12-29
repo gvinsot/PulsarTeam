@@ -53,7 +53,7 @@ from config import (
     logger,
 )
 from fallback_llm_resolver import ask_fallback_llm
-from startup_prompts import BYPASS_PERMS_RE, PAUSE, build_trust_re, trust_answer_keys
+from startup_prompts import BYPASS_PERMS_RE, PAUSE, build_trust_re, is_sensitive, trust_answer_keys
 
 
 # Fixed PTY size for the Claude Code TUI. Wider than typical terminals so
@@ -449,6 +449,20 @@ def _drive_pty_blocking(
         except OSError:
             pass
 
+    def _ask(question: str, kind: str, default: Optional[str]) -> Optional[str]:
+        """Answer an unrecognised prompt, or None to leave it to the user.
+
+        `question` is a window of the stream that may start after a credential's
+        label, so the rendered screen is checked as well.
+        """
+        try:
+            visible = "\n".join(screen.display)
+        except (AssertionError, IndexError):
+            visible = ""  # pyte cannot measure a cell holding no character
+        if is_sensitive(question) or is_sensitive(visible):
+            return None
+        return fallback_resolver(question, kind) if fallback_resolver else default
+
     def _push_text_delta() -> None:
         """Push progress to the caller as `thinking` deltas.
 
@@ -557,7 +571,7 @@ def _drive_pty_blocking(
         full_tail = _strip_ansi(raw_buf.decode("utf-8", "replace"))[-2048:]
 
         if _looks_like_yn_prompt(tail):
-            answer = fallback_resolver(tail, "yn") if fallback_resolver else "y"
+            answer = _ask(tail, "yn", "y")
             if answer is None:
                 detection_offset = len(raw_buf)
                 return None
@@ -633,7 +647,7 @@ def _drive_pty_blocking(
             stream_raw_offset = len(raw_buf)
             return "2"
         if _looks_like_numbered_choice(tail):
-            answer = fallback_resolver(tail, "choice") if fallback_resolver else "1"
+            answer = _ask(tail, "choice", "1")
             if answer is None:
                 detection_offset = len(raw_buf)
                 return None
@@ -649,7 +663,7 @@ def _drive_pty_blocking(
             # When no LLM is configured, default to 1 (the first / pre-
             # highlighted option, which for onboarding screens is the
             # subscription/Claude default).
-            raw = fallback_resolver(full_tail, "arrow") if fallback_resolver else "1"
+            raw = _ask(full_tail, "arrow", "1")
             if raw is None:
                 resolved_screens.add("arrow")
                 detection_offset = len(raw_buf)
@@ -689,7 +703,7 @@ def _drive_pty_blocking(
             and tail.strip()
             and time.monotonic() - last_data_at > 3.0
         ):
-            answer = fallback_resolver(tail, "any")
+            answer = _ask(tail, "any", None)
             if answer is not None:
                 shipped = answer if answer in "yn123456789" else ""
                 logger.info(

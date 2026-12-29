@@ -254,18 +254,42 @@ _SENSITIVE_LABEL = re.compile(
     r"confirmation|login|signin|pairing|recovery|backup|activation|access|pin|sms|2fa|mfa|digit)code(?!x)|"
     r"(?:enter|paste|type|copy|input|provide)(?:the|your|this|a|following)*(?:code(?!x)|token|secret|pin(?!g))",
 )
-_SENSITIVE_VALUE = re.compile(r"\b(?:otp|totp)\b|\bcode\W*(?:is\W*)?(?:\d[\s-]?){4}", re.I)
+# Generic labels ("Code: 123456") are only sensitive next to a value. Product names
+# and dotted versions ("Claude Code 2.1.145") are not one.
+_VERSION = re.compile(r"\bv?\d+(?:\.\s*\d+){2,}")
+_SENSITIVE_VALUE = re.compile(
+    r"(?:code(?:is)?|(?<!claude)(?<!open)(?<!vs)code(?!x|base)[a-z0-9]{0,40}?|"
+    r"otp[a-z]{0,20}|pin(?:is)?)\d{4}|"
+    r"\d{4}is(?:the|your)[a-z]{0,20}code(?!x|base)"
+)
+# Same idea where the separators or the case carry the meaning: whitespace and
+# borders are dropped, punctuation is kept.
+_SENSITIVE_ASSIGNMENT = re.compile(
+    r"(?i:(?<!claude)(?<!open)code|token|secret|pin|passwd|pwd)[:=]\S|"
+    r"(?i:key)[:=][\w-]{0,40}?\d{4}|"
+    r"(?i:code(?:is)?)[:=]?[A-Z0-9]{3,}-[A-Z0-9]{3,}"
+)
+_LAYOUT = r"[\s|\u2500-\u257f]"
+_OTP = re.compile(rf"\b(?:t{_LAYOUT}*)?o{_LAYOUT}*t{_LAYOUT}*p\b", re.I)
 _SENSITIVE_URL = re.compile(r"https?://.*[?&#][\w-]*(?:code|token|key|secret)=", re.I)
 
 
 def is_sensitive(text: str) -> bool:
     """Whether the text asks for or shows a credential, however it is laid out.
     Such a screen goes to the user, never to a model."""
+    squashed = re.sub(_LAYOUT + "+", "", text)
     return bool(
         _SENSITIVE_LABEL.search(re.sub(r"[\W_]+", "", text).lower())
-        or _SENSITIVE_VALUE.search(text)
-        or _SENSITIVE_URL.search(re.sub(r"[\s|\u2500-\u257f]+", "", text))
+        or _SENSITIVE_VALUE.search(re.sub(r"[\W_]+", "", _VERSION.sub("", text)).lower())
+        or _SENSITIVE_ASSIGNMENT.search(squashed)
+        or _SENSITIVE_URL.search(squashed)
+        or _OTP.search(text)
     )
+
+
+def unwrap(text: str) -> str:
+    """Rejoin wrapped lines, for patterns that need a credential in one piece."""
+    return re.sub(rf"{_LAYOUT}*\n{_LAYOUT}*", "", text)
 
 
 @dataclass(frozen=True)

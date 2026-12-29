@@ -11,6 +11,7 @@ import pytest
 from _cli_matrix import CLIS
 import fallback_llm_resolver as fallback
 import pty_session
+from backends import claude_interactive
 from startup_prompts import startup_dialog
 
 QUESTION = "Use existing settings? [Y/n]"
@@ -26,6 +27,22 @@ SENSITIVE = [
     "Paste the\ncode 123456\nPress Enter to continue",
     "Your code is\n123-456\nPress Enter to continue",
     "Open https://login.test/device?user_\ncode=123456\nPress Enter to continue",
+    # Generic labels, and values that are not plain digits.
+    "Your code (valid 10 minutes): 123456\nPress Enter to continue",
+    "123456 is your code\nPress Enter to continue",
+    "Co\nde: ABCD-\nEFGH\nPress Enter to continue",
+    "O\nTP: 123456\nPress Enter to continue",
+    "To\nken: private-value\nPress Enter to continue",
+    "P\nIN: 1234\nPress Enter to continue",
+    # The product name is not a free pass for a code.
+    "Your Claude code: 123456\nPress Enter to continue",
+]
+# A narrow terminal can cut the label or the value at any character.
+SENSITIVE += [
+    f"{text[:i]}{cut}{text[i:]}\nPress Enter to continue"
+    for text in ("Code: 123456", "Your code is 123456")
+    for cut in ("\n", " │\n│ ")
+    for i in range(1, len(text))
 ]
 
 
@@ -65,6 +82,10 @@ def test_known_incomplete_and_sensitive_screens_are_not_delegated(screen):
     "Select a login\n› Codex\n  Gemini\nPress Enter to continue",
     "Codex works in your codebase. Press Enter to continue",
     "Select a code theme\n› 1. Dark\n  2. Light",
+    "Claude Code v2.1.145\nReady in 2026. Press Enter to continue",
+    "OpenCode 1.0.2000\nPress Enter to continue",
+    "VS Code detected on port 3000. Press Enter to continue",
+    "Your codebase has 12345 files. Press Enter to continue",
 ])
 def test_ordinary_screens_mentioning_code_are_still_delegated(screen):
     assert startup_dialog(screen) is not None
@@ -110,6 +131,49 @@ async def test_no_caller_can_send_a_credential(provider, screen):
     for kind in ("any", "enter", "yn", "choice", "arrow"):
         assert await fallback.ask_fallback_llm(screen, kind, unconfigured="y") is None
     assert provider == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("screen", ["Use verification code: 123456? [y/n]", *SENSITIVE])
+async def test_sensitive_screen_gets_no_default_without_a_model(monkeypatch, screen):
+    resolve = AsyncMock(return_value=None)
+    monkeypatch.setattr(fallback, "resolve_fallback_llm", resolve)
+    for kind, default in (("yn", "y"), ("choice", "1"), ("arrow", "1")):
+        assert await fallback.ask_fallback_llm(screen, kind, unconfigured=default) is None
+    resolve.assert_not_awaited()
+
+
+@pytest.mark.parametrize("screen, typed", [
+    ("Use existing settings? [y/n]", b"y"),
+    ("Use verification code: 123456? [y/n]", b""),
+    ("Use co\nde: 123456? [y/n]", b""),
+    ("Select a code: 123456\n1. Use it\n2. Skip", b""),
+    # The label is further back than the window of the stream sent as question.
+    ("Your verification code\n" + " .\n" * 30 + "." * 1100 + "\n123456? [y/n]", b""),
+])
+@pytest.mark.parametrize("resolver", ["bridge", None])
+def test_claude_driver_types_nothing_on_a_sensitive_screen(
+    monkeypatch, tmp_path, screen, typed, resolver,
+):
+    """Real PTY, no model configured: the driver's own defaults must be held back."""
+    monkeypatch.setattr(fallback, "resolve_fallback_llm", AsyncMock(return_value=None))
+    received = tmp_path / "typed"
+    script = (
+        "import os, select, sys\n"
+        f"print({screen!r}, end='', flush=True)\n"
+        "ready = select.select([0], [], [], 1.5)[0]\n"
+        f"open({str(received)!r}, 'wb').write(os.read(0, 10).strip() if ready else b'')\n"
+    )
+
+    def bridge(question, kind):
+        default = {"yn": "y", "choice": "1", "arrow": "1"}.get(kind)
+        return asyncio.run(fallback.ask_fallback_llm(question, kind, unconfigured=default))
+
+    claude_interactive._drive_pty_blocking(
+        [sys.executable, "-c", script], str(tmp_path), {"PATH": os.environ["PATH"]}, "",
+        total_timeout=5, fallback_resolver=bridge if resolver else None,
+    )
+    assert received.read_bytes() == typed
 
 
 def session_for(monkeypatch, cmd, screen=QUESTION):
