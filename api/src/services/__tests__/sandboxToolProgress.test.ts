@@ -1,3 +1,4 @@
+import { asAgent, asManager } from './helpers/fakeManager.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { toolsMethods } from '../agentManager/tools.js';
@@ -35,9 +36,9 @@ async function run(name: string, args: Record<string, unknown>, success = true) 
     },
   };
   const [result] = await toolsMethods._executeToolCall.call(
-    manager,
+    asManager(manager),
     {
-      agent,
+      agent: asAgent(agent),
       agentId: agent.id,
       call: toExecutionToolCall({ id: 't', name, arguments: args }),
       streamCallback: chunk => {

@@ -3,6 +3,7 @@
 // fake provider, consecutive reads run concurrently (capped), results keep the
 // call order and their toolCallId, and a write between two reads stays a
 // barrier.
+import { asManager } from './helpers/fakeManager.js';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -65,7 +66,7 @@ const call = (id: string, name: string, args: Record<string, unknown>) => ({
 });
 
 function run(manager: object, calls: ReturnType<typeof call>[]) {
-  return toolsMethods._processToolCalls.call(manager, 'a1', calls, null, 0);
+  return toolsMethods._processToolCalls.call(asManager(manager), 'a1', calls, null, 0);
 }
 
 test.beforeEach(() => {

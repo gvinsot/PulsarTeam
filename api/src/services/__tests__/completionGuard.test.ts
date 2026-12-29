@@ -3,6 +3,7 @@
 // TestBoard task with a modified, uncommitted file, the first update_task to the
 // final column is refused with a warning and the identical second call closes
 // the task with the warning in its comment.
+import { asAgent } from './helpers/fakeManager.js';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
@@ -99,7 +100,7 @@ function seedTask(id: string) {
 function updateTask(mgr: unknown, agent: object, args: string[], inFlightTrace: unknown[] = []) {
   return HANDLERS.update_task({
     mgr,
-    agent,
+    agent: asAgent(agent),
     agentId: AGENT_ID,
     call: { tool: 'update_task', args },
     streamCallback: null,

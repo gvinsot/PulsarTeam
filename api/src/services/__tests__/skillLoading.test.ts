@@ -1,3 +1,4 @@
+import { asAgent, asManager } from './helpers/fakeManager.js';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { updateAgentSchema } from '../../schemas/agents.js';
@@ -71,7 +72,7 @@ function setup(mode: 'lazy' | 'eager' | undefined) {
   };
   const invoke = (name: string, args: Record<string, unknown>) =>
     HANDLERS[name]({
-      agent,
+      agent: asAgent(agent),
       agentId: agent.id,
       mgr,
       call: toExecutionToolCall({ name, id: 'call', arguments: args }),
@@ -84,8 +85,8 @@ function setup(mode: 'lazy' | 'eager' | undefined) {
     discover,
     dispatch,
     invoke,
-    prompt: () => chatMethods._buildSystemPrompt.call(mgr, agent, agent.id, 0),
-    runner: () => chatMethods.buildRunnerInstructions.call(mgr, agent.id),
+    prompt: () => chatMethods._buildSystemPrompt.call(asManager(mgr), asAgent(agent), agent.id, 0),
+    runner: () => chatMethods.buildRunnerInstructions.call(asManager(mgr), agent.id),
   };
 }
 

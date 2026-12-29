@@ -1,3 +1,4 @@
+import type { LiveAgent } from '../types.js';
 // ─── Per-tool handlers for _processToolCalls ─────────────────────────────────
 // One handler per tool, registered in HANDLERS. The dispatch loop (see tools.ts)
 // calls `const h = HANDLERS[call.tool]; if (h) { const r = await h(ctx); if (r)
@@ -49,7 +50,7 @@ import { mcpToolTarget, toolProgress } from './progress.js';
 
 export interface HandlerCtx {
   mgr: any;
-  agent: any;
+  agent: LiveAgent;
   agentId: string;
   call: any;
   streamCallback: any;
@@ -92,7 +93,7 @@ async function resolveBoardNames(
 ): Promise<Record<string, string>> {
   const boardNames: Record<string, string> = {};
   for (const t of tasks as any[]) {
-    const bid = (t as any).boardId;
+    const bid = t.boardId;
     if (bid && !boardNames[bid]) {
       if (swallowErrors) {
         try {
@@ -530,12 +531,12 @@ const handleListBoards: ToolHandler = async ({ agent }) => {
     // Only the boards this agent's tenant owns (lib/agentScope.ts). getAllBoards
     // returns every board of every user, which is what an agent used to list.
     const scope = await getAgentBoardScope(agent);
-    const boards = (await getAllBoards()).filter((b: any) => scope.has(b.id));
+    const boards = (await getAllBoards()).filter(b => scope.has(b.id));
     if (boards.length === 0) {
       console.log(`📋 [ListBoards] Agent "${agent.name}" listed ${boards.length} board(s)`);
       return { tool: 'list_boards', args: [], success: true, result: 'No boards found.' };
     }
-    const lines = boards.map((b: any) => {
+    const lines = boards.map(b => {
       const cols = b.workflow?.columns?.map((c: any) => c.id).join(', ') || 'none';
       return `- **${b.name}** (${b.id})\n  Columns: ${cols}`;
     });
@@ -616,7 +617,7 @@ const handleListTasks: ToolHandler = async ({ agent, call }) => {
     }
     // Group by board for clarity (no try/catch — a throw fails the whole call).
     const boardName = await resolveBoardNames(tasks as any[], false);
-    const lines = (tasks as any[]).map((t: any) => {
+    const lines = tasks.map(t => {
       const board = t.boardId ? ` [Board: ${boardName[t.boardId] || t.boardId}]` : '';
       const assigneeInfo = t.assignee ? ` (assignee: ${t.assignee.slice(0, 8)})` : '';
       return `- [${t.status}] ${t.id.slice(0, 8)} — ${listingTaskText(t, 100)}${board}${assigneeInfo}`;
@@ -674,7 +675,7 @@ const handleListMyTasks: ToolHandler = async ({ mgr, agent, agentId, dedup }) =>
   const now = Date.now();
   const lastCall = agent._lastListMyTasks || 0;
   const tasks = await getTasksByAgent(agentId);
-  const taskHash = JSON.stringify(tasks.map((t: any) => `${t.id}:${t.status}`));
+  const taskHash = JSON.stringify(tasks.map(t => `${t.id}:${t.status}`));
   if (now - lastCall < 60000 && agent._lastListMyTasksHash === taskHash) {
     console.log(
       `[Dedup] Skipping list_my_tasks from "${agent.name}" — unchanged since ${Math.round((now - lastCall) / 1000)}s ago`
@@ -699,7 +700,7 @@ const handleListMyTasks: ToolHandler = async ({ mgr, agent, agentId, dedup }) =>
   }
   // Resolve board names for display (per-board try/catch falls back to the id).
   const boardNames = await resolveBoardNames(tasks, true);
-  const lines = tasks.map((t: any) => {
+  const lines = tasks.map(t => {
     const icon =
       t.status === 'done'
         ? '[x]'
@@ -733,9 +734,10 @@ const handleCheckStatus: ToolHandler = async ({ mgr, agent, agentId, dedup }) =>
   dedup.checkStatusDone = true;
   // Cross-turn dedup: skip if called recently (within 30s)
   const csNow = Date.now();
-  if (csNow - (agent._lastCheckStatus || 0) < 30000) {
+  const lastCheck = agent._lastCheckStatus || 0;
+  if (csNow - lastCheck < 30000) {
     console.log(
-      `[Dedup] Skipping check_status from "${agent.name}" — called ${Math.round((csNow - agent._lastCheckStatus) / 1000)}s ago`
+      `[Dedup] Skipping check_status from "${agent.name}" — called ${Math.round((csNow - lastCheck) / 1000)}s ago`
     );
     return {
       tool: 'check_status',
@@ -748,15 +750,15 @@ const handleCheckStatus: ToolHandler = async ({ mgr, agent, agentId, dedup }) =>
   const { AgentManager } = await import('../index.js');
   const todoList = await getTasksByAgent(agentId);
   const waitingTasks = todoList.filter(
-    (t: any) => !mgr._isActiveTaskStatus(t.status) && t.status !== 'done' && t.status !== 'error'
+    t => !mgr._isActiveTaskStatus(t.status) && t.status !== 'done' && t.status !== 'error'
   ).length;
-  const activeCount = todoList.filter((t: any) => mgr._isActiveTaskStatus(t.status)).length;
-  const doneTasks = todoList.filter((t: any) => t.status === 'done').length;
-  const errorTasks = todoList.filter((t: any) => t.status === 'error').length;
+  const activeCount = todoList.filter(t => mgr._isActiveTaskStatus(t.status)).length;
+  const doneTasks = todoList.filter(t => t.status === 'done').length;
+  const errorTasks = todoList.filter(t => t.status === 'error').length;
   const totalTasks = todoList.length;
   const msgCount = (agent.conversationHistory || []).length;
   const hasSandbox = mgr.executionManager ? mgr.executionManager.hasEnvironment(agent.id) : false;
-  const currentActiveTask = todoList.find((t: any) => mgr._isActiveTaskStatus(t.status));
+  const currentActiveTask = todoList.find(t => mgr._isActiveTaskStatus(t.status));
   const currentTaskInfo = agent.currentTask
     ? agent.currentTask.slice(0, 120)
     : currentActiveTask
@@ -785,7 +787,7 @@ const handleCheckStatus: ToolHandler = async ({ mgr, agent, agentId, dedup }) =>
     `Last active: ${agent.metrics?.lastActiveAt || 'never'}`,
     `Errors: ${agent.metrics?.errors || 0}`,
   ];
-  const activeTasks = todoList.filter((t: any) => t.status !== 'done');
+  const activeTasks = todoList.filter(t => t.status !== 'done');
   if (activeTasks.length > 0) {
     lines.push(`Active tasks:`);
     for (const t of activeTasks.slice(0, 10)) {
@@ -852,7 +854,7 @@ const handleSearchSkill: ToolHandler = async ({ agent, call }) => {
         result: `No skills found matching "${query}".`,
       };
     }
-    const lines = skills.map((s: any) => {
+    const lines = skills.map(s => {
       const mcps =
         Array.isArray(s.mcpServerIds) && s.mcpServerIds.length > 0
           ? ` [MCPs: ${s.mcpServerIds.join(', ')}]`
@@ -973,7 +975,7 @@ const handleUpdateSkill: ToolHandler = async ({ agent, call }) => {
       tool: 'update_skill',
       args: call.args,
       success: true,
-      result: `Skill "${(existing as any).name}" (${skillId}) updated successfully.\nUpdated fields: ${
+      result: `Skill "${existing.name}" (${skillId}) updated successfully.\nUpdated fields: ${
         Object.keys(parsed)
           .filter(k => allowedFields.includes(k))
           .join(', ') || 'none'
@@ -1007,13 +1009,13 @@ const handleDeleteSkill: ToolHandler = async ({ agent, call }) => {
     }
     await deleteAgentSkillFromDb(skillId);
     console.log(
-      `🗑️ [Skill Delete] Agent "${agent.name}" deleted skill "${(existing as any).name}" (${skillId})`
+      `🗑️ [Skill Delete] Agent "${agent.name}" deleted skill "${existing.name}" (${skillId})`
     );
     return {
       tool: 'delete_skill',
       args: call.args,
       success: true,
-      result: `Skill "${(existing as any).name}" (${skillId}) deleted successfully.`,
+      result: `Skill "${existing.name}" (${skillId}) deleted successfully.`,
     };
   } catch (err: any) {
     return { tool: 'delete_skill', args: call.args, success: false, error: err.message };
@@ -1044,7 +1046,7 @@ const handleAskAgent: ToolHandler = async ({ mgr, agent, agentId, call, depth })
   // makes the target DO work, so a guessed name must not reach past it.
   const scope = await getAgentBoardScope(agent);
   const targetAgent = agentsVisibleTo(agent, Array.from(mgr.agents.values()), scope).find(
-    (candidate: any) =>
+    candidate =>
       candidate.name.toLowerCase() === (agentName || '').toLowerCase() &&
       candidate.id !== agentId &&
       candidate.enabled !== false

@@ -1,3 +1,4 @@
+import { asManager } from './helpers/fakeManager.js';
 import { deferred } from './helpers/deferred.js';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,7 +33,7 @@ test('Stop during a native tool prevents the remaining batch from executing', as
   try {
     const manager = { agents: new Map([['agent', { id: 'agent', name: 'Test' }]]) };
     const result = toolsMethods._processToolCalls.call(
-      manager,
+      asManager(manager),
       'agent',
       [
         { id: 'one', name: 'list_projects', arguments: {} },

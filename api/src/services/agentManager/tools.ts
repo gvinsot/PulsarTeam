@@ -1,3 +1,5 @@
+import type { LiveAgent } from './types.js';
+import type { AgentManager } from './index.js';
 import { throwIfStopped } from './cancellation.js';
 // ─── Tools: _processToolCalls ────────────────────────────────────────────────
 import { executeTool } from '../agentTools.js';
@@ -36,7 +38,7 @@ export const toolsMethods = {
    * task loop. Non-execute workflow modes finish through the status move.
    */
   async recordTaskCompletion(
-    this: any,
+    this: AgentManager,
     agentId: string,
     {
       comment = '',
@@ -167,7 +169,7 @@ export const toolsMethods = {
       }
     }
 
-    const ownerAgent = this.agents.get(ownerAgentId);
+    const ownerAgent = ownerAgentId ? this.agents.get(ownerAgentId) : null;
     if (ownerAgent) saveAgent(ownerAgent);
 
     // Persist the new comment (+ its history entry) so it
@@ -212,7 +214,7 @@ export const toolsMethods = {
   },
 
   async _processToolCalls(
-    this: any,
+    this: AgentManager,
     agentId: string,
     nativeToolCalls: NativeToolCall[],
     streamCallback: any,
@@ -319,7 +321,7 @@ export const toolsMethods = {
    *  before it in the turn (read by handlers, e.g. update_task's completion
    *  check); never mutated here. */
   async _executeToolCall(
-    this: any,
+    this: AgentManager,
     {
       agent,
       agentId,
@@ -331,7 +333,7 @@ export const toolsMethods = {
       signal,
       textReader,
     }: {
-      agent: any;
+      agent: LiveAgent;
       agentId: string;
       call: ReturnType<typeof toExecutionToolCall>;
       streamCallback: ((chunk: string) => void) | null | undefined;

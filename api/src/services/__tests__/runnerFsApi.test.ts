@@ -1,3 +1,4 @@
+import { asManager } from './helpers/fakeManager.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -353,7 +354,12 @@ test('one tool batch preserves permissions, errors and write barriers, retrying 
       return json(200, { results });
     },
     async sent => {
-      const results = await toolsMethods._processToolCalls.call(manager, 'a1', calls, null);
+      const results = await toolsMethods._processToolCalls.call(
+        asManager(manager),
+        'a1',
+        calls,
+        null
+      );
       assert.deepEqual(
         results.map(r => r.toolCallId),
         calls.map(c => c.id)
