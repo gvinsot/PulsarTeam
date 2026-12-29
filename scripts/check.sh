@@ -44,7 +44,8 @@ run() { # project, gate name, command...
 has_script() { node -e "process.exit(require('./package.json').scripts?.['$1'] ? 0 : 1)"; }
 
 # ruff + pytest in <service>/.venv, which is (re)built when the requirements or
-# the Python version change. Not in CI yet.
+# the Python version change. PulsarCD runs the same two commands through
+# devops/python-tests.Dockerfile.
 check_python() { # service
   local service=$1 image=$1 version python stamp
   [ "$service" = office-engine ] && image=office-service # deployed by that image

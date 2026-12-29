@@ -13,7 +13,9 @@ python3 -m pytest -q tests                    # full suite (~75 s)
 python3 -m pytest -q tests/test_codex.py -k name
 ```
 
-Tests put `src/` on `sys.path` themselves. Not in CI yet. The suite
+Tests put `src/` on `sys.path` themselves. PulsarCD runs ruff
+and the suite on every push to `main` (`devops/python-tests.Dockerfile`), as an
+unprivileged user and without any agent CLI. The suite
 needs `tmux` and `ripgrep`. Tests that drive a real CLI skip without it, with "<cli> is not installed", so run them in the runner image after changing
 launch flags. Any failure is a regression, in or out of the image.
 

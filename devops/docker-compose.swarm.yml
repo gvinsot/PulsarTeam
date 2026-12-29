@@ -359,6 +359,16 @@ services:
     deploy:
       replicas: 0
 
+  # ruff + pytest for the five Python services. They run while PulsarCD builds
+  # this image, so a red test fails the pipeline before anything is published.
+  test-python:
+    image: registry.methodinfo.fr/pulsarteam-test-python:latest
+    build:
+      context: ..
+      dockerfile: devops/python-tests.Dockerfile
+    deploy:
+      replicas: 0
+
   sandbox-service:
     init: true # reap reparented tmux/CLI children (see claudecode-service)
     image: registry.methodinfo.fr/sandbox-service:latest

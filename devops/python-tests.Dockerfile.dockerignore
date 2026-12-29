@@ -1,0 +1,18 @@
+# Used instead of the root .dockerignore, which hides devops/ and Dockerfiles.
+*
+!ruff.toml
+!devops/configure-auth-browser.py
+!devops/auth-browser-seccomp.json
+!devops/docker-compose.post.sh
+!office-service/Dockerfile
+!runner-service
+!mcp-browser
+!mcp-auth-browser
+!office-engine
+!io-limiter
+**/.venv
+**/.env
+**/.env.*
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache

@@ -33,7 +33,7 @@ cd frontend && npm ci && npm run dev     # vite, port 5173, proxies /api
 
 ## The gates
 
-CI (`.github/workflows/ci.yml`) runs them on every push to `main` and every
+CI (`.github/workflows/ci.yml`) runs the Node ones on every push to `main` and every
 pull request. Run them yourself before pushing; `scripts/check.sh` runs the same
 steps locally:
 
@@ -60,8 +60,10 @@ python -m pytest -q -rs
 ```
 
 The Python services are `runner-service`, `mcp-browser`, `mcp-auth-browser`,
-`office-engine` and `io-limiter`. They are not in CI yet, so run these checks
-before pushing. A skipped test must state its reason. The ruff version is
+`office-engine` and `io-limiter`. PulsarCD runs their checks on every push to
+`main`, by building `devops/python-tests.Dockerfile`; a failure stops the
+pipeline. Pull requests are not covered, so run these checks before pushing.
+A skipped test must state its reason. The ruff version is
 pinned in `ruff.toml` and in every `requirements-test.txt`: change them together.
 
 AI agents: start with [`AGENTS.md`](AGENTS.md), which covers the same rules
