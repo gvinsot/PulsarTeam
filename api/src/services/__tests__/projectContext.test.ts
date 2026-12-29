@@ -1,3 +1,4 @@
+import { asManager } from './helpers/fakeManager.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { RunnerExecutionProvider } from '../execution/runnerExecutionProvider.js';
@@ -35,7 +36,7 @@ test('returning to a repository restores its own history and clears transient th
     currentThinking: 'thinking A',
   };
   const change = (oldProject: string, newProject: string) =>
-    conversationMethods._switchProjectContext.call({}, agent, oldProject, newProject);
+    conversationMethods._switchProjectContext.call(asManager({}), agent, oldProject, newProject);
   change('owner/a', 'owner/b');
   assert.deepEqual(agent.conversationHistory, []);
   agent.conversationHistory.push({ role: 'user', content: 'work in B' });

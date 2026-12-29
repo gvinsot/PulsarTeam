@@ -1,3 +1,5 @@
+import type { LiveAgent } from './types.js';
+import type { AgentManager } from './index.js';
 // ─── Conversation: history management, context switching, voice ───────────────
 import {
   saveAgent,
@@ -29,9 +31,9 @@ export const conversationMethods = {
    *     agent, or after the runner setting changed.
    */
   async _teardownRuntimeConnections(
-    this: any,
+    this: AgentManager,
     agentId: string,
-    agent: any,
+    agent: LiveAgent,
     logTag: string
   ): Promise<boolean> {
     let terminalClosed = false;
@@ -84,7 +86,7 @@ export const conversationMethods = {
     return terminalClosed;
   },
 
-  async clearHistory(this: any, agentId: string): Promise<boolean> {
+  async clearHistory(this: AgentManager, agentId: string): Promise<boolean> {
     const agent = this.agents.get(agentId);
     if (!agent) return false;
     agent.conversationHistory = [];
@@ -132,7 +134,7 @@ export const conversationMethods = {
    *
    * Returns true on success, false if the agent doesn't exist.
    */
-  async reloadContext(this: any, agentId: string): Promise<boolean> {
+  async reloadContext(this: AgentManager, agentId: string): Promise<boolean> {
     const agent = this.agents.get(agentId);
     if (!agent) return false;
 
@@ -198,7 +200,7 @@ export const conversationMethods = {
    *
    * Returns true on success, false if the agent doesn't exist.
    */
-  async restartRuntime(this: any, agentId: string): Promise<boolean> {
+  async restartRuntime(this: AgentManager, agentId: string): Promise<boolean> {
     const agent = this.agents.get(agentId);
     if (!agent) return false;
 
@@ -231,7 +233,7 @@ export const conversationMethods = {
     return true;
   },
 
-  truncateHistory(this: any, agentId: string, afterIndex: any): any {
+  truncateHistory(this: AgentManager, agentId: string, afterIndex: any): any {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
     const idx = parseInt(afterIndex, 10);
@@ -239,7 +241,7 @@ export const conversationMethods = {
     delete agent.loadedSkills;
     agent.conversationHistory = agent.conversationHistory.slice(0, idx + 1);
     agent.conversationHistory = agent.conversationHistory.filter(
-      (m: any) => m.type !== 'compaction-summary'
+      m => m.type !== 'compaction-summary'
     );
     delete agent._compactionArmed;
     // History diverged from whatever the runner's JSONL holds — force a
@@ -253,8 +255,8 @@ export const conversationMethods = {
 
   // ─── Project Context Switching ──────────────────────────────────────
   _switchProjectContext(
-    this: any,
-    agent: any,
+    this: AgentManager,
+    agent: LiveAgent,
     oldProject: string | null,
     newProject: string | null
   ): void {
@@ -296,15 +298,15 @@ export const conversationMethods = {
   },
 
   // ─── Voice Agent Instructions ────────────────────────────────────
-  async buildVoiceInstructions(this: any, agentId: string): Promise<string> {
+  async buildVoiceInstructions(this: AgentManager, agentId: string): Promise<string> {
     const agent = this.agents.get(agentId);
     if (!agent) throw new Error('Agent not found');
 
     let instructions = agent.instructions || 'You are a helpful voice assistant.';
 
     const availableAgents = Array.from(this.agents.values())
-      .filter((a: any) => a.id !== agentId && a.enabled !== false)
-      .map((a: any) => `- ${a.name} (${a.role}): ${a.description || 'No description'}`);
+      .filter(a => a.id !== agentId && a.enabled !== false)
+      .map(a => `- ${a.name} (${a.role}): ${a.description || 'No description'}`);
 
     if (availableAgents.length > 0) {
       instructions += `\n\n--- Available Swarm Agents ---\nYou can delegate tasks to these agents using the "delegate" function. Call it with the agent's name and a detailed task description.\n${availableAgents.join('\n')}\n\nWhen you need an agent to work on something, use the delegate function. The result will be provided back to you and you should summarize it vocally.`;
@@ -325,7 +327,7 @@ export const conversationMethods = {
       if (resolvedSkills.length > 0) {
         instructions += '\n\n--- Active Skills ---\n';
         for (const skill of resolvedSkills) {
-          instructions += `\n[${(skill as any).name}]:\n${(skill as any).instructions}\n`;
+          instructions += `\n[${skill.name}]:\n${skill.instructions}\n`;
         }
       }
     }
