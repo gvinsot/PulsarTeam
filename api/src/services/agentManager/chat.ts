@@ -1,3 +1,4 @@
+import type { LiveAgent } from './types.js';
 import type { AgentManager } from './index.js';
 import { WsEvents } from '../../ws/events.js';
 import { NATIVE_TOOL_RULES } from '../../data/skills.js';
@@ -117,7 +118,12 @@ export const chatMethods = {
    * controller, and release the top-level chat lock. Order matters — setStatus
    * runs BEFORE the abortController delete (mirrors the original success path).
    * Pass status=null to skip the setStatus call (e.g. agent-not-found exit). */
-  _releaseChat(this: any, id: string, isTopLevel: boolean, status: 'idle' | null = 'idle'): void {
+  _releaseChat(
+    this: AgentManager,
+    id: string,
+    isTopLevel: boolean,
+    status: 'idle' | null = 'idle'
+  ): void {
     if (status) this.setStatus(id, status);
     this.abortControllers.delete(id);
     if (isTopLevel) this._chatLocks.delete(id);
@@ -129,8 +135,8 @@ export const chatMethods = {
    * path), and saveAgent is intentionally NOT awaited. The per-error delete of
    * agent._streamRetryCount / _compactionRetried stays at the call sites. */
   _failChat(
-    this: any,
-    agent: any,
+    this: AgentManager,
+    agent: LiveAgent,
     id: string,
     isTopLevel: boolean,
     errMessage: string,
@@ -152,7 +158,7 @@ export const chatMethods = {
 
   // ─── Chat ───────────────────────────────────────────────────────────
   async sendMessage(
-    this: any,
+    this: AgentManager,
     id: string,
     userMessage: string,
     streamCallback: any,
@@ -300,7 +306,7 @@ export const chatMethods = {
     // history, so pruning and compaction never drop it. It is added here, once
     // the executing task is known, and refreshed after a todo_write round below.
     const applyTaskPlan = () => {
-      const systemIdx = messages.findIndex((m: any) => m.role === 'system');
+      const systemIdx = messages.findIndex(m => m.role === 'system');
       if (systemIdx < 0 || isCliRunner(agent)) return;
       const planText = taskPlanSection(currentTaskPlan(agent, activeTaskId), Boolean(activeTaskId));
       messages[systemIdx] = {
@@ -330,7 +336,7 @@ export const chatMethods = {
     // Store lightweight image metadata in history (thumbnails for display).
     // Full base64 data is only used for the current LLM call, not persisted.
     if (images && images.length > 0) {
-      historyEntry.images = images.map((img: any) => ({
+      historyEntry.images = images.map(img => ({
         mediaType: img.mediaType,
         data: img.data, // kept for display in chat UI — images are typically small (< 1MB)
       }));
@@ -465,7 +471,7 @@ export const chatMethods = {
           )
         );
         const resultsByCallId = new Map<string, any>(
-          toolResults.map((result: any) => [result.toolCallId, result])
+          toolResults.map(result => [result.toolCallId, result])
         );
         // Images (e.g. browser_screenshot) reach the model once, below; the
         // durable trace keeps a count, not megabytes of base64 per screenshot.
@@ -504,9 +510,9 @@ export const chatMethods = {
           return { call, result, content, bounded };
         });
 
-        const hasTerminal = toolResults.some((result: any) => result.isTerminal);
+        const hasTerminal = toolResults.some(result => result.isTerminal);
         if (hasTerminal) break;
-        if (toolResults.some((r: any) => r.tool === 'todo_write' && r.success)) applyTaskPlan();
+        if (toolResults.some(r => r.tool === 'todo_write' && r.success)) applyTaskPlan();
 
         const resultSizes: string[] = [];
         for (const { call, result, content, bounded } of roundResults) {
@@ -691,10 +697,10 @@ export const chatMethods = {
         let activeTask: any = await getActiveTaskForExecutor(agentId);
         if (!activeTask) {
           const running = await getTaskByActionRunningAgent(agentId);
-          if (running && (running as any).startedAt) activeTask = running;
+          if (running && running.startedAt) activeTask = running;
         }
 
-        const summary = agent.conversationHistory.find((m: any) => m.type === 'compaction-summary');
+        const summary = agent.conversationHistory.find(m => m.type === 'compaction-summary');
         let taskStartTime: number | null = null;
         if (activeTask?.startedAt) {
           taskStartTime = new Date(activeTask.startedAt).getTime();
@@ -703,10 +709,10 @@ export const chatMethods = {
         if (taskStartTime) {
           // Keep: compaction summary + all messages from current task + last N non-task messages up to cap
           const taskMessages = agent.conversationHistory.filter(
-            (m: any) => m.timestamp && new Date(m.timestamp).getTime() >= taskStartTime!
+            m => m.timestamp && new Date(m.timestamp).getTime() >= taskStartTime!
           );
           const preTaskMessages = agent.conversationHistory.filter(
-            (m: any) =>
+            m =>
               m.type !== 'compaction-summary' &&
               (!m.timestamp || new Date(m.timestamp).getTime() < taskStartTime!)
           );
@@ -833,16 +839,14 @@ export const chatMethods = {
         if (activeTask) {
           // Persist the error text first, then flip status — setTaskStatus
           // re-fetches the row and preserves the error in its upsert.
-          await updateTaskFields((activeTask as any).id, {
+          await updateTaskFields(activeTask.id, {
             error: `Rate limit reached — resets at ${err.resetLabel}`,
           });
-          await this.setTaskStatus(id, (activeTask as any).id, 'error', {
+          await this.setTaskStatus(id, activeTask.id, 'error', {
             skipAutoRefine: true,
             by: 'rate-limit',
           });
-          console.log(
-            `🕐 [Rate Limit] Task "${(activeTask as any).text.slice(0, 60)}" set to error`
-          );
+          console.log(`🕐 [Rate Limit] Task "${activeTask.text.slice(0, 60)}" set to error`);
         }
 
         setTimeout(() => {
@@ -1009,13 +1013,13 @@ export const chatMethods = {
     }
   },
 
-  _cleanMarkdown(this: any, response: string): string {
+  _cleanMarkdown(this: AgentManager, response: string): string {
     return (response || '').replace(/<think>[\s\S]*?(<\/think>|$)/g, '').trim();
   },
 
   async _buildSystemPrompt(
-    this: any,
-    agent: any,
+    this: AgentManager,
+    agent: LiveAgent,
     id: string,
     delegationDepth: number,
     turnSkills?: Awaited<ReturnType<typeof skillPrompt>>
@@ -1059,8 +1063,8 @@ export const chatMethods = {
 
     if (skills.directAccess) {
       const askableAgents = agentsVisibleTo(agent, Array.from(this.agents.values()), boardScope)
-        .filter((a: any) => a.id !== id && a.enabled !== false)
-        .map((a: any) => `- ${a.name} (${a.role})${a.project ? ` [project: ${a.project}]` : ''}`);
+        .filter(a => a.id !== id && a.enabled !== false)
+        .map(a => `- ${a.name} (${a.role})${a.project ? ` [project: ${a.project}]` : ''}`);
       if (askableAgents.length > 0) {
         prompt.add(
           'ask_agents',
@@ -1198,7 +1202,7 @@ export const chatMethods = {
     const RECENCY_HALF_LIFE_MS = 7 * 24 * 3600 * 1000; // 7 days
 
     const activeTasks = (await getTasksByAgent(id)).filter(
-      (t: any) => this._isActiveTaskStatus(t.status) || t.status === 'error'
+      t => this._isActiveTaskStatus(t.status) || t.status === 'error'
     );
 
     // Look for the latest user message to use as the relevance query.
@@ -1221,10 +1225,10 @@ export const chatMethods = {
       // weighted with an exponential recency decay over `updatedAt`.
       const queryVec = createHashedEmbedding(relevanceQuery);
       const now = Date.now();
-      const scored = activeTasks.map((task: any) => {
+      const scored = activeTasks.map(task => {
         const corpus = [
           task.text || '',
-          ...((task.commits || []) as any[]).map((c: any) => c.message || ''),
+          ...((task.commits || []) as any[]).map(c => c.message || ''),
         ].join('\n');
         const taskVec = createHashedEmbedding(corpus);
         const semantic = Math.max(0, cosineSimilarity(queryVec, taskVec));
@@ -1234,8 +1238,8 @@ export const chatMethods = {
         const score = SEMANTIC_WEIGHT * semantic + (1 - SEMANTIC_WEIGHT) * recency;
         return { task, score };
       });
-      scored.sort((a: any, b: any) => b.score - a.score);
-      rankedTasks = scored.slice(0, RECENT_TASKS_LIMIT).map((s: any) => s.task);
+      scored.sort((a, b) => b.score - a.score);
+      rankedTasks = scored.slice(0, RECENT_TASKS_LIMIT).map(s => s.task);
     } else {
       // No user query (first turn or non-text content) → pure recency.
       rankedTasks = [...activeTasks].sort(byRecency).slice(0, RECENT_TASKS_LIMIT);
@@ -1287,7 +1291,7 @@ export const chatMethods = {
   // AGENTS.md), so it lands in the agent context in BOTH the interactive PTY
   // and headless execution paths. Returns '' when there is nothing meaningful
   // to inject (the runner then skips/clears the file).
-  async buildRunnerInstructions(this: any, id: string): Promise<string> {
+  async buildRunnerInstructions(this: AgentManager, id: string): Promise<string> {
     const agent = this.agents.get(id);
     if (!agent) return '';
 
@@ -1393,7 +1397,7 @@ export const chatMethods = {
 
     // Relevant tasks — recency-ranked (kept light: no embedding pass here).
     const activeTasks = (await getTasksByAgent(id)).filter(
-      (t: any) => this._isActiveTaskStatus(t.status) || t.status === 'error'
+      t => this._isActiveTaskStatus(t.status) || t.status === 'error'
     );
     const rankedTasks = [...activeTasks].sort(byRecency).slice(0, RECENT_TASKS_LIMIT);
     const tasksText = relevantTasksSection(
@@ -1430,8 +1434,8 @@ export const chatMethods = {
   },
 
   async _assembleMessages(
-    this: any,
-    agent: any,
+    this: AgentManager,
+    agent: LiveAgent,
     messages: any[],
     systemContent: string,
     userMessage: string,
@@ -1475,7 +1479,7 @@ export const chatMethods = {
     let activeTask: any = await getActiveTaskForExecutor(agentId);
     if (!activeTask) {
       const running = await getTaskByActionRunningAgent(agentId);
-      if (running && (running as any).startedAt) activeTask = running;
+      if (running && running.startedAt) activeTask = running;
     }
     const isTaskExecution = !!activeTask;
 
@@ -1508,7 +1512,7 @@ export const chatMethods = {
     // Workflow one-shot actions skip compaction (no history included).
     if (shouldCompact && !managesContext && isTaskExecution && !isWorkflowAction) {
       const nonSummaryMessages = agent.conversationHistory.filter(
-        (m: any) => m.type !== 'compaction-summary'
+        m => m.type !== 'compaction-summary'
       );
 
       if (agent._compactionArmed === undefined) {
@@ -1547,7 +1551,7 @@ export const chatMethods = {
       if (activeTask) {
         const taskStartTime = new Date(activeTask.startedAt).getTime();
         const startIdx = agent.conversationHistory.findIndex(
-          (m: any) => m.timestamp && new Date(m.timestamp).getTime() >= taskStartTime
+          m => m.timestamp && new Date(m.timestamp).getTime() >= taskStartTime
         );
         if (startIdx >= 0) {
           messages.push(...agent.conversationHistory.slice(startIdx));
@@ -1555,11 +1559,9 @@ export const chatMethods = {
           // Fallback: no history newer than taskStartTime (fresh task after a context
           // switch or restart). Without this the model sees only the system prompt + the
           // new user message and often fails to emit proper tool calls.
-          const summary = agent.conversationHistory.find(
-            (m: any) => m.type === 'compaction-summary'
-          );
+          const summary = agent.conversationHistory.find(m => m.type === 'compaction-summary');
           const realMessages = agent.conversationHistory.filter(
-            (m: any) => m.type !== 'compaction-summary'
+            m => m.type !== 'compaction-summary'
           );
           if (summary) messages.push(summary);
           messages.push(...realMessages.slice(-maxRecent));
@@ -1573,7 +1575,7 @@ export const chatMethods = {
         let scopedToTask = false;
         if (lastTaskStartTime) {
           const startIdx = agent.conversationHistory.findIndex(
-            (m: any) => m.timestamp && new Date(m.timestamp).getTime() >= lastTaskStartTime!
+            m => m.timestamp && new Date(m.timestamp).getTime() >= lastTaskStartTime!
           );
           if (startIdx >= 0) {
             messages.push(...agent.conversationHistory.slice(startIdx));
@@ -1589,16 +1591,14 @@ export const chatMethods = {
       // Task mode: only include messages from when the task started
       const taskStartTime = new Date(activeTask.startedAt).getTime();
       const startIdx = agent.conversationHistory.findIndex(
-        (m: any) => m.timestamp && new Date(m.timestamp).getTime() >= taskStartTime
+        m => m.timestamp && new Date(m.timestamp).getTime() >= taskStartTime
       );
       if (startIdx >= 0) {
         messages.push(...agent.conversationHistory.slice(startIdx));
       } else {
         // Fallback: send recent messages if no timestamp match
-        const summary = agent.conversationHistory.find((m: any) => m.type === 'compaction-summary');
-        const realMessages = agent.conversationHistory.filter(
-          (m: any) => m.type !== 'compaction-summary'
-        );
+        const summary = agent.conversationHistory.find(m => m.type === 'compaction-summary');
+        const realMessages = agent.conversationHistory.filter(m => m.type !== 'compaction-summary');
         if (summary) messages.push(summary);
         messages.push(...realMessages.slice(-maxRecent));
       }
@@ -1611,7 +1611,7 @@ export const chatMethods = {
       let scopedToTask = false;
       if (lastTaskStartTime) {
         const startIdx = agent.conversationHistory.findIndex(
-          (m: any) => m.timestamp && new Date(m.timestamp).getTime() >= lastTaskStartTime!
+          m => m.timestamp && new Date(m.timestamp).getTime() >= lastTaskStartTime!
         );
         if (startIdx >= 0) {
           messages.push(...agent.conversationHistory.slice(startIdx));
@@ -1620,10 +1620,8 @@ export const chatMethods = {
       }
       if (!scopedToTask) {
         // Fallback: send full history (no task history found or no matching messages)
-        const summary = agent.conversationHistory.find((m: any) => m.type === 'compaction-summary');
-        const realMessages = agent.conversationHistory.filter(
-          (m: any) => m.type !== 'compaction-summary'
-        );
+        const summary = agent.conversationHistory.find(m => m.type === 'compaction-summary');
+        const realMessages = agent.conversationHistory.filter(m => m.type !== 'compaction-summary');
         if (summary) messages.push(summary);
         messages.push(...realMessages);
       }
@@ -1646,9 +1644,7 @@ export const chatMethods = {
     // Safety token check: only during task execution, non-managed context.
     // Chat mode scopes to last task start — no token-based compaction.
     if (shouldCompact && !managesContext && isTaskExecution) {
-      const realMessages = agent.conversationHistory.filter(
-        (m: any) => m.type !== 'compaction-summary'
-      );
+      const realMessages = agent.conversationHistory.filter(m => m.type !== 'compaction-summary');
       const estimatedTokens = this._estimateTokens(messages);
       if (estimatedTokens > contextLimit * safetyRatio && realMessages.length > maxRecent) {
         const emergencyKeep = Math.max(6, Math.floor(maxRecent * 0.6));
@@ -1666,12 +1662,8 @@ export const chatMethods = {
         if (systemContent) {
           messages.push({ role: 'system', content: systemContent, cachePrefixLength });
         }
-        const newSummary = agent.conversationHistory.find(
-          (m: any) => m.type === 'compaction-summary'
-        );
-        const newReal = agent.conversationHistory.filter(
-          (m: any) => m.type !== 'compaction-summary'
-        );
+        const newSummary = agent.conversationHistory.find(m => m.type === 'compaction-summary');
+        const newReal = agent.conversationHistory.filter(m => m.type !== 'compaction-summary');
         if (newSummary) messages.push(newSummary);
         messages.push(...newReal);
         const rebuildMsg: any = { role: 'user', content: userMessage };
@@ -1696,11 +1688,11 @@ export const chatMethods = {
    * call, and the per-pass log lines (gated on `isContinuation`). The caller
    * keeps the cumulative fullResponse/thinkingBuffer/outputTokens. */
   async _consumeStream(
-    this: any,
+    this: AgentManager,
     provider: any,
     messages: any[],
     ctx: {
-      agent: any;
+      agent: LiveAgent;
       id: string;
       useCliRunner: boolean;
       streamCallback: any;
@@ -1827,8 +1819,8 @@ export const chatMethods = {
    * finish_reason=length. "Continue" here means continuation of a truncated
    * response, never cross-agent delegation. */
   async _streamAndContinue(
-    this: any,
-    agent: any,
+    this: AgentManager,
+    agent: LiveAgent,
     id: string,
     messages: any[],
     llmConfig: any,
@@ -1901,9 +1893,7 @@ export const chatMethods = {
     const capMaxTokens = () =>
       Math.min(this._safeMaxTokens(messages, agent, llmConfig), options.maxTokens ?? Infinity);
     // Provider errors carry no request size; attach it (see _classifyLlmRequestError).
-    const consume = async (
-      context: { contextTokens: number; maxTokens: number } & Record<string, unknown>
-    ) => {
+    const consume = async (context: Parameters<AgentManager['_consumeStream']>[2]) => {
       try {
         return await cancellable<Awaited<ReturnType<AgentManager['_consumeStream']>>>(
           abortController.signal,
@@ -2069,7 +2059,7 @@ export const chatMethods = {
 
   /** Append one native turn's metrics to the task history. Fire-and-forget: a
    * metrics write must never fail or delay the turn it describes. */
-  _recordLoopMetrics(this: any, taskId: string, entry: LoopTurnMetrics): void {
+  _recordLoopMetrics(this: AgentManager, taskId: string, entry: LoopTurnMetrics): void {
     updateTaskFields(taskId, { historyAppend: [entry] }).then(
       updated => {
         if (!updated) console.warn(`⚠️ [LoopMetrics] Not recorded for task ${taskId}`);
@@ -2082,8 +2072,8 @@ export const chatMethods = {
   },
 
   async _processPostResponseActions(
-    this: any,
-    agent: any,
+    this: AgentManager,
+    agent: LiveAgent,
     id: string,
     fullResponse: string,
     delegationDepth: number

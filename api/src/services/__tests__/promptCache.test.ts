@@ -1,6 +1,7 @@
 // Prompt caching: system-prompt blocks with cache_control, the history
 // breakpoint, cache-aware usage and pricing, and the stable-first order of the
 // agent system prompt (services/promptCache.ts).
+import { asAgent, asManager } from './helpers/fakeManager.js';
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -230,7 +231,12 @@ test('the agent system prompt puts stable sections before the cache boundary', a
     mcpServers: [],
     conversationHistory: [],
   };
-  const prompt = await chatMethods._buildSystemPrompt.call(self, agent, 'a1', 0);
+  const prompt = await chatMethods._buildSystemPrompt.call(
+    asManager(self),
+    asAgent(agent),
+    'a1',
+    0
+  );
   const boundary = prompt.indexOf(PROMPT_CACHE_BOUNDARY);
   assert.ok(boundary > 0, 'boundary present');
   const stable = prompt.slice(0, boundary);
