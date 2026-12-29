@@ -21,6 +21,8 @@ export interface LlmConfig {
   temperature?: number | null;
   contextSize?: number | null;
   maxOutputTokens?: number | null;
+  /** Tool rounds per turn for agents that set none; null = 40. */
+  maxToolRounds?: number | null;
   costPerInputToken?: number | null;
   costPerOutputToken?: number | null;
   createdAt?: string;

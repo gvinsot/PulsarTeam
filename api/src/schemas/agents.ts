@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { reasoningEffortSchema } from './reasoningEffort.js';
 
+/** Tool round budget of the native loop; null = inherit (agentManager/loopGuard.ts). */
+export const maxToolRoundsSchema = z.number().int().min(5).max(200).nullable().optional();
+
 // Schema for creating a new agent
 export const createAgentSchema = z.object({
   name: z.string().min(1).max(200),
@@ -12,8 +15,8 @@ export const createAgentSchema = z.object({
   apiKey: z.string().max(500).optional(),
   instructions: z.string().max(50000).optional(),
   reasoningEffort: reasoningEffortSchema.nullable().optional(),
-  // Native tool loop round budget (agentManager/loopGuard.ts); null = default 40.
-  maxToolRounds: z.number().int().min(5).max(200).nullable().optional(),
+  // Native tool loop round budget (agentManager/loopGuard.ts); null = LLM config, else 40.
+  maxToolRounds: maxToolRoundsSchema,
   temperature: z.number().min(0).max(2).nullable().optional(),
   maxTokens: z.number().int().min(1).max(1000000).optional(),
   contextLength: z.number().int().min(0).optional(),

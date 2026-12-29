@@ -1,6 +1,6 @@
 /**
- * Per-agent native tool round budget (agent.maxToolRounds). Mirrors
- * api/src/services/agentManager/loopGuard.ts: null = default 40, bounds 5..200.
+ * Native tool round budget (maxToolRounds). Mirrors
+ * api/src/services/agentManager/loopGuard.ts: agent, else LLM config, else 40; bounds 5..200.
  */
 export const DEFAULT_MAX_TOOL_ROUNDS = 40;
 export const MIN_MAX_TOOL_ROUNDS = 5;

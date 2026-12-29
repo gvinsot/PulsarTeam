@@ -396,8 +396,8 @@ export async function runToolLoop(turn: ChatTurn, userEntry: HistoryEntry): Prom
 
   // One round = one assistant turn asking for tools. Keep the runaway
   // guard, but reserve a tool-free conclusion rather than silently exiting.
-  // Per agent (agent.maxToolRounds, Settings tab), 40 by default.
-  const maxRounds = resolveMaxToolRounds(agent.maxToolRounds);
+  // Agent (Settings tab), else LLM config (Admin settings), else 40.
+  const maxRounds = resolveMaxToolRounds(agent.maxToolRounds, llmConfig.maxToolRounds);
   const loop: ToolLoop = {
     llmConfig,
     // Same call / same error ×3 → re-framing message; more → end the turn (loopGuard.ts).

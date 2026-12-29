@@ -96,6 +96,13 @@ Single config, masked for non-admin.
 ### DELETE `/api/llm-configs/:id`
 - **Auth**: `admin`.
 
+### Max tool rounds
+
+LLM configs accept nullable `maxToolRounds` (integer, 5–200): how many successive
+tool rounds the native loop allows in one turn. Priority is **agent → LLM config →
+40**. Omitting it in an update preserves its value; `null` clears it. A change
+applies on the next turn. CLI runners manage their own loop and ignore it.
+
 ### Reasoning effort
 
 LLM configs accept nullable `reasoningEffort`: `none`, `minimal`, `low`, `medium`,

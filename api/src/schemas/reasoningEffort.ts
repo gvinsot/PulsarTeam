@@ -19,8 +19,3 @@ export function resolveReasoningEffort(...values: unknown[]): ReasoningEffort | 
   }
   return null;
 }
-
-// Other legacy LLM fields retain their existing handling in the route.
-export const llmConfigEffortBodySchema = z
-  .object({ reasoningEffort: reasoningEffortSchema.nullable().optional() })
-  .passthrough();

@@ -89,6 +89,7 @@ export default function LlmConfigsTab({ active, showToast }: LlmConfigsTabProps)
               temperature: null,
               contextSize: null,
               maxOutputTokens: null,
+              maxToolRounds: null,
               costPerInputToken: null,
               costPerOutputToken: null,
             })
@@ -158,6 +159,11 @@ export default function LlmConfigsTab({ active, showToast }: LlmConfigsTabProps)
                   {config.maxOutputTokens && (
                     <span className="text-xs text-dark-500">
                       {(config.maxOutputTokens / 1000).toFixed(0)}k out
+                    </span>
+                  )}
+                  {config.maxToolRounds != null && (
+                    <span className="text-xs text-dark-500">
+                      {config.maxToolRounds} tool rounds
                     </span>
                   )}
                   {config.temperature != null && (

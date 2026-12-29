@@ -623,6 +623,8 @@ export interface ResolvedLlmConfig {
   managesContext: boolean;
   supportsImages: boolean;
   maxTokens: number;
+  /** The LLM config's own budget; the agent's takes precedence (chat.ts). */
+  maxToolRounds?: number | null;
   contextLength: number;
   costPerInputToken: number | null;
   costPerOutputToken: number | null;
@@ -824,6 +826,7 @@ export class AgentManager {
           managesContext: config.managesContext || false,
           supportsImages: config.supportsImages || false,
           maxTokens: config.maxOutputTokens || agent.maxTokens || 4096,
+          maxToolRounds: config.maxToolRounds ?? null,
           contextLength: config.contextSize || 0,
           costPerInputToken: config.costPerInputToken ?? null,
           costPerOutputToken: config.costPerOutputToken ?? null,

@@ -73,6 +73,8 @@ export interface LlmConfig {
   temperature: number | null;
   contextSize: number | null;
   maxOutputTokens: number | null;
+  /** Tool rounds per turn for agents that set none; null = 40. Absent on legacy rows. */
+  maxToolRounds?: number | null;
   /** USD per 1e6 tokens. Independently nullable from costPerOutputToken — a
    *  config with one and not the other renders a truncated '$15/ per 1M'. */
   costPerInputToken: number | null;

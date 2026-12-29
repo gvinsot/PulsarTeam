@@ -154,6 +154,30 @@ test('agent.maxToolRounds sets the round budget', async () => {
   assert.match(result, /Limite atteinte/);
 });
 
+test('the LLM config sets the round budget of agents that have none', async () => {
+  for (const [own, expected] of [
+    [null, 7],
+    [5, 5],
+  ]) {
+    const { manager, agent, calls } = await setup({ maxToolRounds: own, llmConfigId: 'llm' });
+    delete manager.resolveLlmConfig; // back to the real one
+    manager.llmConfigs.set('llm', {
+      provider: 'mistral',
+      model: 'test',
+      contextSize: 131072,
+      maxToolRounds: 7,
+    });
+    manager._streamAndContinue = async (...args: any[]) =>
+      args[7]?.toolsEnabled === false
+        ? response('Partial report.')
+        : response('', [
+            { id: `r${calls.length}`, name: 'read_file', arguments: { path: `f${calls.length}` } },
+          ]);
+    await manager.sendMessage(agent.id, 'Audit', () => {});
+    assert.equal(calls.length, expected);
+  }
+});
+
 test('resolveMaxToolRounds: default 40, clamped to 5..200', () => {
   assert.equal(resolveMaxToolRounds(undefined), 40);
   assert.equal(resolveMaxToolRounds(null), 40);
@@ -161,6 +185,8 @@ test('resolveMaxToolRounds: default 40, clamped to 5..200', () => {
   assert.equal(resolveMaxToolRounds(60), 60);
   assert.equal(resolveMaxToolRounds(1), 5);
   assert.equal(resolveMaxToolRounds(10_000), 200);
+  assert.equal(resolveMaxToolRounds(null, 80), 80);
+  assert.equal(resolveMaxToolRounds(20, 80), 20);
 });
 
 test('fingerprints ignore key order, whitespace and volatile error details', () => {

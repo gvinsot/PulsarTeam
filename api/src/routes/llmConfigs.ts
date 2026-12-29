@@ -1,5 +1,5 @@
 import express from 'express';
-import { llmConfigEffortBodySchema } from '../schemas/reasoningEffort.js';
+import { llmConfigBodySchema } from '../schemas/llmConfigs.js';
 import { validateBody } from '../lib/validate.js';
 import { v4 as uuidv4 } from 'uuid';
 import { asyncHandler } from '../lib/asyncHandler.js';
@@ -46,7 +46,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
   router.post(
     '/',
     requireRole('admin'),
-    validateBody(llmConfigEffortBodySchema),
+    validateBody(llmConfigBodySchema),
     asyncHandler(async (req, res) => {
       const config = {
         id: uuidv4(),
@@ -62,6 +62,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
         temperature: req.body.temperature ?? null,
         contextSize: req.body.contextSize ?? null,
         maxOutputTokens: req.body.maxOutputTokens ?? null,
+        maxToolRounds: req.body.maxToolRounds ?? null,
         costPerInputToken: req.body.costPerInputToken ?? null,
         costPerOutputToken: req.body.costPerOutputToken ?? null,
         createdAt: new Date().toISOString(),
@@ -72,6 +73,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
         Object.assign(config, parsed.data, {
           isReasoning: false,
           reasoningEffort: null,
+          maxToolRounds: null,
           managesContext: false,
           supportsImages: false,
         });
@@ -86,7 +88,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
   router.put(
     '/:id',
     requireRole('admin'),
-    validateBody(llmConfigEffortBodySchema),
+    validateBody(llmConfigBodySchema),
     asyncHandler(async (req, res) => {
       const existing = await getLlmConfig(req.params.id);
       if (!existing) return res.status(404).json({ error: 'Not found' });
@@ -119,6 +121,8 @@ export function llmConfigRoutes(agentManager: AgentManager) {
         contextSize: 'contextSize' in req.body ? req.body.contextSize : existing.contextSize,
         maxOutputTokens:
           'maxOutputTokens' in req.body ? req.body.maxOutputTokens : existing.maxOutputTokens,
+        maxToolRounds:
+          'maxToolRounds' in req.body ? req.body.maxToolRounds : (existing.maxToolRounds ?? null),
         costPerInputToken: req.body.costPerInputToken ?? existing.costPerInputToken,
         costPerOutputToken: req.body.costPerOutputToken ?? existing.costPerOutputToken,
       };
@@ -128,6 +132,7 @@ export function llmConfigRoutes(agentManager: AgentManager) {
         Object.assign(config, parsed.data, {
           isReasoning: false,
           reasoningEffort: null,
+          maxToolRounds: null,
           managesContext: false,
           supportsImages: false,
         });

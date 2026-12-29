@@ -78,9 +78,13 @@ const translations = {
     fr: 'Un agent lit toujours un plugin avant le premier appel de ses outils. N’épinglez que des règles qui doivent s’appliquer même sans appel d’outil MCP.',
   },
   'maxToolRounds.label': { en: 'Max tool rounds per turn', fr: 'Tours d’outils max par tour' },
-  'maxToolRounds.hint': {
-    en: 'Native tool loop budget (5–200, empty = 40). A repeated call or error is also stopped by loop detection.',
-    fr: 'Budget de la boucle d’outils native (5–200, vide = 40). Un appel ou une erreur répétés sont aussi arrêtés par la détection de boucle.',
+  'maxToolRounds.hint.model': {
+    en: 'Successive tool calls allowed in one turn for agents using this model (5–200, empty = 40). Agent settings override it. CLI runners manage their own loop.',
+    fr: 'Appels d’outils successifs autorisés dans un tour pour les agents utilisant ce modèle (5–200, vide = 40). Le réglage de l’agent prime. Les runners CLI gèrent leur propre boucle.',
+  },
+  'maxToolRounds.hint.agent': {
+    en: 'Native tool loop budget (5–200, empty = LLM config, 40 by default). A repeated call or error is also stopped by loop detection.',
+    fr: 'Budget de la boucle d’outils native (5–200, vide = configuration LLM, 40 par défaut). Un appel ou une erreur répétés sont aussi arrêtés par la détection de boucle.',
   },
   'effort.label': { en: 'Reasoning effort', fr: 'Effort de raisonnement' },
   'effort.inherit.model': { en: 'Model default', fr: 'Défaut du modèle' },

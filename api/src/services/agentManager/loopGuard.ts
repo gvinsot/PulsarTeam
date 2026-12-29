@@ -160,13 +160,14 @@ export class LoopGuard {
   }
 }
 
-/** Default / bounds of the per-agent native tool round budget (`agent.maxToolRounds`). */
+/** Default / bounds of the native tool round budget (`maxToolRounds`, agent or LLM config). */
 export const DEFAULT_MAX_TOOL_ROUNDS = 40;
 export const MIN_MAX_TOOL_ROUNDS = 5;
 export const MAX_MAX_TOOL_ROUNDS = 200;
 
-/** The agent's tool round budget: its own value when valid, clamped to the bounds; else 40. */
-export function resolveMaxToolRounds(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return DEFAULT_MAX_TOOL_ROUNDS;
+/** The first valid value (agent, then LLM config), clamped to the bounds; else 40. */
+export function resolveMaxToolRounds(...values: unknown[]): number {
+  const value = values.find(v => typeof v === 'number' && Number.isFinite(v));
+  if (typeof value !== 'number') return DEFAULT_MAX_TOOL_ROUNDS;
   return Math.min(MAX_MAX_TOOL_ROUNDS, Math.max(MIN_MAX_TOOL_ROUNDS, Math.floor(value)));
 }

@@ -105,6 +105,26 @@ test('LLM config HTTP CRUD preserves, changes, and clears effort, rejecting inva
   );
 });
 
+test('LLM config HTTP CRUD preserves, changes, and clears maxToolRounds, rejecting invalid input', async () => {
+  const admin = createRouteHarness(llmConfigRoutes(manager()), harnessUser({ role: 'admin' }));
+  const created = await admin.post('/', {
+    name: 'test',
+    provider: 'openai',
+    model: 'gpt-test',
+    maxToolRounds: 80,
+  });
+  assert.equal(created.status, 201);
+  const { id } = (await created.json()) as LlmConfig;
+  await admin.put(`/${id}`, { name: 'renamed' });
+  assert.equal(configs.get(id)?.maxToolRounds, 80);
+  for (const invalid of [4, 201, 10.5, '60']) {
+    assert.equal((await admin.put(`/${id}`, { maxToolRounds: invalid })).status, 400);
+  }
+  assert.equal(configs.get(id)?.maxToolRounds, 80);
+  await admin.put(`/${id}`, { maxToolRounds: null });
+  assert.equal(configs.get(id)?.maxToolRounds, null);
+});
+
 test('provider requests transmit effort in their protocol and omit it when inherited', async t => {
   for (const provider of [
     new OpenAIProvider('test', 'gpt-5'),

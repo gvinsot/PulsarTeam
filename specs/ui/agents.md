@@ -203,7 +203,7 @@ levels are model/runner dependent (see `specs/api/budget-and-llm.md`).
 ### Max tool rounds and loop detection
 
 Settings exposes "Max tool rounds per turn" (`agent.maxToolRounds`, 5–200, empty =
-40): the budget of the native tool loop of sandbox agents. Independently, the loop
+the LLM config's `maxToolRounds`, set in Admin settings > LLM, else 40): the budget of the native tool loop of sandbox agents. Independently, the loop
 detection (`api/src/services/agentManager/loopGuard.ts`) fingerprints every call
 (tool + normalized arguments) and every error. At the 3rd identical call or error
 it injects a re-framing message (what was tried, change approach or call

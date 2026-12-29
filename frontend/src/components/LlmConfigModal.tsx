@@ -1,4 +1,5 @@
 import ReasoningEffortSelect from './ReasoningEffortSelect';
+import MaxToolRoundsInput from './MaxToolRoundsInput';
 import { useState } from 'react';
 import { X, Save, Eye, EyeOff, Cpu } from 'lucide-react';
 import type { LlmConfigDraft } from '../types';
@@ -107,6 +108,7 @@ export default function LlmConfigModal({ config, onSave, onClose, saving }: LlmC
                       supportsImages: false,
                       temperature: null,
                       maxOutputTokens: null,
+                      maxToolRounds: null,
                       contextSize: null,
                     });
                   }
@@ -277,6 +279,14 @@ export default function LlmConfigModal({ config, onSave, onClose, saving }: LlmC
                   />
                 </div>
               </div>
+
+              <MaxToolRoundsInput
+                scope="model"
+                value={form.maxToolRounds?.toString() ?? ''}
+                onChange={value =>
+                  setForm(f => ({ ...f, maxToolRounds: value ? Number(value) : null }))
+                }
+              />
 
               <div className="grid grid-cols-2 gap-4">
                 <div>

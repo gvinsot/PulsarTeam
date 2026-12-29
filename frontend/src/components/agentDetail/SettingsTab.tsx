@@ -405,6 +405,8 @@ export default function SettingsTab({
         onSave={value => updateField('skillLoading', value)}
       />
       <MaxToolRoundsInput
+        scope="agent"
+        inherited={llmConfigs.find(c => c.id === form.llmConfigId)?.maxToolRounds}
         value={form.maxToolRounds}
         onChange={value => updateField('maxToolRounds', value)}
       />
