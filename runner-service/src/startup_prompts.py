@@ -337,6 +337,23 @@ def _drop_harmless(match: re.Match) -> str:
     return "\0"
 
 
+# Leetspeak digit→letter substitutions used to evade label detection.
+# A malicious CLI could display "Your t0k3n is: …" to bypass the filter.
+# 2 and 6 are skipped: too common in versions, ports and dates, where mapping
+# would false-positive. 1 maps to i (not l): l-substitution does not occur in
+# any sensitive label, while i does (pin, verification, credential, …).
+_LEET_MAP = str.maketrans({
+    "0": "o",
+    "1": "i",
+    "3": "e",
+    "4": "a",
+    "5": "s",
+    "7": "t",
+    "8": "b",
+    "9": "g",
+})
+
+
 def is_sensitive(text: str) -> bool:
     """Whether the text may ask for or show a credential, however it is laid out.
     Such a screen goes to the user, never to a model."""
@@ -345,7 +362,11 @@ def is_sensitive(text: str) -> bool:
         return True
     text = _HARMLESS_USE.sub(_drop_harmless, text)
     text = _HARMLESS_GAP.sub("\\g<0>\0", _HARMLESS_WORD.sub("\0", text))
-    return bool(_SENSITIVE_LABEL.search(re.sub(r"[^a-z0-9\0]+", "", text.lower())))
+    reduced = re.sub(r"[^a-z0-9\0]+", "", text.lower())
+    if _SENSITIVE_LABEL.search(reduced):
+        return True
+    # Also check the leetspeak-decoded form: "t0k3n" must match "token".
+    return bool(_SENSITIVE_LABEL.search(reduced.translate(_LEET_MAP)))
 
 
 def unwrap(text: str) -> str:

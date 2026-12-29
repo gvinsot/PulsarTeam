@@ -143,6 +143,28 @@ SENSITIVE += [
     for text in (f"{use}{sep}{value}", f"{use}{sep}{value}\nPress Enter to continue",
                  f"{use}{sep}{value}? [y/n]")
 ]
+# Leetspeak digit-substitution must not evade label detection (Security Analyst 3,
+# verify round 8): a malicious CLI could display "Your t0k3n is: …" to bypass the
+# filter and exfiltrate the value to the fallback LLM provider.
+SENSITIVE += [
+    f"{intro}\nPress Enter to continue"
+    for label in (
+        "t0k3n", "s3cr3t", "p4ssw0rd", "p4sswd", "pwd", "k3y", "p4ssphr4s3",
+        "cr3d3nt14l", "mn3m0nic", "p1n", "0tp", "v3r1f1c4t10n", "4uth3ntic4t10n",
+        "4uth0r1z4t10n", "b34r3r", "4ct1v4t10n", "c0nf1rm4t10nnumb3r",
+        "s33dphr4s3", "r3c0v3ryphr4s3", "b4ckupphr4s3", "2f4", "mf4",
+    )
+    for intro in (
+        f"Your {label} is: private-value", f"Your {label} is ABCDEFGH",
+        f"Enter your {label}: private-value", f"Enter the {label}\nprivate-value",
+        f"{label}: private-value", f"Your new {label} is: private-value",
+    )
+]
+# Leetspeak input verbs must also be caught.
+SENSITIVE += [
+    f"{verb} value: private-value\nPress Enter to continue"
+    for verb in ("3nt3r", "typ3", "1nput", "pr0vid3", "p4st3", "1ns3rt", "subm1t")
+]
 
 
 @pytest.mark.parametrize("screen, reply, keys", [
