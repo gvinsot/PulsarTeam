@@ -42,6 +42,8 @@ const BRANCHES_CACHE_TTL = 15 * 60 * 1000;
 const TREE_CACHE_TTL = 5 * 60 * 1000;
 const FILE_CACHE_TTL = 5 * 60 * 1000;
 const MAX_PREVIEW_BYTES = 1024 * 1024;
+// 40 hex characters in SHA-1 repositories, 64 in SHA-256 ones.
+const GIT_OBJECT_ID_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 const CODE_GRAPH_CACHE_TTL = 10 * 60 * 1000;
 const _activityCache = new Map<string, { data: any; time: number }>();
 const _branchesCache = new Map<string, { data: any; time: number }>();
@@ -650,7 +652,7 @@ export function projectRoutes(
       if (
         !isValidRepoFullName(fullName) ||
         [owner, repo].some(part => part === '.' || part === '..') ||
-        !/^[a-f0-9]{40}$/i.test(sha)
+        !GIT_OBJECT_ID_RE.test(sha)
       ) {
         res.status(400).json({ error: 'Invalid GitHub repository or blob SHA' });
         return;

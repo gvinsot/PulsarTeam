@@ -53,6 +53,17 @@ test('Explorer reads a nested file by tree SHA and checks board access even on c
   assert.deepEqual(calls, ['Bearer test-one', 'Bearer test-two']);
 });
 
+test('Explorer previews files from SHA-256 repositories', async t => {
+  const sha256 = 'b'.repeat(64);
+  mockGitHub(t, url => {
+    assert.equal(url, 'https://api.github.com/repos/org/repo/git/blobs/' + sha256);
+    return new Response('hello');
+  });
+  const response = await app.get('/github-blob/org/repo/' + sha256 + '?boardId=one');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { content: 'hello', isBinary: false });
+});
+
 test('invalid repository and blob identifiers never reach GitHub', async t => {
   let calls = 0;
   mockGitHub(t, () => {
@@ -61,6 +72,9 @@ test('invalid repository and blob identifiers never reach GitHub', async t => {
   });
   for (const target of [
     '/github-blob/org/repo/README.md',
+    '/github-blob/org/repo/' + 'a'.repeat(39),
+    '/github-blob/org/repo/' + 'a'.repeat(50),
+    '/github-blob/org/repo/' + 'a'.repeat(65),
     '/github-blob/org%2Frepo/other/' + sha,
   ]) {
     assert.equal((await app.get(target + '?boardId=one')).status, 400);
