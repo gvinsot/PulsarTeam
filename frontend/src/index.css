@@ -48,7 +48,8 @@ body {
     sans-serif;
   background: rgb(var(--dark-950));
   color: rgb(var(--dark-200));
-  min-height: 100vh;
+  /* Match the dashboard even when mobile browser toolbars are visible. */
+  min-height: 100dvh;
   overflow-x: hidden;
 }
 

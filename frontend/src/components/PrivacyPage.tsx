@@ -166,7 +166,7 @@ export default function PrivacyPage({ onBack }: { onBack?: () => void }) {
   };
 
   return (
-    <div className="min-h-screen bg-dark-950 text-dark-200">
+    <div className="min-h-dvh bg-dark-950 text-dark-200">
       <div className="max-w-3xl mx-auto px-6 py-16">
         <button
           onClick={handleBack}

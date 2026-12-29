@@ -814,7 +814,7 @@ export default function LoginPage({
   const handleGitHubLogin = () => beginOAuthLogin('github', api.githubAuthUrl);
 
   return (
-    <div className="min-h-screen bg-dark-950 text-dark-200">
+    <div className="min-h-dvh bg-dark-950 text-dark-200">
       {/* ─── Navbar ─── */}
       <nav className="fixed top-0 inset-x-0 z-50 border-b border-dark-800/80 bg-dark-950/80 backdrop-blur-xl">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
