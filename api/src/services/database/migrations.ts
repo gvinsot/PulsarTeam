@@ -698,6 +698,193 @@ const MIGRATIONS: Migration[] = [
      END; $$`,
     ]
   ),
+  // `unversioned_data` was one reference copy for every version-unaware process,
+  // so an old instance was compared with what ANOTHER one had written, and its
+  // stale values passed for edits. Now there is one copy per process, told apart
+  // by address (`agent_writer`). A process that has not written yet, or cannot be
+  // told apart, is checked against the values each field had before: such a value
+  // is stale, not an edit, and any doubt is reported in `unversioned_conflicts`.
+  // Only hashes are stored: agent fields hold secrets and whole conversations.
+  sqlMigration('202612290003_agent_writers', 'one reference copy per version-unaware writer', [
+    'LOCK TABLE agents IN SHARE ROW EXCLUSIVE MODE',
+    `CREATE TABLE agent_writer_copies (
+       agent_id UUID NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+       writer TEXT NOT NULL,
+       version INTEGER NOT NULL,
+       hashes JSONB NOT NULL,
+       PRIMARY KEY (agent_id, writer)
+     )`,
+    // version: the write that replaced the value. hash '*': values not recorded.
+    `CREATE TABLE agent_past_values (
+       agent_id UUID NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+       field TEXT NOT NULL,
+       hash TEXT NOT NULL,
+       version INTEGER NOT NULL,
+       PRIMARY KEY (agent_id, field, hash)
+     )`,
+    // JSON null and absent are the same: loading an agent turns one into the other.
+    `CREATE FUNCTION agent_field_hash(value JSONB) RETURNS TEXT LANGUAGE sql IMMUTABLE AS $$
+       SELECT md5(COALESCE(NULLIF(value, 'null')::text, '')) $$`,
+    // NULL when no address identifies the process: a socket, or a loopback
+    // address, which every process of a host shares.
+    `CREATE FUNCTION agent_writer() RETURNS TEXT LANGUAGE sql STABLE AS $$
+       SELECT CASE WHEN NOT inet_client_addr() <<= '127.0.0.0/8' AND inet_client_addr() <> '::1'
+         THEN current_setting('application_name') || '@' || host(inet_client_addr()) END $$`,
+    // Earlier writes were not recorded, field '*' stands for all of them.
+    `INSERT INTO agent_past_values (agent_id, field, hash, version)
+       SELECT id, '*', '*', version FROM agents WHERE version > 1`,
+    `INSERT INTO agent_past_values (agent_id, field, hash, version)
+       SELECT a.id, f, agent_field_hash(a.unversioned_data->f), a.version
+         FROM agents a, jsonb_object_keys(a.data || a.unversioned_data) AS f
+        WHERE NULLIF(a.unversioned_data->f, 'null') IS DISTINCT FROM NULLIF(a.data->f, 'null')
+          AND f NOT IN ('status', 'currentTask', 'currentThinking', 'updatedAt') AND left(f, 1) <> '_'`,
+    `CREATE OR REPLACE FUNCTION track_agent_version() RETURNS trigger LANGUAGE plpgsql AS $$
+     DECLARE
+       conversation CONSTANT TEXT[] := ARRAY['conversationHistory', 'runnerSessions', 'loadedSkills', '_compactionArmed'];
+       runtime_fields CONSTANT TEXT[] := ARRAY['status', 'currentTask', 'currentThinking', 'updatedAt'];
+       past_versions CONSTANT INTEGER := 2000;
+       written JSONB := NEW.data;
+       merged JSONB := written;
+       process TEXT;
+       copy_hashes JSONB;
+       copy_version INTEGER;
+       name TEXT;
+       written_hash TEXT;
+       past_version INTEGER;
+       untouched TEXT[] := '{}';      -- differs from the row, but not edited by this writer
+       changed_elsewhere TEXT[] := '{}'; -- the row moved on since the writer's copy
+       keep_db BOOLEAN;
+       db_project JSONB := NULLIF(OLD.data->'project', 'null');
+       db_profile JSONB := NULLIF(OLD.data->'securityProfile', 'null');
+       project JSONB := NULLIF(written->'project', 'null');
+       profile JSONB := NULLIF(written->'securityProfile', 'null');
+       matches_db BOOLEAN;
+       matches_writer BOOLEAN;
+       replaced TEXT[] := '{}';
+     BEGIN
+       IF NEW.version IS DISTINCT FROM OLD.version THEN
+         NEW.version := OLD.version + 1;
+       ELSE
+         NEW.version := OLD.version + 1;
+         NEW.unversioned_version := NEW.version;
+         IF OLD.unversioned_version IS DISTINCT FROM OLD.version THEN
+           NEW.unversioned_conflicts := '{}';
+         END IF;
+
+         -- A manual UPDATE is taken literally.
+         IF current_setting('application_name') LIKE 'pulsarteam-api%' THEN
+           process := agent_writer();
+           SELECT c.hashes, c.version INTO copy_hashes, copy_version
+             FROM agent_writer_copies c WHERE c.agent_id = OLD.id AND c.writer = process;
+
+           FOR name IN SELECT jsonb_object_keys(OLD.data || written) LOOP
+             IF NULLIF(written->name, 'null') IS NOT DISTINCT FROM NULLIF(OLD.data->name, 'null') THEN
+               CONTINUE;
+             END IF;
+             written_hash := agent_field_hash(written->name);
+             SELECT p.version INTO past_version FROM agent_past_values p
+              WHERE p.agent_id = OLD.id AND p.field = name AND p.hash = written_hash;
+             IF copy_hashes IS NULL THEN
+               IF past_version IS NOT NULL THEN untouched := untouched || name; END IF;
+               IF EXISTS (SELECT 1 FROM agent_past_values p WHERE p.agent_id = OLD.id
+                           AND p.field IN (name, '*')) THEN
+                 changed_elsewhere := changed_elsewhere || name;
+               END IF;
+             ELSE
+               -- A value the row had only after the writer's copy: the process
+               -- restarted under the same address and loaded it from there.
+               IF written_hash = COALESCE(copy_hashes->>name, agent_field_hash(NULL))
+                  OR past_version > copy_version THEN
+                 untouched := untouched || name;
+               END IF;
+               IF agent_field_hash(OLD.data->name) <> COALESCE(copy_hashes->>name, agent_field_hash(NULL)) THEN
+                 changed_elsewhere := changed_elsewhere || name;
+               END IF;
+             END IF;
+           END LOOP;
+
+           -- A repo change says nothing about leaving confinement. An explicit
+           -- removal also loses to a concurrently replaced external profile.
+           IF 'project' = ANY(untouched) THEN project := db_project; END IF;
+           IF 'securityProfile' = ANY(untouched)
+              OR (profile IS NULL AND 'securityProfile' = ANY(changed_elsewhere)) THEN
+             profile := db_profile;
+           END IF;
+           matches_db := project IS NOT DISTINCT FROM db_project AND profile IS NOT DISTINCT FROM db_profile;
+           matches_writer := project IS NOT DISTINCT FROM NULLIF(written->'project', 'null')
+                         AND profile IS NOT DISTINCT FROM NULLIF(written->'securityProfile', 'null');
+           IF NOT matches_db AND NOT matches_writer THEN
+             merged := (merged - conversation) || '{"conversationHistory":[],"runnerSessions":{}}'::jsonb;
+           END IF;
+
+           FOR name IN SELECT jsonb_object_keys(OLD.data || written) LOOP
+             IF name = ANY(conversation) AND NOT matches_db AND NOT matches_writer THEN
+               IF left(name, 1) <> '_' AND (NULLIF(OLD.data->name, 'null') IS DISTINCT FROM merged->name
+                  OR NULLIF(written->name, 'null') IS DISTINCT FROM merged->name) THEN
+                 replaced := replaced || name;
+               END IF;
+               CONTINUE;
+             END IF;
+             IF NULLIF(written->name, 'null') IS NOT DISTINCT FROM NULLIF(OLD.data->name, 'null') THEN
+               CONTINUE;
+             END IF;
+             keep_db := CASE
+               WHEN name = 'securityProfile' THEN profile IS NOT DISTINCT FROM db_profile
+               WHEN name = 'projectChangedAt' AND db_project IS DISTINCT FROM NULLIF(written->'project', 'null')
+                 THEN project IS NOT DISTINCT FROM db_project
+               WHEN name = ANY(conversation) AND matches_db <> matches_writer THEN matches_db
+               ELSE name = ANY(untouched)
+             END;
+             IF keep_db THEN
+               merged := merged - name;
+               IF OLD.data ? name THEN merged := merged || jsonb_build_object(name, OLD.data->name); END IF;
+               IF name = 'ownerId' THEN NEW.owner_id := OLD.owner_id; END IF;
+               IF name = 'boardId' THEN NEW.board_id := OLD.board_id; END IF;
+             END IF;
+             -- Names only. Without a copy to compare with, a discarded value may
+             -- have been a deliberate return to an old one: report it as well.
+             IF name <> ALL(runtime_fields) AND left(name, 1) <> '_' AND (CASE
+                  WHEN NOT keep_db THEN name = ANY(changed_elsewhere)
+                  ELSE copy_hashes IS NULL
+                    OR agent_field_hash(written->name) <> COALESCE(copy_hashes->>name, agent_field_hash(NULL))
+                END) THEN
+               replaced := replaced || name;
+             END IF;
+           END LOOP;
+           NEW.data := merged;
+           NEW.unversioned_conflicts := ARRAY(
+             SELECT DISTINCT unnest(NEW.unversioned_conflicts || replaced));
+
+           -- What this process holds in memory, not what was stored.
+           IF process IS NOT NULL THEN
+             INSERT INTO agent_writer_copies (agent_id, writer, version, hashes)
+               SELECT OLD.id, process, NEW.version, COALESCE(jsonb_object_agg(e.key, agent_field_hash(e.value)), '{}')
+                 FROM jsonb_each(written) e
+               ON CONFLICT (agent_id, writer) DO UPDATE SET version = EXCLUDED.version, hashes = EXCLUDED.hashes;
+           END IF;
+         END IF;
+       END IF;
+
+       INSERT INTO agent_past_values (agent_id, field, hash, version)
+         SELECT OLD.id, k, agent_field_hash(OLD.data->k), NEW.version
+           FROM jsonb_object_keys(OLD.data || NEW.data) AS k
+          WHERE NULLIF(OLD.data->k, 'null') IS DISTINCT FROM NULLIF(NEW.data->k, 'null')
+            AND k <> ALL(runtime_fields) AND left(k, 1) <> '_'
+         ON CONFLICT (agent_id, field, hash) DO UPDATE SET version = EXCLUDED.version;
+       -- Bound the history, leaving a mark so that a doubt is still reported.
+       IF NEW.version % 200 = 0 THEN
+         WITH gone AS (
+           DELETE FROM agent_past_values p
+            WHERE p.agent_id = OLD.id AND p.hash <> '*' AND p.version < NEW.version - past_versions
+           RETURNING p.field)
+         INSERT INTO agent_past_values (agent_id, field, hash, version)
+           SELECT DISTINCT OLD.id, gone.field, '*', NEW.version FROM gone
+           ON CONFLICT DO NOTHING;
+       END IF;
+       RETURN NEW;
+     END; $$`,
+    'ALTER TABLE agents DROP COLUMN unversioned_data',
+  ]),
 ];
 
 /** Move legacy appended notes out of `text` into `comments` (see migration above). */

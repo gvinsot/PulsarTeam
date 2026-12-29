@@ -15,7 +15,11 @@ import { PGlite } from '@electric-sql/pglite';
 import type { Pool } from 'pg';
 import { setPool } from '../database/connection.js';
 import { ensureBaseSchema, type Queryable } from '../database/baseSchema.js';
-import { runSchemaMigrations } from '../database/migrations.js';
+import {
+  runMigrations,
+  runSchemaMigrations,
+  schemaMigrationsForTest,
+} from '../database/migrations.js';
 import {
   getAllAgents,
   refreshAgent,
@@ -53,7 +57,11 @@ async function stored() {
   return rows[0];
 }
 
-async function legacySave(agent: Agent) {
+/** Two containers have two addresses; PGlite is always on loopback, so a
+ * setting stands in.
+ * Without `from`, the trigger cannot tell which process is writing. */
+async function legacySave(agent: Agent, from = '') {
+  await db.query(`SELECT set_config('test.writer', $1, false)`, [from]);
   await db.query(
     `INSERT INTO agents (id, data, owner_id, board_id, updated_at)
      VALUES ($1, $2, $3, $4, NOW())
@@ -68,6 +76,12 @@ before(async () => {
   await ensureBaseSchema(db as unknown as Queryable);
   await runSchemaMigrations(db as unknown as Queryable);
   await db.query(`SET application_name = 'pulsarteam-api-test'`);
+  assert.equal(
+    (await db.query<{ writer: string | null }>('SELECT agent_writer() AS writer')).rows[0].writer,
+    null
+  );
+  await db.query(`CREATE OR REPLACE FUNCTION agent_writer() RETURNS TEXT LANGUAGE sql STABLE AS
+    $$ SELECT NULLIF(current_setting('test.writer', true), '') $$`);
 });
 
 after(async () => {
@@ -404,6 +418,170 @@ test('a value replaced by the previous API version is reported, list entries rec
     'conversationHistory',
     'instructions',
   ]);
+});
+
+for (const [label, b, c] of [
+  ['told apart', 'b', 'c'],
+  ['not identified', '', ''],
+]) {
+  test(`two old instances taking turns do not revert each other (${label})`, async () => {
+    const [oldB, oldC, current] = [await instance(), await instance(), await instance()];
+    oldB.instructions = 'edited by old B';
+    await legacySave(oldB, b);
+    await refreshAgent(current);
+    current.description = 'edited by new API';
+    await saveAgent(current);
+    oldC.role = 'edited by old C';
+    await legacySave(oldC, c);
+    // And back: B still has neither C's edit nor the new API's.
+    oldB.name = 'renamed by old B';
+    await legacySave(oldB, b);
+    oldC.voice = 'set by old C';
+    await legacySave(oldC, c);
+
+    await refreshAgent(current);
+    for (const agent of [current, (await stored()).data]) {
+      assert.equal(agent.instructions, 'edited by old B');
+      assert.equal(agent.description, 'edited by new API');
+      assert.equal(agent.role, 'edited by old C');
+      assert.equal(agent.name, 'renamed by old B');
+      assert.equal(agent.voice, 'set by old C');
+    }
+  });
+}
+
+test('two old instances editing the same field: last write wins and is reported', async () => {
+  const [oldB, oldC, current] = [await instance(), await instance(), await instance()];
+  oldB.instructions = 'from B';
+  await legacySave(oldB, 'b');
+  oldC.instructions = 'from C';
+  await legacySave(oldC, 'c');
+  await refreshAgent(current);
+  assert.equal(current.instructions, 'from C');
+  assert.deepEqual(events.at(-1)?.overwritten, ['instructions']);
+});
+
+test('an old instance cannot lift the confinement another old instance set', async () => {
+  const [oldB, oldC] = [await instance(), await instance()];
+  oldB.securityProfile = external;
+  oldB.conversationHistory = [message('untrusted')];
+  await legacySave(oldB, 'b');
+  oldC.role = 'edited by old C';
+  oldC.conversationHistory?.push(message('private'));
+  await legacySave(oldC, 'c');
+  const { data } = await stored();
+  assert.deepEqual(data.securityProfile, external);
+  assert.deepEqual(contents(data), ['untrusted']);
+  assert.equal(data.role, 'edited by old C');
+});
+
+test('an identified old instance can put back a former value without a report', async () => {
+  const [old, current] = [await instance(), await instance()];
+  for (const project of ['acme/two', 'acme/one', 'acme/two']) {
+    old.project = project;
+    await legacySave(old, 'b');
+    assert.equal((await stored()).data.project, project);
+  }
+  await refreshAgent(current);
+  assert.deepEqual(events.at(-1)?.overwritten, []);
+});
+
+test('an unidentified return to a former value is never dropped silently', async () => {
+  const [old, current] = [await instance(), await instance()];
+  old.instructions = 'changed';
+  await legacySave(old);
+  old.instructions = 'original';
+  await legacySave(old);
+  await refreshAgent(current);
+  assert.equal(current.instructions, 'changed');
+  assert.deepEqual(events.at(-1)?.overwritten, ['instructions']);
+});
+
+test('an old instance restarted under the same address does not revert newer values', async () => {
+  const [old, current] = [await instance(), await instance()];
+  old.description = 'before restart';
+  await legacySave(old, 'b');
+  current.instructions = 'loaded at restart';
+  await saveAgent(current);
+  const restarted = await instance();
+  current.instructions = 'after restart';
+  await saveAgent(current);
+  restarted.role = 'edited after restart';
+  await legacySave(restarted, 'b');
+  const { data } = await stored();
+  assert.equal(data.instructions, 'after restart');
+  assert.equal(data.role, 'edited after restart');
+});
+
+test('the history of past values is bounded and a revert beyond it is reported', async () => {
+  const [old, current] = [await instance(), await instance()];
+  current.instructions = 'new';
+  await saveAgent(current);
+  // Versions only move one by one: make the recorded value old instead.
+  await db.query('UPDATE agent_past_values SET version = -5000 WHERE agent_id = $1', [id]);
+  while ((await stored()).version % 200 !== 0) {
+    await db.query('UPDATE agents SET version = version + 1 WHERE id = $1', [id]);
+  }
+  const { rows } = await db.query('SELECT field, hash FROM agent_past_values WHERE agent_id = $1', [
+    id,
+  ]);
+  assert.deepEqual(rows, [{ field: 'instructions', hash: '*' }]);
+  old.role = 'edited';
+  await legacySave(old, 'b');
+  await refreshAgent(current);
+  assert.deepEqual(events.at(-1)?.overwritten, ['instructions']);
+});
+
+test('what the trigger remembers contains no value and goes with the agent', async () => {
+  const old = await instance();
+  old.credentials = { SHARED: 'secret-two' };
+  await legacySave(old, 'b');
+  const memory = async () =>
+    JSON.stringify([
+      (await db.query('SELECT * FROM agent_writer_copies WHERE agent_id = $1', [id])).rows,
+      (await db.query('SELECT * FROM agent_past_values WHERE agent_id = $1', [id])).rows,
+    ]);
+  assert.match(await memory(), /credentials/);
+  assert.doesNotMatch(await memory(), /secret|original/);
+  await db.query('DELETE FROM agents WHERE id = $1', [id]);
+  assert.equal(await memory(), '[[],[]]');
+});
+
+test('rows written before writers were told apart stay protected after the upgrade', async () => {
+  const fresh = new PGlite();
+  const queryable = fresh as unknown as Queryable;
+  const upgrade = schemaMigrationsForTest.findIndex(m => m.id === '202612290003_agent_writers');
+  await ensureBaseSchema(queryable);
+  await runMigrations(queryable, schemaMigrationsForTest.slice(0, upgrade));
+  await fresh.query(`SET application_name = 'pulsarteam-api-test'`);
+  setPool(fresh as unknown as Pool);
+  try {
+    await saveAgent({ id, name: 'Dev', instructions: 'original', project: 'acme/one' } as Agent);
+    const [oldB, oldC, current] = [await instance(), await instance(), await instance()];
+    current.description = 'edited by new API';
+    await saveAgent(current);
+    oldB.instructions = 'edited by old B';
+    await fresh.query('UPDATE agents SET data = $2 WHERE id = $1', [id, JSON.stringify(oldB)]);
+    await refreshAgent(current);
+    current.description = 'edited again';
+    current.securityProfile = external;
+    await saveAgent(current);
+
+    await runMigrations(queryable, schemaMigrationsForTest);
+    oldC.role = 'edited by old C';
+    await fresh.query('UPDATE agents SET data = $2 WHERE id = $1', [id, JSON.stringify(oldC)]);
+    await refreshAgent(current);
+    assert.equal(current.description, 'edited again');
+    assert.equal(current.role, 'edited by old C');
+    assert.deepEqual(current.securityProfile, external);
+    // C's base predates the history: its value cannot be recognised as stale,
+    // so it wins, but never silently.
+    assert.equal(current.instructions, 'original');
+    assert.ok(events.at(-1)?.overwritten.includes('instructions'));
+  } finally {
+    setPool(db as unknown as Pool);
+    await fresh.close();
+  }
 });
 
 test('a manual SQL update is taken literally and detected', async () => {

@@ -61,14 +61,26 @@ La fusion modifie l’objet en mémoire avant la nouvelle écriture. L’interfa
 Elle continue d’écrire sans connaître `version`. Un trigger la reconnaît à ce que `version` n’a pas changé, puis :
 
 1. incrémente la version, ce qui rend l’écriture visible aux nouvelles instances ;
-2. compare le JSON reçu à la dernière copie complète écrite par une ancienne instance (`unversioned_data`). Un champ identique n’a pas été touché par elle : la valeur plus récente est conservée ;
+2. repère les champs que cette instance n’a pas modifiés (voir ci-dessous) : la valeur plus récente est conservée ;
 3. note dans `unversioned_conflicts` les champs en conflit. La prochaine instance à jour qui détecte cette écriture les signale. Elle récupère aussi les éléments de liste qu’elle avait ajoutés si le contexte le permet.
 
 La migration `202612290002_agent_context` remplace la fonction du trigger. Elle applique les mêmes règles de choix du dépôt, de la date, du profil et de la conversation aux écritures sans version. Une modification de l’historique ou du dépôt par une ancienne instance ne peut donc pas, à elle seule, lever un confinement concurrent.
 
+### Reconnaître une valeur ancienne
+
+La migration `202612290003_agent_writers` remplace la copie de référence unique (`unversioned_data`). Avec une seule copie, une ancienne instance C était comparée à ce qu’une autre ancienne instance B venait d’écrire. Les valeurs anciennes de C passaient alors pour des modifications et effaçaient celles de B sans signalement.
+
+- **Une copie par instance** (`agent_writer_copies`). L’instance est identifiée par `application_name` et l’adresse IP de sa connexion. Chaque conteneur a la sienne et se connecte directement à Postgres. Un champ identique à sa dernière copie n’a pas été modifié.
+- **Un historique des valeurs remplacées** (`agent_past_values`). Il sert à la première écriture d’une instance, ou à toutes ses écritures si elle n’est pas identifiable (socket ou adresse locale). Une valeur que le champ a déjà eue est considérée comme ancienne : la valeur en base est conservée.
+- **Redémarrage sous la même adresse.** Une valeur que la base n’a remplacée qu’après la dernière copie de l’instance est aussi considérée comme ancienne.
+
+**Le doute est signalé.** Sans copie de référence, tout champ différent de la base et ayant déjà changé est noté dans `unversioned_conflicts`, quelle que soit la valeur retenue. Un retour volontaire à une ancienne valeur peut donc être écarté lors de cette première écriture, mais jamais en silence.
+
+Seules des empreintes MD5 sont stockées, jamais les valeurs. L’historique couvre environ 2000 versions par agent. Au-delà, une marque `*` remplace les valeurs purgées : une valeur plus ancienne n’est plus reconnue et l’emporte, mais elle est signalée. Il en va de même pour les écritures antérieures à cette migration.
+
 La comparaison ne s’applique qu’aux sessions dont `application_name` commence par `pulsarteam-api`. Une correction SQL manuelle est prise telle quelle.
 
-Limites pendant cette transition : une ancienne instance ne voit pas les changements des nouvelles, et peut recréer un agent supprimé. Une compaction faite par elle en même temps qu’un ajout ailleurs peut laisser des messages en double. Le trigger dispose d’une seule copie de référence pour tous les clients sans version. Les instances qui utilisent déjà `version` font leur fusion dans le code de l’API et doivent toutes recevoir le correctif.
+Limites pendant cette transition : une ancienne instance ne voit pas les changements des nouvelles, et peut recréer un agent supprimé. Une compaction faite par elle en même temps qu’un ajout ailleurs peut laisser des messages en double. Si un pooler de connexions (PgBouncer par exemple) est placé devant Postgres, les anciennes instances d’un même environnement partagent son adresse et ne sont plus distinguées : `agent_writer()` doit alors renvoyer `NULL`. Les instances qui utilisent déjà `version` font leur fusion dans le code de l’API et doivent toutes recevoir le correctif.
 
 ## Règle pour la suite
 
@@ -82,5 +94,5 @@ Toute nouvelle requête SQL qui modifie `agents` doit contenir `version = versio
 
 ## Reste à faire
 
-- Une fois la production et la QA à jour, supprimer par migration `unversioned_data`, `unversioned_version`, `unversioned_conflicts` et la partie correspondante du trigger.
+- Une fois la production et la QA à jour, supprimer par migration `agent_writer_copies`, `agent_past_values`, `unversioned_version`, `unversioned_conflicts` et la partie correspondante du trigger.
 - Avant plusieurs réplicas permanents : partager les verrous de chat, les streams et les signaux de tâches. Diffuser aussi les changements d’agents (par exemple avec `LISTEN/NOTIFY`), y compris les agents créés ailleurs, qui ne sont chargés qu’au démarrage.

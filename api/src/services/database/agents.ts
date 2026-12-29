@@ -182,7 +182,7 @@ export function serializeAgentData(agent: PersistableAgent): string {
 // database, and two instances overlap during a deployment). A write is therefore
 // conditional on the `version` this process last saw. When another writer got
 // there first, the row is re-read, merged into the in-memory agent
-// (agentMerge.ts) and the write is retried. A trigger (migration 202612290001)
+// (agentMerge.ts) and the write is retried. A trigger (latest: migration 202612290003)
 // bumps `version` for writers that do not know about it. Any new SQL that
 // updates `agents` must set `version = version + 1`.
 // Decision record: docs/adr/0002-ecritures-concurrentes-agents.md.
