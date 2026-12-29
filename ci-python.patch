@@ -82,7 +82,7 @@ index 6e38994d..8f34004e 100644
    # when the warning count EXCEEDS the ceiling, but nothing stops someone from
    # raising the ceiling to make it pass. This compares the number in the branch
 diff --git a/AGENTS.md b/AGENTS.md
-index b10e82ed..a25a5512 100644
+index cb23a057..a335a32f 100644
 --- a/AGENTS.md
 +++ b/AGENTS.md
 @@ -51,15 +51,15 @@ dependency). Without them, the script reports `desktop:npm ci` and skips that
@@ -105,7 +105,7 @@ index b10e82ed..a25a5512 100644
 +- `mcp-auth-browser` Chromium tests need `BROWSER_E2E=1`, which CI sets. See
    `docs/authenticated-browser.md` to run them locally.
  
- ## Repository map
+ Exception handling (ruff `BLE001`/`E722`): catch the exceptions the call is known
 diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
 index 62365d06..c1c9d823 100644
 --- a/CONTRIBUTING.md
@@ -122,7 +122,7 @@ index 62365d06..c1c9d823 100644
  
  AI agents: start with [`AGENTS.md`](AGENTS.md), which covers the same rules
 diff --git a/ruff.toml b/ruff.toml
-index 5f0a0e05..a7ccbc56 100644
+index f012478b..60e701ca 100644
 --- a/ruff.toml
 +++ b/ruff.toml
 @@ -1,4 +1,4 @@
