@@ -244,75 +244,72 @@ _YES_NO = re.compile(r"\by(?:es)?\s*/\s*n(?:o)?\b[\])]?\s*[:?]?\s*$", re.I)
 _OPTION = re.compile(r"^([❯›▶>])?\s*([1-9])[.)]\s+\S")
 _MENU = re.compile(r"\b(select|choose|pick|enter your choice|use (?:the )?arrow)\b", re.I)
 _CONFIRM = re.compile(r"\b(?:press |hit )?enter (?:to )?(?:confirm|continue|select)\b", re.I)
-# Searched in a screen reduced to its letters and digits: a terminal wraps a label
-# anywhere, draws borders through it, and cursor-positioned TUIs lose its spaces.
-_SENSITIVE_LABEL = re.compile(
-    r"password|passphrase|passcode|credential|"
-    r"(?:api|secret|private|access|auth|license)key|"
-    r"(?:access|auth|authentication|refresh|bearer|session|security|api|personal)token|"
-    r"(?:device|user|verification|authorization|authentication|auth|security|onetime|"
-    r"confirmation|login|signin|pairing|recovery|backup|activation|access|pin|sms|2fa|mfa|digit)code(?!x)|"
-    r"(?:enter|paste|type|copy|input|provide)(?:the|your|this|a|following)*(?:code(?!x)|token|secret|pin(?!g))",
-)
-# Generic labels ("Code: 123456") are only sensitive next to a value. Product names
-# and dotted versions ("Claude Code 2.1.145") are not one.
-_VERSION = re.compile(r"\bv?\d+(?:\.\s*\d+){2,}")
-_SENSITIVE_VALUE = re.compile(
-    r"(?:code(?:is)?|(?<!claude)(?<!open)(?<!vs)code(?!x|base)[a-z0-9]{0,40}?|"
-    r"otp[a-z]{0,20}|pin(?:is)?)\d{4}|"
-    r"\d{4}is(?:the|your)[a-z]{0,20}code(?!x|base)"
-)
-# Same idea where the separators or the case carry the meaning: whitespace and
-# borders are dropped, punctuation is kept.
-_SENSITIVE_ASSIGNMENT = re.compile(
-    r"(?i:(?<!claude)(?<!open)code|token|secret|pin|passwd|pwd)[:=]\S|"
-    r"(?i:key)[:=][\w-]{0,40}?\d{4}|"
-    r"(?i:code(?:is)?)[:=]?[A-Z0-9]{3,}-[A-Z0-9]{3,}"
-)
 _LAYOUT = r"[\s|\u2500-\u257f]"
-_OTP = re.compile(rf"\b(?:t{_LAYOUT}*)?o{_LAYOUT}*t{_LAYOUT}*p\b", re.I)
-# The rules above need a value of a known shape, but "Your token is private-value" has
-# none. So a generic label is sensitive by default, whatever follows it, except in the
-# harmless uses below. Do not add value formats here: extend the harmless uses if an
-# ordinary startup screen is held back.
-_HARMLESS_LABEL = re.compile(
-    # Product names, in their own spelling: "Your Claude code" is not one.
-    r"(?:Claude-?Code|CLAUDECODE|claude-?code|[Oo]pen-?[Cc]ode|OPENCODE|VS-?Code|vscode)"
-    r"(?!(?i:is|:|=)[A-Z0-9])|"
-    r"(?i:codex|codebase)|"
-    # Source code.
-    r"(?i:sourcecode|code(?:theme|editor|style|review|assistant|agent|block|snippet|completion))"
-    r"(?!(?i:is)|[-:=])|"
-    r"(?i:write|writing|edit|editing|run|running|execute|executing|review|reviewing|with)code"
-    r"(?=[.,;!]|and|in|on|with|youtrust|Press)|"
-    r"code\.(?:claude|visualstudio)\.com|/code(?=/)|"
-    # Model sizes and quotas.
-    r"\d[KkMm]?(?i:tokens)(?!(?i:is|are)|[:=])|(?i:tokens?(?:usage|limit|count|budget))(?!(?i:is)|[:=])"
+# A screen that mentions one of these is sensitive, whatever comes before or after:
+# earlier versions tried to recognise the value or the sentence and kept missing some.
+# Searched in the letters and digits only, because a terminal wraps a label anywhere,
+# draws borders through it, and cursor-positioned TUIs lose its spaces.
+_SENSITIVE_LABEL = re.compile(
+    r"code|token|secret|key|password|passwd|pwd|passphrase|credential|2fa|mfa|mnemonic|"
+    r"(?:recovery|seed|backup)phrase"
 )
-_GENERIC_LABEL = re.compile(
-    r"code|token|secret|(?:recovery|seed|backup)phrase|"
-    r"(?<!any)key(?:is|[:=])|"
-    r"(?:your|paste|provide|input|copy)[a-z]{0,12}key(?!s|board|bind|chain|map)",
+# The only exceptions, matched on the screen as displayed so that each one is made of
+# whole words. When in doubt leave a use out: the cost is one manual answer, while a
+# wrong exception sends a credential to the provider. "~" stands for optional layout.
+_HARMLESS_USE = re.compile(
+    r"""
+    (?<![a-z0-9])(?:codex|codebase|keyboard|keybindings?|key~bindings)(?![\w-])(?!~[:=→])
+    # Product names, only before something known not to be a value.
+    | (?P<product>claude~-?code|open-?code|vs~-?code)(?=~(?:
+          $ | [.,;!?)❯›▶]
+        | v?\d+(?:\.\d+){2,}(?![\w-])
+        | \d[.)]\s
+        | (?:press|detected|can|will|may|wants|requires
+            |is~(?:ready|installed|running|starting|available|up~to~date))(?![\w-])
+      ))
+    # Source code.
+    | \b(?P<topic>code~(?:theme|editor|style|review|assistant|agent|block|snippet|completion)s?)
+      (?![\w-])(?!~(?:is\b|[:=→]))
+    | \b(?:write|writing|edit|editing|run|running|execute|executing|review|reviewing)~code
+      (?=[.,;!]~(?:$|only\b|press\b))
+    | \bwith~code~you~trust\b
+    | \bcode\.(?:claude|visualstudio)\.com(?=/|\s|$)
+    # Model sizes.
+    | \b\d+(?:\.\d+)?[km]~tokens(?![\w-])(?!~(?:is\b|are\b|[:=→]))
+    # Keys to press.
+    | \b(?:press|hit)~any~key(?![\w-])(?!~(?:is\b|[:=→]))
+    | \barrow~keys?(?![\w-])(?!~(?:is\b|[:=→]))
+    """.replace("~", _LAYOUT + "*"),
+    re.I | re.X,
+)
+# "Your code editor", "Enter Claude Code": what follows may well be a credential.
+_ASKS_FOR = re.compile(r"(?:your|new|enter|paste|type|copy|input|provide|the)$", re.I)
+# Too short to be searched across words ("skip in"), but a compacted label has no word
+# boundary ("YourPINis…"): searched inside each displayed word, wrapped lines rejoined.
+_SHORT_LABEL = re.compile(r"pin|otp|\bp[\W_]*i[\W_]*n\b|\bo[\W_]*t[\W_]*p\b", re.I)
+_HARMLESS_WORD = re.compile(
+    r"\b(?:typing|mapping|skipping|shipping|stopping|dropping|wrapping|helping|keeping|"
+    r"developing|grouping|scraping|escaping|spinners?|spinning|pinned|opinions?|alpine)\b",
     re.I,
 )
-# Too short to be searched without word boundaries ("typing").
-_PIN = re.compile(rf"\bp{_LAYOUT}*i{_LAYOUT}*n\b", re.I)
-_SENSITIVE_URL = re.compile(r"https?://.*[?&#][\w-]*(?:code|token|key|secret)=", re.I)
+
+
+def _drop_harmless(match: re.Match) -> str:
+    before = re.sub(_LAYOUT + "+", "", match.string[:match.start()][-200:])
+    if (match["product"] or match["topic"]) and _ASKS_FOR.search(before):
+        return match[0]
+    # A separator, so that removing a harmless use cannot join its neighbours.
+    return "\0"
 
 
 def is_sensitive(text: str) -> bool:
-    """Whether the text asks for or shows a credential, however it is laid out.
+    """Whether the text may ask for or show a credential, however it is laid out.
     Such a screen goes to the user, never to a model."""
-    squashed = re.sub(_LAYOUT + "+", "", text)
+    text = text.replace("\0", "")
+    letters = re.sub(r"[^a-z0-9\0]+", "", _HARMLESS_USE.sub(_drop_harmless, text).lower())
     return bool(
-        _SENSITIVE_LABEL.search(re.sub(r"[\W_]+", "", text).lower())
-        or _SENSITIVE_VALUE.search(re.sub(r"[\W_]+", "", _VERSION.sub("", text)).lower())
-        or _SENSITIVE_ASSIGNMENT.search(squashed)
-        or _SENSITIVE_URL.search(squashed)
-        or _OTP.search(text)
-        or _PIN.search(text)
-        # A separator, so that removing a harmless use cannot join its neighbours.
-        or _GENERIC_LABEL.search(_HARMLESS_LABEL.sub("\0", squashed))
+        _SENSITIVE_LABEL.search(letters)
+        or _SHORT_LABEL.search(unwrap(_HARMLESS_WORD.sub("\0", text)))
     )
 
 

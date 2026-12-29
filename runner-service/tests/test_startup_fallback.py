@@ -52,11 +52,39 @@ SENSITIVE += [
         f"Your new {label} is: private-value", f"Here is your {label} private-value",
     )
 ]
+# No wording, compaction or case may turn a label into an ordinary word.
+SENSITIVE += [
+    f"{text}\nPress Enter to continue"
+    for label in ("key", "PIN", "OTP", "code", "token", "secret")
+    for value in ("private-value", "ABCDEFGH", "abcdefgh")
+    for text in (
+        *(f"{verb} {label}\n{value}" for verb in
+          ("Enter the", "Type the", "Enter", "Use this", "Copy the following", "Confirm")),
+        f"Your{label}is{value}", f"your{label.lower()}is{value}", f"Enterthe{label}{value}",
+        f"{label} {value}", f"The {label} → {value}",
+    )
+]
+# Nor may an exception absorb a label or its value.
+SENSITIVE += [
+    f"{text}\nPress Enter to continue"
+    for value in ("abcdefgh", "ABCDEFGH", "private-value", "ready-value", "123456")
+    for text in (
+        *(f"{intro} {name} {link}{value}"
+          for intro in ("Your", "Enter the", "Here is")
+          for name in ("Claude Code", "claude code", "ClaudeCode", "OpenCode", "VS Code")
+          for link in ("", "is ", ": ")),
+        f"YourClaudeCodeis{value}", f"Your code editor {value}", f"Your key board{value}",
+        f"Press any key: {value}", f"Your 2 tokens {value}",
+    )
+]
+SENSITIVE += ["O.T.P. 123456\nPress Enter to continue", "YourP\nINisABCDEFGH\nPress Enter to continue"]
 # A narrow terminal can cut the label or the value at any character.
 SENSITIVE += [
     f"{text[:i]}{cut}{text[i:]}\nPress Enter to continue"
     for text in ("Code: 123456", "Your code is 123456", "Your token is private-value",
-                 "Your secret is private-value", "Your code is ABCDEFGH")
+                 "Your secret is private-value", "Your code is ABCDEFGH",
+                 "Enter the key private-value", "YourPINisABCDEFGH", "YourOTPisABCDEFGH",
+                 "Your Claude Code is abcdefgh")
     for cut in ("\n", " │\n│ ")
     for i in range(1, len(text))
 ]
@@ -109,6 +137,9 @@ def test_known_incomplete_and_sensitive_screens_are_not_delegated(screen):
     "Select a model\n› 1. Large (1M tokens)\n  2. Small (200k tokens)",
     "Typing shortcuts and key bindings are ready. Press Enter to continue",
     "Your keyboard is supported. Press Enter to continue",
+    "Select a tool\n› 1. Claude Code\n  2. OpenCode\n  3. Codex",
+    "Use the arrow keys to choose\n› Simple\n  Full",
+    "Skip in 5 seconds, do not panic. Press Enter to continue",
 ])
 def test_ordinary_screens_mentioning_code_are_still_delegated(screen):
     assert startup_dialog(screen) is not None
