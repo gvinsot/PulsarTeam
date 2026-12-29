@@ -1,3 +1,5 @@
+import type { LiveAgent, TaskVerdict } from './types.js';
+import type { AgentManager } from './index.js';
 import { getActiveTaskForExecutor, getTaskByActionRunningAgent } from '../database.js';
 import { resolveReasoningEffort } from '../../schemas/reasoningEffort.js';
 import type { RunnerHardware } from '../../lib/runnerHardware.js';
@@ -115,7 +117,7 @@ async function requireTaskExecutionAccess(
   if (!(await canEditTask(agents, task, user))) throw new Error('Access denied');
 }
 
-export async function bindAgentRunner(manager: any, agent: any): Promise<void> {
+export async function bindAgentRunner(manager: any, agent: LiveAgent): Promise<void> {
   if (!manager.executionManager?.bindAgent || !agent?.id) return;
   const llmConfig = manager.resolveLlmConfig?.(agent) || {};
   const task =
@@ -271,7 +273,7 @@ function pickTemplateFields(task: RecurrenceTask) {
 /** @this {import('./index.js').AgentManager} */
 export const tasksMethods = {
   async addTask(
-    this: any,
+    this: AgentManager,
     agentId: string | null,
     text: string,
     source: any,
@@ -315,7 +317,7 @@ export const tasksMethods = {
       trustLevel?: TaskTrustLevel | null;
       securityFlags?: SecurityFlag[];
     } = {}
-  ): Promise<any> {
+  ): Promise<Task | null> {
     // agentId === null → unassigned task: lives on a board, waits to be picked up.
     // Requires a boardId to make sense (the board IS its home in that case).
     const agent = agentId ? this.agents.get(agentId) : null;
@@ -394,7 +396,7 @@ export const tasksMethods = {
     return newTask;
   },
 
-  async toggleTask(this: any, agentId: string, taskId: string): Promise<any> {
+  async toggleTask(this: AgentManager, agentId: string, taskId: string): Promise<Task | null> {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
     const task = await getTaskById(taskId);
@@ -422,12 +424,12 @@ export const tasksMethods = {
   },
 
   async setTaskStatus(
-    this: any,
+    this: AgentManager,
     agentId: string,
     taskId: string,
     status: string,
     { skipAutoRefine = false, by = null }: { skipAutoRefine?: boolean; by?: string | null } = {}
-  ): Promise<any> {
+  ): Promise<Task | null> {
     // The task is addressed by id; `agentId` only names who asked. A task whose
     // owner agent was deleted must still be movable — refusing it stranded the
     // workflow's change_status action in an endless 'guard-blocked' retry.
@@ -516,7 +518,7 @@ export const tasksMethods = {
    * assignment (e.g. to set a paired provider default). Returns the task, or
    * null when the agent or task is missing. */
   async _editTaskField<K extends keyof Task>(
-    this: any,
+    this: AgentManager,
     agentId: string,
     taskId: string,
     field: K,
@@ -560,21 +562,31 @@ export const tasksMethods = {
     return updated;
   },
 
-  updateTaskTitle(this: any, agentId: string, taskId: string, title: string): any {
+  updateTaskTitle(
+    this: AgentManager,
+    agentId: string,
+    taskId: string,
+    title: string
+  ): Promise<Task | null> {
     return this._editTaskField(agentId, taskId, 'title', title);
   },
 
-  updateTaskText(this: any, agentId: string, taskId: string, text: string): any {
+  updateTaskText(
+    this: AgentManager,
+    agentId: string,
+    taskId: string,
+    text: string
+  ): Promise<Task | null> {
     return this._editTaskField(agentId, taskId, 'text', text);
   },
 
   updateTaskRepo(
-    this: any,
+    this: AgentManager,
     agentId: string,
     taskId: string,
     repoFullName: string | null,
     repoProvider: string | null = null
-  ): any {
+  ): Promise<Task | null> {
     return this._editTaskField(agentId, taskId, 'repoFullName', repoFullName || null, {
       applyExtra: (task: Task) => {
         task.repoProvider = repoFullName ? repoProvider || task.repoProvider || 'github' : null;
@@ -587,11 +599,11 @@ export const tasksMethods = {
   },
 
   async updateTaskSecondaryRepos(
-    this: any,
+    this: AgentManager,
     agentId: string,
     taskId: string,
     secondaryRepos: any
-  ): Promise<any> {
+  ): Promise<Task | null> {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
     const task = await getTaskById(taskId);
@@ -617,12 +629,12 @@ export const tasksMethods = {
   },
 
   updateTaskStorage(
-    this: any,
+    this: AgentManager,
     agentId: string,
     taskId: string,
     storagePath: string | null,
     storageProvider: string | null = null
-  ): any {
+  ): Promise<Task | null> {
     return this._editTaskField(agentId, taskId, 'storagePath', storagePath || null, {
       applyExtra: (task: Task) => {
         task.storageProvider = storagePath
@@ -633,12 +645,12 @@ export const tasksMethods = {
   },
 
   updateTaskType(
-    this: any,
+    this: AgentManager,
     agentId: string,
     taskId: string,
     taskType: string,
     by: string = 'user'
-  ): any {
+  ): Promise<Task | null> {
     return this._editTaskField(agentId, taskId, 'taskType', taskType || null, { by });
   },
 
@@ -658,7 +670,7 @@ export const tasksMethods = {
    * `templateId` instead of clobbering it with a stale null.
    */
   async setTaskRecurrence(
-    this: any,
+    this: AgentManager,
     task: RecurrenceTask,
     recurrence: RecurrenceInput | null
   ): Promise<TaskWriteInput | null> {
@@ -696,11 +708,11 @@ export const tasksMethods = {
 
   /** Agent-scoped wrapper — the websocket/agent route's entry point. */
   async updateTaskRecurrence(
-    this: any,
+    this: AgentManager,
     agentId: string,
     taskId: string,
     recurrence: any
-  ): Promise<any> {
+  ): Promise<Task | null> {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
     const task = await getTaskById(taskId);
@@ -721,7 +733,7 @@ export const tasksMethods = {
    * rather than immediate.
    */
   async _createTemplateFromTask(
-    this: any,
+    this: AgentManager,
     task: RecurrenceTask,
     recurrence: RecurrenceInput | null
   ): Promise<TaskWriteInput | null> {
@@ -773,7 +785,7 @@ export const tasksMethods = {
    * costs at most a duplicate run, never a lost schedule.
    */
   async _spawnOccurrence(
-    this: any,
+    this: AgentManager,
     template: TaskWriteInput,
     {
       by = 'recurrence',
@@ -826,12 +838,12 @@ export const tasksMethods = {
     return occurrence;
   },
 
-  _isActiveTaskStatus(this: any, status: string): boolean {
+  _isActiveTaskStatus(this: AgentManager, status: string): boolean {
     return isActiveStatus(status);
   },
 
   /** Resolve the first column ID of a board's workflow (used as default status) */
-  async _getFirstColumnStatus(this: any, boardId: string): Promise<string> {
+  async _getFirstColumnStatus(this: AgentManager, boardId: string): Promise<string> {
     try {
       const workflow = await getWorkflowForBoard(boardId);
       if (workflow?.columns && workflow.columns.length > 0) {
@@ -844,13 +856,13 @@ export const tasksMethods = {
   },
 
   async addTaskCommit(
-    this: any,
-    _agentId: string,
+    this: AgentManager,
+    _agentId: string | null,
     taskId: string,
     hash: string,
     message: string,
     meta: { pushed?: boolean; repo?: string | null } = {}
-  ): Promise<any> {
+  ): Promise<Task | null> {
     // Read-modify-write under a row lock (mutateTaskCommits): concurrent linkers
     // — the mid-run sweep, update_task, the end-of-run reconcile — each used to
     // save the whole row from its own snapshot, so one link could erase another.
@@ -859,7 +871,7 @@ export const tasksMethods = {
       // Prefix-aware dedup: treat short and full hashes of the same commit as equal.
       // If a full hash is provided and a short hash already exists, upgrade it.
       const existing = commits.find(
-        (c: any) => c.hash === hash || c.hash.startsWith(hash) || hash.startsWith(c.hash)
+        c => c.hash === hash || c.hash.startsWith(hash) || hash.startsWith(c.hash)
       );
       if (existing) {
         let mutated = false;
@@ -912,9 +924,14 @@ export const tasksMethods = {
     return task;
   },
 
-  async removeTaskCommit(this: any, _agentId: string, taskId: string, hash: string): Promise<any> {
+  async removeTaskCommit(
+    this: AgentManager,
+    _agentId: string,
+    taskId: string,
+    hash: string
+  ): Promise<Task | null> {
     const result = await mutateTaskCommits(taskId, commits => {
-      const kept = commits.filter((c: any) => c.hash !== hash);
+      const kept = commits.filter(c => c.hash !== hash);
       return kept.length === commits.length ? null : kept;
     });
     if (!result || !result.changed) return null;
@@ -925,11 +942,11 @@ export const tasksMethods = {
   },
 
   async setTaskAssignee(
-    this: any,
+    this: AgentManager,
     agentId: string,
     taskId: string,
     assigneeId: string
-  ): Promise<any> {
+  ): Promise<Task | null> {
     const agent = this.agents.get(agentId);
     if (!agent) return null;
     const task = await getTaskById(taskId);
@@ -955,7 +972,7 @@ export const tasksMethods = {
     return updated || task;
   },
 
-  async deleteTask(this: any, agentId: string | null, taskId: string): Promise<boolean> {
+  async deleteTask(this: AgentManager, agentId: string | null, taskId: string): Promise<boolean> {
     // The DB row is the single source of truth; soft-delete goes straight to it
     // (works uniformly for owned and unassigned/board-level tasks).
     const dbDeleted = await deleteTaskFromDb(taskId);
@@ -968,7 +985,7 @@ export const tasksMethods = {
     return true;
   },
 
-  async restoreTask(this: any, taskId: string): Promise<any> {
+  async restoreTask(this: AgentManager, taskId: string): Promise<Task | null> {
     const restored = await restoreTaskFromDb(taskId);
     if (!restored) return null;
     const updated =
@@ -982,17 +999,17 @@ export const tasksMethods = {
     return updated;
   },
 
-  async hardDeleteTask(this: any, taskId: string): Promise<any> {
+  async hardDeleteTask(this: AgentManager, taskId: string): Promise<boolean> {
     clearTaskSignals(taskId);
     const result = await hardDeleteTaskFromDb(taskId);
     return result;
   },
 
-  async getDeletedTasks(this: any): Promise<any[]> {
+  async getDeletedTasks(this: AgentManager): Promise<Task[]> {
     return getDeletedTasks();
   },
 
-  clearTasks(this: any, agentId: string): boolean {
+  clearTasks(this: AgentManager, agentId: string): boolean {
     const agent = this.agents.get(agentId);
     if (!agent) return false;
     deleteTasksByAgent(agentId);
@@ -1001,11 +1018,11 @@ export const tasksMethods = {
   },
 
   async transferTask(
-    this: any,
+    this: AgentManager,
     fromAgentId: string,
     taskId: string,
     toAgentId: string
-  ): Promise<any> {
+  ): Promise<Task | null> {
     const fromAgent = this.agents.get(fromAgentId);
     const toAgent = this.agents.get(toAgentId);
     if (!fromAgent || !toAgent) return null;
@@ -1038,7 +1055,7 @@ export const tasksMethods = {
   },
 
   async executeTask(
-    this: any,
+    this: AgentManager,
     agentId: string,
     taskId: string,
     _streamCallback: any,
@@ -1181,12 +1198,12 @@ export const tasksMethods = {
           throw new Error(`Agent "${executor.name}" is busy — stop it first before resuming`);
         }
 
-        if (!this._loopProcessing) this._loopProcessing = new Set();
-        if (this._loopProcessing.has(executorId)) {
+        const loopProcessing = (this._loopProcessing ??= new Set());
+        if (loopProcessing.has(executorId)) {
           throw new Error(`Agent "${executor.name}" is already processing another task`);
         }
 
-        this._loopProcessing.add(executorId);
+        loopProcessing.add(executorId);
         // Fire-and-forget — caller (socket handler) doesn't await the agent run
         const release = explicitReservation;
         this._resumeActiveTask(
@@ -1202,7 +1219,7 @@ export const tasksMethods = {
             )
           )
           .finally(() => {
-            this._loopProcessing.delete(executorId);
+            loopProcessing.delete(executorId);
             release?.();
           });
         explicitReservation = null;
@@ -1217,7 +1234,7 @@ export const tasksMethods = {
   },
 
   async executeAllTasks(
-    this: any,
+    this: AgentManager,
     agentId: string,
     streamCallback: any,
     user: SessionClaims
@@ -1229,7 +1246,7 @@ export const tasksMethods = {
     }
     const tasks = await getTasksByAgent(agentId);
     const executable = tasks.filter(
-      (t: any) => t.status !== 'done' && !this._isActiveTaskStatus(t.status)
+      t => t.status !== 'done' && !this._isActiveTaskStatus(t.status)
     );
     if (executable.length === 0) throw new Error('No executable tasks');
 
@@ -1264,7 +1281,7 @@ export const tasksMethods = {
   },
 
   // ─── Task Loop ──────────────────────────────────────────────────────
-  startTaskLoop(this: any, intervalMs: number = 5000): void {
+  startTaskLoop(this: AgentManager, intervalMs: number = 5000): void {
     if (this._taskLoopInterval) return;
     this._loopProcessing = new Set();
     this._taskResumeFailures = new Map(); // taskId -> { count, lastFailedAt }
@@ -1286,7 +1303,7 @@ export const tasksMethods = {
     console.log(`🔄 Task loop started (every ${intervalMs / 1000}s)`);
   },
 
-  _refreshWorkflowManagedStatuses(this: any): void {
+  _refreshWorkflowManagedStatuses(this: AgentManager): void {
     getAllBoardWorkflows()
       .then(boardWorkflows => {
         const next = getWorkflowManagedStatuses(boardWorkflows);
@@ -1340,7 +1357,7 @@ export const tasksMethods = {
     return this._reassigningStatuses?.has(status) ?? false;
   },
 
-  stopTaskLoop(this: any): void {
+  stopTaskLoop(this: AgentManager): void {
     if (this._taskLoopInterval) {
       clearInterval(this._taskLoopInterval);
       this._taskLoopInterval = null;
@@ -1363,7 +1380,7 @@ export const tasksMethods = {
    * a user can see on a board is touched here — the reason this loop no longer
    * needs to be careful about stealing a task from the agent working it.
    */
-  async _processRecurringTasks(this: any): Promise<void> {
+  async _processRecurringTasks(this: AgentManager): Promise<void> {
     // Until the instance knows its environment, getCurrentEnvironment() answers
     // the 'prod' default: a QA replica would spawn prod's runs (see
     // _processNextPendingTasks).
@@ -1402,7 +1419,11 @@ export const tasksMethods = {
   },
 
   /** One rule of a scheduler tick: retention sweep, then the due run if any. */
-  async _processRecurringTemplate(this: any, template: TaskWriteInput, now: number): Promise<void> {
+  async _processRecurringTemplate(
+    this: AgentManager,
+    template: TaskWriteInput,
+    now: number
+  ): Promise<void> {
     const rec = template.recurrence;
     if (!rec) return;
 
@@ -1454,7 +1475,7 @@ export const tasksMethods = {
    * stop for good after a crash, a redeploy or a workflow edit.
    */
   async _countBlockingOccurrences(
-    this: any,
+    this: AgentManager,
     template: TaskWriteInput,
     now: number
   ): Promise<number> {
@@ -1496,7 +1517,7 @@ export const tasksMethods = {
    * unless the rule sets at least one of them — a rule with no limit keeps
    * every run, which is a choice the user makes per rule.
    */
-  async _purgeOccurrences(this: any, template: TaskWriteInput): Promise<number> {
+  async _purgeOccurrences(this: AgentManager, template: TaskWriteInput): Promise<number> {
     const rec: TaskRecurrence = template.recurrence || {};
     const retentionDays = normalizeRetention(rec.historyRetentionDays);
     const keepLast = normalizeKeepLast(rec.keepLastOccurrences);
@@ -1516,7 +1537,7 @@ export const tasksMethods = {
     return purged;
   },
 
-  _processNextPendingTasks(this: any): void {
+  _processNextPendingTasks(this: AgentManager): void {
     // Nothing runs until the instance knows its environment. Before the lock
     // (APP_ENVIRONMENT unset and no public request seen yet) getCurrentEnvironment()
     // answers the 'prod' default, and a QA replica sharing the database used to
@@ -1555,6 +1576,7 @@ export const tasksMethods = {
 
     // The work of one tick, once the deploy-pause gate below lets it through.
     const runTick = (): void => {
+      const loopProcessing = (this._loopProcessing ??= new Set());
       this._recheckConditionalTransitions();
 
       // Periodically purge stale task signals to prevent unbounded Map growth.
@@ -1580,7 +1602,7 @@ export const tasksMethods = {
             if (!executor) continue;
             if (executor.status !== 'idle') continue;
             if (
-              this._loopProcessing.has(executorId) ||
+              loopProcessing.has(executorId) ||
               isAgentBusy(executorId) ||
               isTaskRunning(dbTask.id)
             )
@@ -1604,10 +1626,10 @@ export const tasksMethods = {
                 continue; // Still in cooldown, skip silently
               }
               // Cooldown expired — reset and allow one more attempt
-              this._taskResumeFailures.delete(dbTask.id);
+              this._taskResumeFailures?.delete(dbTask.id);
             }
 
-            this._loopProcessing.add(executorId);
+            loopProcessing.add(executorId);
             console.log(
               `🔄 [TaskLoop] Agent "${executor.name}" is idle but has started task "${dbTask.text.slice(0, 60)}" (${dbTask.status}) — resuming`
             );
@@ -1631,7 +1653,7 @@ export const tasksMethods = {
                 }
               })
               .finally(() => {
-                this._loopProcessing.delete(executorId);
+                loopProcessing.delete(executorId);
               });
           }
         })
@@ -1673,7 +1695,7 @@ export const tasksMethods = {
    * the terminal-driven execution path so an expired/rejected token fails the
    * task instead of looking like a silently-finished run.
    */
-  async _checkTerminalAuthError(this: any, executorId: string): Promise<string | null> {
+  async _checkTerminalAuthError(this: AgentManager, executorId: string): Promise<string | null> {
     if (!this.executionManager?.getTerminalSession) return null;
     try {
       const status = await this.executionManager.getTerminalSession(executorId);
@@ -1687,7 +1709,7 @@ export const tasksMethods = {
   /** Read-and-clear the auth error stashed on a task by _waitForExecutionComplete.
    *  Exposed as a manager method so workflow/actionExecutor can consume it
    *  without importing this module (avoids a circular import). */
-  _consumeTaskAuthError(this: any, taskId: string): string | null {
+  _consumeTaskAuthError(this: AgentManager, taskId: string): string | null {
     const err = getTaskSignal(taskId, 'authError');
     if (err) clearTaskSignal(taskId, 'authError');
     return typeof err === 'string' && err.trim() ? err.trim() : null;
@@ -1703,7 +1725,7 @@ export const tasksMethods = {
    *  aborting the run before the agent does anything. A genuine Stop DURING the
    *  new run sets the signal again, after this point, and is still honored.
    *  Exposed as a manager method to avoid a circular import (see above). */
-  _clearStopSignal(this: any, taskId: string): void {
+  _clearStopSignal(this: AgentManager, taskId: string): void {
     clearTaskSignal(taskId, 'stopped');
   },
 
@@ -1763,7 +1785,7 @@ export const tasksMethods = {
    * re-interrupted if it keeps going; either way the wait is bounded.
    */
   async _drainCliRun(
-    this: any,
+    this: AgentManager,
     executorId: string,
     executorName: string,
     taskId: string,
@@ -1825,14 +1847,14 @@ export const tasksMethods = {
    * active→active move (off that column) still counts as 'moved'.
    */
   async _pollTaskVerdict(
-    this: any,
+    this: AgentManager,
     taskId: string,
     taskText: string,
     startStatus: string | undefined,
     // Only a wait registered with setAwaitingCompletion (a resume run) ends on
     // the agent's completion signal; workflow actions end on the status move.
     { acceptCompletion = isAwaitingCompletion(taskId) }: { acceptCompletion?: boolean } = {}
-  ): Promise<'completed' | 'stopped' | 'moved' | 'deleted' | null> {
+  ): Promise<TaskVerdict | null> {
     if (getTaskSignal(taskId, 'completed')) {
       const comment = getTaskSignal(taskId, 'comment') || '';
       clearTaskSignal(taskId, 'completed');
@@ -1860,7 +1882,7 @@ export const tasksMethods = {
     // A Stop persisted by another process (the sibling stack, the next replica
     // of a rolling update) raises no signal here: the row is the only trace.
     if (task.executionStatus === 'stopped') return 'stopped';
-    const status = (task as any).status;
+    const status = task.status;
     // Off the column the wait started on — the only "moved". A run started in an
     // inactive column (an on_enter on backlog) is not done just because it is there.
     if (startStatus !== undefined) return status !== startStatus ? 'moved' : null;
@@ -1873,13 +1895,13 @@ export const tasksMethods = {
    * interval elapsed with the task still active on its start column.
    */
   async _waitIntervalOrVerdict(
-    this: any,
+    this: AgentManager,
     taskId: string,
     taskText: string,
     startStatus: string | undefined,
     ms: number,
     onSlice: (() => Promise<void>) | null = null
-  ): Promise<'completed' | 'stopped' | 'moved' | 'deleted' | null> {
+  ): Promise<TaskVerdict | null> {
     const deadline = Date.now() + ms;
     for (;;) {
       const remaining = deadline - Date.now();
@@ -1898,9 +1920,9 @@ export const tasksMethods = {
    * terminal-input path for terminal-driven CLI runners, else sendMessage.
    */
   async _sendPromptStreamed(
-    this: any,
+    this: AgentManager,
     executorId: string,
-    executor: any,
+    executor: LiveAgent,
     prompt: string,
     { terminalDriven = false, label = 'Send' }: { terminalDriven?: boolean; label?: string } = {}
   ): Promise<void> {
@@ -1911,7 +1933,7 @@ export const tasksMethods = {
         await this.executionManager.sendTerminalInput(executorId, prompt, { submit: true });
         noteCliPromptInjected(this, executorId, 'CLI prompt injected');
       } else {
-        await this.sendMessage(executorId, prompt, (chunk: any) => {
+        await this.sendMessage(executorId, prompt, chunk => {
           this._emit('agent:stream:chunk', { agentId: executorId, chunk });
           this._emit('agent:thinking', {
             agentId: executorId,
@@ -1938,7 +1960,7 @@ export const tasksMethods = {
    * to continue to the reminder loop.
    */
   async _probeCliAuth(
-    this: any,
+    this: AgentManager,
     taskId: string,
     executorId: string,
     executorName: string,
@@ -1969,7 +1991,7 @@ export const tasksMethods = {
    * slow reminder loop. Returns a terminal verdict or null to continue.
    */
   async _immediateIdleRetry(
-    this: any,
+    this: AgentManager,
     taskId: string,
     executorId: string,
     executorName: string,
@@ -2010,7 +2032,7 @@ export const tasksMethods = {
    * terminal-independent commit sweep every COMMIT_SWEEP_INTERVAL_MS.
    */
   async _reminderLoop(
-    this: any,
+    this: AgentManager,
     taskId: string,
     executorId: string,
     executorName: string,
@@ -2073,9 +2095,9 @@ export const tasksMethods = {
 
       if (reminded >= MAX_REMINDERS) {
         const finalTask = await getTaskById(taskId);
-        if (finalTask && this._isActiveTaskStatus((finalTask as any).status)) {
+        if (finalTask && this._isActiveTaskStatus(finalTask.status)) {
           console.warn(
-            `⚠️ [Execution] Max reminders (${MAX_REMINDERS}) reached for "${taskText.slice(0, 60)}" — task remains active (${(finalTask as any).status})`
+            `⚠️ [Execution] Max reminders (${MAX_REMINDERS}) reached for "${taskText.slice(0, 60)}" — task remains active (${finalTask.status})`
           );
           this.addActionLog(
             executorId,
@@ -2144,7 +2166,7 @@ export const tasksMethods = {
   },
 
   async _waitForExecutionComplete(
-    this: any,
+    this: AgentManager,
     creatorAgentId: string,
     taskId: string,
     executorId: string,
@@ -2194,7 +2216,7 @@ export const tasksMethods = {
 
   /** The verdict part of _waitForExecutionComplete (see there). */
   async _awaitExecutionVerdict(
-    this: any,
+    this: AgentManager,
     creatorAgentId: string,
     taskId: string,
     executorId: string,
@@ -2274,7 +2296,7 @@ export const tasksMethods = {
 
   /** Phases 1–3 of _waitForExecutionComplete, run once the task is being watched. */
   async _watchExecutionPhases(
-    this: any,
+    this: AgentManager,
     taskId: string,
     executorId: string,
     executorName: string,
@@ -2314,10 +2336,10 @@ export const tasksMethods = {
   },
 
   async _resumeActiveTask(
-    this: any,
-    agentId: string,
-    agent: any,
-    task: any,
+    this: AgentManager,
+    agentId: string | null,
+    agent: LiveAgent | undefined,
+    task: Task,
     reserved?: () => void
   ): Promise<void> {
     // Last line of defence: every path that sends a task's text to an agent for
@@ -2328,7 +2350,8 @@ export const tasksMethods = {
       throw new Error(APPROVAL_REQUIRED_MESSAGE);
     }
     const executorId = task.assignee || agentId;
-    const executor = this.agents.get(executorId) || agent;
+    const executor = (executorId && this.agents.get(executorId)) || agent;
+    if (!executorId || !executor) throw new Error(`Agent not found: "${executorId}"`);
     const releaseRun =
       reserved || reserveAgentForTask(executorId, task.id, `${task.agentId}:${task.id}:resume`);
     if (!releaseRun) {
@@ -2494,7 +2517,7 @@ export const tasksMethods = {
         const alreadySent =
           !isCliRunner(executor) &&
           executor.conversationHistory.some(
-            (msg: any) =>
+            msg =>
               msg.role === 'user' &&
               typeof msg.content === 'string' &&
               msg.content.includes(taskPrefix)
@@ -2657,21 +2680,19 @@ export const tasksMethods = {
 
   /** Find a task by ID (from the DB — the single source of truth). Returns the
    * task (with its `agentId` owner, null for board-level tasks) or null. */
-  async getTask(this: any, taskId: string): Promise<any> {
+  async getTask(this: AgentManager, taskId: string): Promise<Task | null> {
     return getTaskById(taskId);
   },
 
   /** Save a task to the database (returns a promise for awaitable saves) */
-  saveTaskDirectly(this: any, task: any): any {
+  saveTaskDirectly(this: AgentManager, task: any): any {
     if (!task || !task.id) return;
     return saveTaskToDb(task);
   },
 
-  _enqueueAgentTask(this: any, agentId: string, taskFn: () => Promise<any>): Promise<any> {
-    if (!this._taskQueues.has(agentId)) {
-      this._taskQueues.set(agentId, Promise.resolve());
-    }
-    const resultPromise = this._taskQueues.get(agentId).then(
+  _enqueueAgentTask(this: AgentManager, agentId: string, taskFn: () => Promise<any>): Promise<any> {
+    const previous = this._taskQueues.get(agentId) ?? Promise.resolve();
+    const resultPromise = previous.then(
       () => taskFn(),
       () => taskFn()
     );

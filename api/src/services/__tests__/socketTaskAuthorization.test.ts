@@ -1,3 +1,4 @@
+import { asManager } from './helpers/fakeManager.js';
 import test, { beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Server, Socket } from 'socket.io';
@@ -269,11 +270,20 @@ test('service entry points reject absent caller identity', async () => {
   const h = await harness();
   // Simulate an untyped caller bypassing the mandatory TypeScript argument.
   await assert.rejects(
-    h.manager.executeTask('alice-agent', 'task', () => {}, undefined as unknown as SessionClaims),
+    asManager(h.manager).executeTask(
+      'alice-agent',
+      'task',
+      () => {},
+      undefined as unknown as SessionClaims
+    ),
     /Access denied/
   );
   await assert.rejects(
-    h.manager.executeAllTasks('alice-agent', () => {}, undefined as unknown as SessionClaims),
+    asManager(h.manager).executeAllTasks(
+      'alice-agent',
+      () => {},
+      undefined as unknown as SessionClaims
+    ),
     /Access denied/
   );
   assert.equal(writes.mock.callCount(), 0);

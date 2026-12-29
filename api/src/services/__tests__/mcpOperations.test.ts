@@ -1,3 +1,4 @@
+import { asManager } from './helpers/fakeManager.js';
 import test, { beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -448,7 +449,9 @@ test('start_task / resume_task refuse an explicit executor from another board', 
   // A task without a board may still run on any agent the caller can edit.
   rows.set('loose', { ...rows.get('task'), id: 'loose', boardId: null, agentId: 'agent' });
   await assert.doesNotReject(
-    h.manager.executeTask('neighbor', 'loose', null, actor, { executorId: 'neighbor' })
+    asManager(h.manager).executeTask('neighbor', 'loose', () => {}, actor, {
+      executorId: 'neighbor',
+    })
   );
 });
 
