@@ -1,0 +1,178 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 6e38994d..8f34004e 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -82,6 +82,78 @@ jobs:
+         if: matrix.format
+         run: npm run format:check
+ 
++  # The Python services: ruff (real errors only, see ruff.toml) and pytest, on the
++  # Python version of the image that ships the service. `scripts/check.sh
++  # <service>` runs the same two commands.
++  python:
++    name: ${{ matrix.service }}
++    runs-on: ubuntu-latest
++    timeout-minutes: 20
++    strategy:
++      fail-fast: false
++      matrix:
++        include:
++          - service: runner-service
++            image: runner-service
++          - service: mcp-browser
++            image: mcp-browser
++          - service: mcp-auth-browser
++            image: mcp-auth-browser
++          - service: office-engine
++            image: office-service
++          - service: io-limiter
++            image: io-limiter
++    defaults:
++      run:
++        working-directory: ${{ matrix.service }}
++    steps:
++      - uses: actions/checkout@v4
++
++      # Read from the Dockerfile so that a base image bump moves CI with it.
++      - name: python version of the image
++        id: image
++        run: |
++          version=$(sed -n 's/^FROM python:\([0-9]*\.[0-9]*\).*/\1/p' "../${{ matrix.image }}/Dockerfile" | head -1)
++          test -n "$version" || { echo "::error::no 'FROM python:X.Y' in ${{ matrix.image }}/Dockerfile"; exit 1; }
++          echo "python=$version" >>"$GITHUB_OUTPUT"
++
++      - uses: actions/setup-python@v7
++        with:
++          python-version: ${{ steps.image.outputs.python }}
++          cache: pip
++          cache-dependency-path: ${{ matrix.service }}/requirements*.txt
++
++      - run: pip install -r requirements-test.txt
++
++      - name: ruff
++        run: ruff check --output-format=github .
++
++      # What the runner's PTY and file-search tests need from its image. The
++      # agent CLIs are left out on purpose: the image takes their latest
++      # release, so installing them here would turn CI red on someone else's
++      # release. The tests that drive a real CLI skip with "<cli> is not
++      # installed"; run them inside the image.
++      - name: runner system tools
++        if: matrix.service == 'runner-service'
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y --no-install-recommends tmux ripgrep
++
++      # Real Chromium, sandbox on as in production: Ubuntu blocks it by default
++      # through AppArmor. The extension test loads the packaged extension.
++      - name: chromium and browser extension
++        if: matrix.service == 'mcp-auth-browser'
++        run: |
++          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
++          playwright install --with-deps chromium
++          npm --prefix ../frontend ci
++          (cd ../frontend && node scripts/package-browser-extension.mjs)
++          echo "BROWSER_E2E=1" >>"$GITHUB_ENV"
++
++      # -rs prints the reason of every skipped test.
++      - name: pytest
++        run: python -m pytest -q -rs
++
+   # The ceiling is only a ratchet if it cannot go back up. `npm run lint` fails
+   # when the warning count EXCEEDS the ceiling, but nothing stops someone from
+   # raising the ceiling to make it pass. This compares the number in the branch
+diff --git a/AGENTS.md b/AGENTS.md
+index b10e82ed..a25a5512 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -51,15 +51,15 @@ dependency). Without them, the script reports `desktop:npm ci` and skips that
+ project. That is an environment gap, not a regression.
+ 
+ Python services (`runner-service`, `mcp-browser`, `mcp-auth-browser`,
+-`office-engine`, `io-limiter`) are not in CI yet, so run the script before you
+-push. For each one it runs
++`office-engine`, `io-limiter`) are in CI too. For each one the script runs
+ `ruff check` (real errors only, rules in `ruff.toml`) and `pytest`, in a
+ `<service>/.venv` it builds from `requirements-test.txt`. No failure is expected
+ outside the images. Every skipped test prints its reason:
+ 
+-- Tests that drive a real agent CLI skip when that CLI is not installed. They
+-  run inside the runner image.
+-- `mcp-auth-browser` Chromium tests need `BROWSER_E2E=1`. See
++- Tests that drive a real agent CLI skip when that CLI is not installed. CI does
++  not install them, because the image takes their latest release and CI would
++  break on someone else's update. They run inside the runner image.
++- `mcp-auth-browser` Chromium tests need `BROWSER_E2E=1`, which CI sets. See
+   `docs/authenticated-browser.md` to run them locally.
+ 
+ ## Repository map
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 62365d06..c1c9d823 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -60,8 +60,8 @@ python -m pytest -q -rs
+ ```
+ 
+ The Python services are `runner-service`, `mcp-browser`, `mcp-auth-browser`,
+-`office-engine` and `io-limiter`. They are not in CI yet, so run these checks
+-before pushing. A skipped test must state its reason. The ruff version is
++`office-engine` and `io-limiter`. CI tests each one on the Python version in its
++image's Dockerfile. A skipped test must state its reason. The ruff version is
+ pinned in `ruff.toml` and in every `requirements-test.txt`: change them together.
+ 
+ AI agents: start with [`AGENTS.md`](AGENTS.md), which covers the same rules
+diff --git a/ruff.toml b/ruff.toml
+index 5f0a0e05..a7ccbc56 100644
+--- a/ruff.toml
++++ b/ruff.toml
+@@ -1,4 +1,4 @@
+-# Lint for the Python services, run by `scripts/check.sh <service>`.
++# Lint for the Python services, run by CI and `scripts/check.sh <service>`.
+ #
+ # Only rules that report real defects: syntax errors, undefined names, broken
+ # format strings, shadowed definitions, misused control flow. No style rules
+diff --git a/runner-service/AGENTS.md b/runner-service/AGENTS.md
+index a485ad70..34df0328 100644
+--- a/runner-service/AGENTS.md
++++ b/runner-service/AGENTS.md
+@@ -8,13 +8,15 @@ surface and the root [`AGENTS.md`](../AGENTS.md) for repo rules.
+ ## Commands (run from `runner-service/`)
+ 
+ ```bash
+-../scripts/check.sh runner-service            # ruff + full suite
++../scripts/check.sh runner-service            # what CI runs: ruff + full suite
+ python3 -m pytest -q tests                    # full suite (~75 s)
+ python3 -m pytest -q tests/test_codex.py -k name
+ ```
+ 
+-Tests put `src/` on `sys.path` themselves. Not in CI yet. The suite
+-needs `tmux` and `ripgrep`. Tests that drive a real CLI skip without it, with "<cli> is not installed", so run them in the runner image after changing
++Tests put `src/` on `sys.path` themselves. CI runs the suite and
++`ruff check` on every push and pull request, as an unprivileged user, with `tmux`
++and `ripgrep` installed but no agent CLI. Tests that drive a real CLI skip there
++with "<cli> is not installed", so run them in the runner image after changing
+ launch flags. Any failure is a regression, in or out of the image.
+ 
+ ## Where things live
+diff --git a/scripts/check.sh b/scripts/check.sh
+index 8d744c87..7f5cdca4 100755
+--- a/scripts/check.sh
++++ b/scripts/check.sh
+@@ -44,7 +44,7 @@ run() { # project, gate name, command...
+ has_script() { node -e "process.exit(require('./package.json').scripts?.['$1'] ? 0 : 1)"; }
+ 
+ # ruff + pytest in <service>/.venv, which is (re)built when the requirements or
+-# the Python version change. Not in CI yet.
++# the Python version change. CI's `python` job runs the same two commands.
+ check_python() { # service
+   local service=$1 image=$1 version python stamp
+   [ "$service" = office-engine ] && image=office-service # deployed by that image
+@@ -53,7 +53,7 @@ check_python() { # service
+   python=python$version
+   "$python" -c 'import ensurepip' 2>/dev/null || python=python3
+   "$python" -c "import sys; sys.exit('%d.%d' % sys.version_info[:2] != '$version')" ||
+-    echo "  … no usable python$version, using $("$python" -V 2>&1); the image uses $version"
++    echo "  … no usable python$version, using $("$python" -V 2>&1); CI uses $version"
+ 
+   stamp=$( { "$python" -V; cat requirements*.txt; } 2>&1 | cksum)
+   if [ "$(cat .venv/.stamp 2>/dev/null)" != "$stamp" ]; then
