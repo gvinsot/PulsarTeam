@@ -1,3 +1,5 @@
+import type { LiveAgent } from './types.js';
+import type { AgentManager } from './index.js';
 // ─── Agent CRUD: create, update, delete, resetInstructionsByRole ─────────────
 import { v4 as uuidv4 } from 'uuid';
 import { saveAgent, deleteAgentFromDb } from '../database.js';
@@ -60,7 +62,7 @@ function _cloneJson(value: any): any {
 }
 
 function _batchMemberConfigFromAgent(
-  agent: any,
+  agent: LiveAgent,
   batchId: string,
   batchIndex: number,
   name: string
@@ -83,7 +85,7 @@ export async function waitForProjectSwitch(agent: object | undefined): Promise<v
 
 async function switchProjectContext(
   manager: any,
-  agent: any,
+  agent: LiveAgent,
   project: string | null
 ): Promise<void> {
   const previous = projectSwitches.get(agent) || Promise.resolve();
@@ -131,7 +133,7 @@ async function switchProjectContext(
 
 /** @this {import('./index.js').AgentManager} */
 export const crudMethods = {
-  async create(this: any, config: any): Promise<any> {
+  async create(this: AgentManager, config: any): Promise<any> {
     if (this.llmConfigs?.get(config.llmConfigId)?.provider === 'decision') {
       throw new Error('Decision models can only be used in board decision actions');
     }
@@ -210,7 +212,7 @@ export const crudMethods = {
    * individually (chat, tasks, runner sessions are all per-agent). The UI
    * collapses a batch into a single card with a member dropdown.
    */
-  async createBatch(this: any, config: any, size: number): Promise<any[]> {
+  async createBatch(this: AgentManager, config: any, size: number): Promise<any[]> {
     const batchId = uuidv4();
     const baseName = (config.name || 'Unnamed Agent').replace(/\s+#\d+$/, '');
     const created: any[] = [];
@@ -235,7 +237,7 @@ export const crudMethods = {
    * as member #1. Runtime state stays on that original agent; newly-created
    * members receive only the shared configuration.
    */
-  async convertToBatch(this: any, id: string, size: number): Promise<any[] | null> {
+  async convertToBatch(this: AgentManager, id: string, size: number): Promise<any[] | null> {
     const agent = this.agents.get(id);
     if (!agent) return null;
     if (agent.isVoice) {
@@ -245,12 +247,12 @@ export const crudMethods = {
     const totalSize = Math.max(2, Math.min(50, Number(size) || 2));
     const existingMembers = agent.batchId
       ? Array.from(this.agents.values())
-          .filter((candidate: any) => candidate.batchId === agent.batchId)
-          .sort((a: any, b: any) => (a.batchIndex || 0) - (b.batchIndex || 0))
+          .filter(candidate => candidate.batchId === agent.batchId)
+          .sort((a, b) => (a.batchIndex || 0) - (b.batchIndex || 0))
       : [];
 
     if (existingMembers.length >= totalSize) {
-      return existingMembers.map((member: any) => this._sanitize(member));
+      return existingMembers.map(member => this._sanitize(member));
     }
 
     const batchId = agent.batchId || uuidv4();
@@ -266,7 +268,7 @@ export const crudMethods = {
       this._emit('agent:updated', this._sanitize(agent));
     }
 
-    const created: any[] = members.map((member: any) => this._sanitize(member));
+    const created: any[] = members.map(member => this._sanitize(member));
     const startIndex = members.length + 1;
     for (let i = startIndex; i <= totalSize; i++) {
       const memberConfig = _batchMemberConfigFromAgent(agent, batchId, i, `${baseName} #${i}`);
@@ -277,7 +279,7 @@ export const crudMethods = {
     return created;
   },
 
-  async update(this: any, id: string, updates: any): Promise<any> {
+  async update(this: AgentManager, id: string, updates: any): Promise<any> {
     if (this.llmConfigs?.get(updates.llmConfigId)?.provider === 'decision') {
       throw new Error('Decision models can only be used in board decision actions');
     }
@@ -286,8 +288,8 @@ export const crudMethods = {
 
     const targets = agent.batchId
       ? Array.from(this.agents.values())
-          .filter((candidate: any) => candidate.batchId === agent.batchId)
-          .sort((a: any, b: any) => (a.batchIndex || 0) - (b.batchIndex || 0))
+          .filter(candidate => candidate.batchId === agent.batchId)
+          .sort((a, b) => (a.batchIndex || 0) - (b.batchIndex || 0))
       : [agent];
     const batchBaseName = updates.name !== undefined ? _batchBaseName(updates.name) : null;
     let selectedResult: any = null;
@@ -336,9 +338,11 @@ export const crudMethods = {
         }
         if (key === 'mcpAuth') {
           if (!target.mcpAuth) target.mcpAuth = {};
-          for (const [serverId, conf] of Object.entries(effectiveUpdates.mcpAuth || {})) {
-            if ((conf as any)?.apiKey) {
-              target.mcpAuth[serverId] = { apiKey: (conf as any).apiKey };
+          const mcpAuth: Record<string, { apiKey?: string } | null> =
+            effectiveUpdates.mcpAuth || {};
+          for (const [serverId, conf] of Object.entries(mcpAuth)) {
+            if (conf?.apiKey) {
+              target.mcpAuth[serverId] = { apiKey: conf.apiKey };
             } else {
               delete target.mcpAuth[serverId];
             }
@@ -350,7 +354,8 @@ export const crudMethods = {
         }
         if (key === 'credentials') {
           if (!target.credentials) target.credentials = {};
-          for (const [name, value] of Object.entries(effectiveUpdates.credentials || {})) {
+          const credentials: Record<string, string> = effectiveUpdates.credentials || {};
+          for (const [name, value] of Object.entries(credentials)) {
             if (value) {
               target.credentials[name] = value;
             } else {
@@ -373,7 +378,7 @@ export const crudMethods = {
       if (target.id === id) selectedResult = sanitized;
     }
 
-    return selectedResult || this._sanitize(this.agents.get(id));
+    return selectedResult || this._sanitize(agent);
   },
 
   /**
@@ -381,17 +386,17 @@ export const crudMethods = {
    * Returns the list of agent ids that were reset.
    */
   async resetInstructionsByRole(
-    this: any,
+    this: AgentManager,
     role: string
   ): Promise<{ error: string | null; reset: string[] }> {
-    const template = (AGENT_TEMPLATES as any[]).find((t: any) => t.role === role);
+    const template = AGENT_TEMPLATES.find(t => t.role === role);
     if (!template) return { error: 'no_template', reset: [] };
 
     const reset: string[] = [];
     for (const [id, agent] of this.agents) {
-      if ((agent as any).role !== role) continue;
-      (agent as any).instructions = template.instructions;
-      (agent as any).updatedAt = new Date().toISOString();
+      if (agent.role !== role) continue;
+      agent.instructions = template.instructions;
+      agent.updatedAt = new Date().toISOString();
       await saveAgent(agent);
       this._emit('agent:updated', this._sanitize(agent));
       reset.push(id);
@@ -400,7 +405,7 @@ export const crudMethods = {
   },
 
   /** Drop all in-memory state for an agent. */
-  _forgetAgent(this: import('./index.js').AgentManager, id: string): void {
+  _forgetAgent(this: AgentManager, id: string): void {
     this._taskQueues.delete(id);
     this._chatLocks.delete(id);
     const pendingTimer = this._updateTimers.get(id);
@@ -412,7 +417,7 @@ export const crudMethods = {
     this.agents.delete(id);
   },
 
-  async delete(this: any, id: string): Promise<boolean> {
+  async delete(this: AgentManager, id: string): Promise<boolean> {
     const agent = this.agents.get(id);
     if (!agent) return false;
     const ownerId = this.agents.get(id)?.ownerId || null;
@@ -433,15 +438,15 @@ export const crudMethods = {
   },
 
   async updateAllProjects(
-    this: any,
+    this: AgentManager,
     project: string | null,
     agentIdFilter: Set<string> | null = null
   ): Promise<any[]> {
     const updated: any[] = [];
     for (const agent of this.agents.values()) {
-      if (agentIdFilter && !agentIdFilter.has((agent as any).id)) continue;
+      if (agentIdFilter && !agentIdFilter.has(agent.id)) continue;
       await switchProjectContext(this, agent, project);
-      (agent as any).updatedAt = new Date().toISOString();
+      agent.updatedAt = new Date().toISOString();
       await saveAgent(agent);
       updated.push(this._sanitize(agent));
       this._emit('agent:updated', this._sanitize(agent));
