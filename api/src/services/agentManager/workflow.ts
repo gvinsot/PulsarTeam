@@ -1,3 +1,5 @@
+import type { Task } from '../database/tasks.js';
+import type { AgentManager } from './index.js';
 // ─── Workflow: _evaluateCondition, agentHasActiveTask, _checkAutoRefine,
 //     _validTransition, _recheckConditionalTransitions ─────────────────────────
 //
@@ -20,7 +22,7 @@ export const workflowMethods = {
    * Evaluate a single workflow condition.
    * Delegates to the pure-logic evaluator in TaskStateMachine.
    */
-  _evaluateCondition(this: any, cond: any, task: any): boolean {
+  _evaluateCondition(this: AgentManager, cond: any, task: Task): boolean {
     // Special case: idle_agent_available needs access to agent list
     if (cond.field === 'idle_agent_available') {
       const role = cond.value;
@@ -36,18 +38,18 @@ export const workflowMethods = {
    * of an unassigned task. DB-backed (the single source of truth); replaces the
    * old cross-agent in-memory scan. */
   async agentHasActiveTask(
-    this: any,
+    this: AgentManager,
     agentId: string,
     excludeTaskId: string | null = null
   ): Promise<boolean> {
     return hasActiveTask(agentId, excludeTaskId);
   },
 
-  _validTransition(this: any, t: any): boolean {
+  _validTransition(this: AgentManager, t: any): boolean {
     return isValidTransition(t);
   },
 
-  _columnExists(this: any, workflow: any, columnId: string): boolean {
+  _columnExists(this: AgentManager, workflow: any, columnId: string): boolean {
     return columnExists(workflow, columnId);
   },
 
@@ -55,7 +57,11 @@ export const workflowMethods = {
    * Main entry point when a task enters a column.
    * Delegates to WorkflowEngine.processColumnEntry.
    */
-  _checkAutoRefine(this: any, task: any, { by = null }: { by?: string | null } = {}): void {
+  _checkAutoRefine(
+    this: AgentManager,
+    task: any,
+    { by = null }: { by?: string | null } = {}
+  ): void {
     console.log(
       `[Workflow] _checkAutoRefine: status="${task.status}" task="${task.id}" "${(task.title || task.text || '').slice(0, 60)}" by="${by || 'unknown'}"`
     );
@@ -75,7 +81,7 @@ export const workflowMethods = {
    * Periodic recheck of conditional transitions and on_enter retries.
    * Delegates to WorkflowEngine.recheckPendingTransitions.
    */
-  _recheckConditionalTransitions(this: any): void {
+  _recheckConditionalTransitions(this: AgentManager): void {
     recheckPendingTransitions(this).catch((err: any) =>
       console.error(`[Workflow] recheckPendingTransitions failed:`, err.message)
     );
