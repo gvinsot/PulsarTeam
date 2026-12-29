@@ -433,6 +433,115 @@ test('resuming a blocked task clears the obsolete error before sending the new p
   assert.equal(taskRows.get(task.id)?.error, null);
 });
 
+/** A task the loop resumes on its own agent; `log` keeps the execution log calls. */
+async function setupResume(runner: string | null = null) {
+  const mgr = await setup([{ name: 'Resumer', role: 'assistant', runner }]);
+  const { task, agentId } = createTask(mgr, 'Finish the report', 'execute');
+  const agent = mgr.agents.get(agentId);
+  assert.ok(agent);
+  const log: boolean[] = [];
+  mgr._saveExecutionLog = async (_c, _t, _e, _i, _at, success = true) => void log.push(success);
+  mgr._waitForExecutionComplete = async () => 'completed';
+  return {
+    mgr,
+    task,
+    agentId,
+    agent,
+    log,
+    resume: () => mgr._resumeActiveTask(agentId, agent, task),
+  };
+}
+
+/** The claim and the reservation are gone: the same task can be resumed again. */
+async function assertReleased(h: Awaited<ReturnType<typeof setupResume>>) {
+  const row = taskRows.get(h.task.id);
+  assert.ok(row);
+  assert.equal(Boolean(row.actionRunning), false);
+  let sent = 0;
+  h.mgr.sendMessage = async () => void sent++;
+  row.status = 'execute';
+  row.executionStatus = null;
+  await h.mgr._resumeActiveTask(h.agentId, h.agent, row);
+  assert.equal(sent, 1, 'the next resume runs');
+}
+
+test('a failed resume records the error on the task and releases the agent', async () => {
+  const h = await setupResume();
+  h.mgr.sendMessage = async () => {
+    throw new Error('provider down');
+  };
+  await h.resume();
+  assert.match(String(taskRows.get(h.task.id)?.error), /provider down/);
+  assert.deepEqual(h.log, [false]);
+  await assertReleased(h);
+});
+
+test('a resume whose wait ends in error fails the task', async () => {
+  const h = await setupResume();
+  h.mgr._waitForExecutionComplete = async () => 'error';
+  h.mgr._consumeTaskAuthError = () => 'Please run /login';
+  await h.resume();
+  assert.match(String(taskRows.get(h.task.id)?.error), /Please run \/login/);
+  assert.deepEqual(h.log, [false]);
+});
+
+test('a user Stop during a resume marks the task stopped, not failed', async () => {
+  const h = await setupResume();
+  h.mgr.sendMessage = async () => {
+    throw new Error('Agent stopped by user');
+  };
+  await h.resume();
+  const row = taskRows.get(h.task.id);
+  assert.equal(row?.executionStatus, 'stopped');
+  assert.equal(row?.error, null);
+  assert.equal(row?.status, 'execute');
+  assert.ok(row?.history.some((e: TaskHistoryEntry) => e.type === 'stopped'));
+  h.mgr._clearRunSignals(h.task.id);
+  await assertReleased(h);
+});
+
+test('a resume declined by the durable claim sends nothing', async () => {
+  const h = await setupResume();
+  h.task.actionRunning = true;
+  h.task.actionRunningAgentId = 'another-agent';
+  let sent = 0;
+  h.mgr.sendMessage = async () => void sent++;
+  await h.resume();
+  assert.equal(sent, 0);
+  assert.deepEqual(h.log, []);
+  assert.equal(taskRows.get(h.task.id)?.actionRunningAgentId, 'another-agent');
+});
+
+test('a resume sends the full task first, then a continuation nudge', async () => {
+  const h = await setupResume();
+  const prompts: string[] = [];
+  h.mgr.sendMessage = async (_id, message) => void prompts.push(message);
+  await h.resume();
+  h.agent.conversationHistory.push({ role: 'user', content: prompts[0] });
+  await h.resume();
+  assert.match(prompts[0], /^Task ID: /);
+  assert.match(prompts[1], /^\[SYSTEM REMINDER\] You have an active task/);
+  assert.deepEqual(h.log, [true, true]);
+});
+
+test('a self-completing runner signals completion, a sandbox agent does not', async () => {
+  const { getTaskSignal } = await import('../agentManager/tasks.js');
+  for (const [runner, expected] of [
+    ['opencode', true],
+    ['sandbox', undefined],
+  ] as const) {
+    const h = await setupResume(runner);
+    let signal: unknown;
+    h.mgr._waitForExecutionComplete = async (_c, taskId) => {
+      signal = getTaskSignal(taskId, 'completed');
+      return 'completed';
+    };
+    await h.resume();
+    assert.equal(signal, expected, runner);
+    h.mgr._clearRunSignals(h.task.id);
+  }
+});
+
 test('manual resume and workflow cannot inject overlapping tasks into an idle agent', async () => {
   const { executeAction } = await import('../workflow/actionExecutor.js');
   const mgr = await setup([{ name: 'Shared worker', role: 'assistant' }]);
