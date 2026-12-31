@@ -121,7 +121,7 @@ RUNNER_MAX_TURNS = int(os.getenv("RUNNER_MAX_TURNS", os.getenv("CLAUDE_MAX_TURNS
 
 SYSTEM_PROMPT = os.getenv("RUNNER_SYSTEM_PROMPT", os.getenv("CLAUDE_SYSTEM_PROMPT", (
     "You are an autonomous code execution agent running inside a Docker container. "
-    "You have full access to: Python 3.12, Node.js 22, bash, git, Docker CLI, "
+    "You have full access to: Python 3.12, Node.js 26, bash, git, Docker CLI, "
     "PostgreSQL client, SQLite, and all standard Unix tools. "
     "Your working directory IS the project git repository. "
     "You can read, write, and execute code freely. Use git to commit and push your changes. "

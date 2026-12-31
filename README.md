@@ -105,7 +105,7 @@ A professional, real-time web interface for managing a swarm of AI agents. Built
 
 - **FastAPI proxy** to Claude Code CLI running in headless mode
 - Autonomous code execution agent with access to project files
-- Full dev environment: Python 3.12, Node.js 22, Go, Docker CLI, PostgreSQL, Chromium
+- Full dev environment: Python 3.12, Node.js 26, Go, Docker CLI, PostgreSQL, Chromium
 - OAuth PKCE authentication with token persistence
 - Configurable model, max turns, and timeout
 

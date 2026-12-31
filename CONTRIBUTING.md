@@ -8,7 +8,7 @@ version has to offer its source to its users.
 
 | Path              | What it is                                                             |
 | ----------------- | ---------------------------------------------------------------------- |
-| `api/`            | Express + Socket.IO control plane (TypeScript, Node 24)                |
+| `api/`            | Express + Socket.IO control plane (TypeScript, Node 26)                |
 | `frontend/`       | React 18 + Vite SPA                                                    |
 | `runner-service/` | Generic agent runtime (Python); one image, `RUNNER_TYPE` picks the CLI |
 | `mcp-browser/`    | crawl4ai/Playwright web tools behind FastAPI                           |

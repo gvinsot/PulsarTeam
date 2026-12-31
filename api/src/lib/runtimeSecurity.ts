@@ -6,16 +6,20 @@
  * controlled Brotli data — notably `fetch()` responses from untrusted servers
  * (undici decodes `Content-Encoding: br` transparently) and `node:zlib`.
  * Fixed in 22.23.4, 24.22.1 and 26.12.1; every other line is end of life.
+ *
+ * CVE-2026-143945: use-after-free in V8's `JSON.parse()` on malformed nested
+ * input, reachable through any JSON request body. Catching the SyntaxError does
+ * not help. Only 26.x is affected, fixed in 26.15.1; 22.x and 24.x are not.
  */
 import type { RequestHandler } from 'express';
 
 type Version = [number, number, number];
 
-/** First patched release for each supported major line. */
+/** First release of each supported major line that has every fix listed above. */
 const PATCHED_RELEASES: Record<number, Version> = {
   22: [22, 23, 4],
   24: [24, 22, 1],
-  26: [26, 12, 1],
+  26: [26, 15, 1],
 };
 
 function parseVersion(version: string): Version | null {
@@ -24,11 +28,11 @@ function parseVersion(version: string): Version | null {
 }
 
 /**
- * True when `version` carries the Node2Shell fix. Majors above the newest known
+ * True when `version` carries every fix listed above. Majors above the newest known
  * line are assumed patched (they branch off a fixed tree); unknown or EOL
  * majors (≤21, 23, 25) are not.
  */
-export function isBrotliPatchedNodeVersion(version: string): boolean {
+export function isPatchedNodeVersion(version: string): boolean {
   const parsed = parseVersion(version);
   if (!parsed) return false;
   const [major] = parsed;
@@ -43,17 +47,17 @@ export function isBrotliPatchedNodeVersion(version: string): boolean {
 }
 
 /**
- * Refuse to start a production server on a runtime vulnerable to
- * CVE-2026-111497; elsewhere only warn so local tooling keeps working.
+ * Refuse to start a production server on a vulnerable runtime; elsewhere only
+ * warn so local tooling keeps working.
  */
 export function assertPatchedRuntime(
   version: string = process.version,
   isProduction: boolean = process.env.NODE_ENV === 'production'
 ): void {
-  if (isBrotliPatchedNodeVersion(version)) return;
+  if (isPatchedNodeVersion(version)) return;
   const message =
-    `Node.js ${version} is vulnerable to CVE-2026-111497 (Node2Shell, Brotli RCE). ` +
-    'Upgrade to 22.23.4, 24.22.1, 26.12.1 or later.';
+    `Node.js ${version} is vulnerable to CVE-2026-111497 (Node2Shell, Brotli RCE) ` +
+    'or CVE-2026-143945 (JSON.parse RCE). Upgrade to 22.23.4, 24.22.1, 26.15.1 or later.';
   if (isProduction) throw new Error(message);
   console.warn(`[security] ${message}`);
 }

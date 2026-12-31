@@ -76,7 +76,7 @@ page text or credentials.
 
 | Path                | What                                                                             | Language     |
 | ------------------- | -------------------------------------------------------------------------------- | ------------ |
-| `api/`              | REST + WebSocket control plane, MCP surfaces, DB access                          | TS, Node 24  |
+| `api/`              | REST + WebSocket control plane, MCP surfaces, DB access                          | TS, Node 26  |
 | `frontend/`         | SPA (served by nginx on 8080 in prod)                                            | TS, React 18 |
 | `runner-service/`   | One image, `RUNNER_TYPE` picks the CLI (claude-code, codex, opencode, vibe, …)   | Python       |
 | `desktop/`          | Local companion app (local-folder bridge, Office sidecar)                        | TS           |

@@ -4,40 +4,44 @@ import express from 'express';
 import http from 'http';
 import {
   assertPatchedRuntime,
-  isBrotliPatchedNodeVersion,
+  isPatchedNodeVersion,
   rejectBrotliRequestBodies,
 } from '../../lib/runtimeSecurity.js';
 
-test('isBrotliPatchedNodeVersion flags releases vulnerable to CVE-2026-111497', () => {
+test('isPatchedNodeVersion flags releases vulnerable to CVE-2026-111497 or CVE-2026-143945', () => {
   for (const v of [
     'v24.22.0',
     'v24.0.0',
     'v22.23.3',
     'v26.12.0',
+    'v26.12.1',
+    'v26.15.0',
     'v25.9.0',
     'v23.11.0',
     'v20.19.0',
     'garbage',
   ]) {
-    assert.equal(isBrotliPatchedNodeVersion(v), false, v);
+    assert.equal(isPatchedNodeVersion(v), false, v);
   }
   for (const v of [
     'v24.22.1',
     'v24.23.0',
     'v22.23.4',
     'v22.24.0',
-    'v26.12.1',
-    'v26.13.0',
+    'v26.15.1',
+    'v26.16.0',
     'v27.0.0',
     '24.22.1',
   ]) {
-    assert.equal(isBrotliPatchedNodeVersion(v), true, v);
+    assert.equal(isPatchedNodeVersion(v), true, v);
   }
 });
 
 test('assertPatchedRuntime throws in production only', () => {
   assert.throws(() => assertPatchedRuntime('v24.22.0', true), /CVE-2026-111497/);
+  assert.throws(() => assertPatchedRuntime('v26.15.0', true), /CVE-2026-143945/);
   assert.doesNotThrow(() => assertPatchedRuntime('v24.22.1', true));
+  assert.doesNotThrow(() => assertPatchedRuntime('v26.15.1', true));
   const warn = console.warn;
   let warned = false;
   console.warn = () => {
