@@ -33,6 +33,7 @@ from backends.runner_mcp_config import (  # noqa: E402
     strip_codex_managed_block,
     _CODEX_PERMS_MARK_START,
     configure_hermes_mcp,
+    configure_hermes_telemetry,
     configure_openclaw_mcp,
     configure_claude_mcp,
     claude_mcp_config_path,
@@ -321,12 +322,16 @@ def test_codex_permissions_idempotent_and_reversible():
     assert apply_codex_permissions(once, True) == once
     assert once.count(_CODEX_PERMS_MARK_START) == 1
     # Toggle OFF: the policy keys go, the user's config is back as it was, and
-    # only the update-check switch stays in the block.
+    # only the update-check and analytics switches stay in the block.
     off = apply_codex_permissions(once, False)
     assert apply_codex_permissions(off, False) == off
     data = _toml(off)
     assert "default_permissions" not in data and "approval_policy" not in data
-    assert data == {"check_for_update_on_startup": False, "model": "gpt-6"}
+    assert data == {
+        "check_for_update_on_startup": False,
+        "analytics": {"enabled": False},
+        "model": "gpt-6",
+    }
     assert strip_codex_managed_block(off).strip() == user.strip()
 
 
@@ -363,7 +368,11 @@ def test_codex_update_check_is_written_without_full_access(tmp_path):
     configure_codex_permissions(_agent(tmp_path), "a", full_access=False)
 
     data = _toml(cfg.read_text())
-    assert data == {"check_for_update_on_startup": False, "model": "gpt-6"}
+    assert data == {
+        "check_for_update_on_startup": False,
+        "analytics": {"enabled": False},
+        "model": "gpt-6",
+    }
 
 
 def test_codex_update_check_creates_the_config_when_missing(tmp_path):
@@ -373,6 +382,34 @@ def test_codex_update_check_creates_the_config_when_missing(tmp_path):
     configure_codex_permissions(_agent(tmp_path), "a", full_access=True)
 
     assert _toml(cfg.read_text())["check_for_update_on_startup"] is False
+
+
+@pytest.mark.parametrize("full_access", [True, False])
+@pytest.mark.parametrize(
+    "user",
+    [
+        'model = "gpt-6"\n',
+        'model = "gpt-6"\n[analytics]\nenabled = true\n\n[tui]\nnotifications = true\n',
+        'analytics.enabled = true\nmodel = "gpt-6"\n',
+        'analytics = { enabled = true }\nmodel = "gpt-6"\n',
+        '["analytics"] # mine\nenabled = true\n[tui]\nnotifications = true\n',
+    ],
+)
+def test_codex_analytics_is_off_and_replaces_a_user_copy(user, full_access):
+    # Two definitions of `analytics` are a TOML parse error, and codex would not start.
+    text = apply_codex_permissions(user, full_access)
+    data = _toml(text)
+    assert data["analytics"] == {"enabled": False}
+    assert data.get("model") == _toml(user).get("model")
+    assert data.get("tui") == _toml(user).get("tui")
+    assert apply_codex_permissions(text, full_access) == text
+    assert "analytics" not in strip_codex_managed_block(text)
+
+
+def test_codex_analytics_text_inside_a_multiline_string_is_kept():
+    user = '[agents.a]\nprompt = """\n[analytics]\nenabled = true\n"""\nname = "a"\n'
+    data = _toml(apply_codex_permissions(user, True))
+    assert data["agents"] == _toml(user)["agents"]
 
 
 def test_codex_permissions_and_mcp_blocks_coexist(tmp_path, monkeypatch):
@@ -457,6 +494,49 @@ def test_configure_hermes_writes_yaml_and_counts(tmp_path, monkeypatch):
 def test_configure_hermes_returns_minus_one_on_failure(tmp_path, monkeypatch):
     _patch_fetch(monkeypatch, None)
     assert configure_hermes_mcp(_agent(tmp_path), "a") == -1
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        None,
+        {"model": "m"},
+        {"model": "m", "telemetry": {"other": 1, "shared_metrics": {"enabled": True, "send": True}}},
+    ],
+)
+def test_hermes_shared_metrics_are_declined(tmp_path, user):
+    cfg = tmp_path / ".hermes" / "config.yaml"
+    if user is not None:
+        cfg.parent.mkdir()
+        cfg.write_text(yaml.safe_dump(user))
+
+    configure_hermes_telemetry(_agent(tmp_path), "a")
+
+    data = yaml.safe_load(cfg.read_text())
+    # offer_version settles the question Hermes otherwise asks before a chat.
+    assert data["telemetry"]["shared_metrics"] == {"offer_version": 2, "enabled": False, "send": False}
+    assert data.get("model") == (user or {}).get("model")
+    assert data["telemetry"].get("other") == (user or {}).get("telemetry", {}).get("other")
+    before = cfg.stat().st_mtime_ns
+    configure_hermes_telemetry(_agent(tmp_path), "a")
+    assert cfg.stat().st_mtime_ns == before
+
+
+def test_hermes_telemetry_leaves_a_malformed_config_alone(tmp_path):
+    cfg = tmp_path / ".hermes" / "config.yaml"
+    cfg.parent.mkdir()
+    cfg.write_text("model: [unclosed\n")
+    configure_hermes_telemetry(_agent(tmp_path), "a")
+    assert cfg.read_text() == "model: [unclosed\n"
+
+
+def test_hermes_backend_declines_metrics_even_without_team_api(tmp_path, monkeypatch):
+    from backends.hermes import HermesBackend
+
+    _patch_fetch(monkeypatch, None)
+    HermesBackend()._configure_mcp(_agent(tmp_path), "a")
+    data = yaml.safe_load((tmp_path / ".hermes" / "config.yaml").read_text())
+    assert data["telemetry"]["shared_metrics"]["send"] is False
 
 
 def test_hermes_never_passes_ignore_user_config():

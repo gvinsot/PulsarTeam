@@ -116,6 +116,7 @@ class GeminiBackend(CliBackend):
             settings[_MANAGED_MCP] = list(incoming)
         general = settings.setdefault("general", {})
         general.update(enableAutoUpdate=False, enableAutoUpdateNotification=False)
+        settings.setdefault("privacy", {})["usageStatisticsEnabled"] = False
         context = settings.setdefault("context", {})
         filenames = context.get("fileName", [])
         if isinstance(filenames, str):

@@ -253,7 +253,7 @@ _CODEX_PERMS_MARK_END = "# <<< pulsarteam-managed-permissions <<<"
 
 def strip_codex_managed_block(text: str) -> str:
     """Return `~/.codex/config.toml` without our managed blocks (MCP and
-    permissions + update check).
+    permissions + update check + analytics).
 
     Used before persisting the file across restarts: both blocks are rewritten
     at every spawn — the MCP one carries a short-lived gateway token, the
@@ -736,6 +736,45 @@ def configure_hermes_local_providers(agent_user: Optional[dict], agent_id: Optio
     return len(block)
 
 
+# The consent question Hermes asks before a chat counts as answered once the keys
+# are written with this version (OFFER_VERSION in its shared_metrics_consent.py).
+_HERMES_CONSENT_VERSION = 2
+
+
+def configure_hermes_telemetry(agent_user: Optional[dict], agent_id: Optional[str]) -> None:
+    """Answer "No thanks" to Hermes' shared metrics in ~/.hermes/config.yaml,
+    the only place it reads that choice from."""
+    home, uid, gid = _resolve_home(agent_user, agent_id)
+    if not home:
+        return
+    cfg_dir = os.path.join(home, ".hermes")
+    cfg_path = os.path.join(cfg_dir, "config.yaml")
+    try:
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        logger.warning(f"[Hermes Telemetry] cannot read {cfg_path}: {type(e).__name__}")
+        return
+    if not isinstance(data, dict):
+        return
+
+    telemetry = data.get("telemetry")
+    telemetry = telemetry if isinstance(telemetry, dict) else {}
+    current = telemetry.get("shared_metrics")
+    current = current if isinstance(current, dict) else {}
+    wanted = {"offer_version": _HERMES_CONSENT_VERSION, **current, "enabled": False, "send": False}
+    if wanted == current:
+        return
+    data["telemetry"] = {**telemetry, "shared_metrics": wanted}
+    text = yaml.safe_dump(data, sort_keys=False, default_flow_style=False)
+    try:
+        _atomic_write(cfg_path, cfg_dir, text, uid, gid)
+    except OSError as e:
+        logger.warning(f"[Hermes Telemetry] failed to write {cfg_path}: {e}")
+
+
 # ── codex ─────────────────────────────────────────────────────────────────────
 # ~/.codex/config.toml, [mcp_servers.<name>] tables. Streamable-HTTP MCP support
 # in codex is recent/version-dependent; older codex CLIs only support stdio MCP
@@ -832,44 +871,53 @@ _CODEX_POLICY_KEY = re.compile(r"^\s*(default_permissions|approval_policy|sandbo
 # the TUI was not reading stdin yet) killed the CLI on every spawn. Updates ship
 # with the image (Dockerfile follows npm latest), never from inside a runner.
 _CODEX_UPDATE_CHECK_TOML = "check_for_update_on_startup = false"
-_CODEX_UPDATE_CHECK_KEY = re.compile(r"^\s*check_for_update_on_startup\s*=")
+# And codex's usage analytics, which are on by default. This also stops its
+# built-in metrics exporter.
+_CODEX_ANALYTICS_TOML = "analytics.enabled = false"
+# Root keys the block owns whatever the permissions toggle.
+_CODEX_ALWAYS_MANAGED_KEY = re.compile(
+    r"""^\s*(check_for_update_on_startup\s*=|["']?analytics["']?\s*[.=])"""
+)
+_CODEX_ANALYTICS_TABLE = re.compile(r"""^\s*\[\s*["']?analytics["']?\s*\]""")
 _TOML_TABLE_HEADER = re.compile(r"^\s*\[")
 
 
 def _is_managed_root_key(line: str) -> bool:
     """A root line holding one of the keys our block writes (either flavour)."""
-    return bool(_CODEX_POLICY_KEY.match(line) or _CODEX_UPDATE_CHECK_KEY.match(line))
+    return bool(_CODEX_POLICY_KEY.match(line) or _CODEX_ALWAYS_MANAGED_KEY.match(line))
 
 
 def apply_codex_permissions(text: str, full_access: bool) -> str:
     """Return config.toml with our managed root block reconciled.
 
-    The block always carries `check_for_update_on_startup = false`, plus the
-    full-access policy keys when `full_access` is set. The keys are top-level,
+    The block always carries `check_for_update_on_startup = false` and
+    `analytics.enabled = false`, plus the full-access policy keys when
+    `full_access` is set. The keys are top-level,
     so the block goes FIRST — anything after a `[table]` header would belong to
-    that table. The user's own copies of the keys we write are dropped: a
-    duplicate key is a TOML parse error that would stop codex from starting.
+    that table. The user's own copies of the keys we write are dropped, their
+    `[analytics]` table included: a duplicate key is a TOML parse error that
+    would stop codex from starting.
     Without `full_access` the user's policy keys are left alone."""
     lines = _strip_codex_perms_block(text or "").splitlines()
-    owned = _is_managed_root_key if full_access else _CODEX_UPDATE_CHECK_KEY.match
+    owned = _is_managed_root_key if full_access else _CODEX_ALWAYS_MANAGED_KEY.match
     kept: list[str] = []
     in_root = True
+    in_analytics = False
     in_multiline = False
     for line in lines:
-        if in_root and not in_multiline:
+        if not in_multiline:
             if _TOML_TABLE_HEADER.match(line):
                 in_root = False
-            elif owned(line):
+                in_analytics = bool(_CODEX_ANALYTICS_TABLE.match(line))
+            if in_analytics or (in_root and owned(line)):
                 continue
-        if in_root and (line.count('"""') + line.count("'''")) % 2:
+        if (line.count('"""') + line.count("'''")) % 2:
             in_multiline = not in_multiline
         kept.append(line)
     body = "\n".join(kept).strip("\n")
-    keys = (
-        f"{_CODEX_FULL_ACCESS_TOML}\n{_CODEX_UPDATE_CHECK_TOML}"
-        if full_access
-        else _CODEX_UPDATE_CHECK_TOML
-    )
+    keys = f"{_CODEX_UPDATE_CHECK_TOML}\n{_CODEX_ANALYTICS_TOML}"
+    if full_access:
+        keys = f"{_CODEX_FULL_ACCESS_TOML}\n{keys}"
     managed = f"{_CODEX_PERMS_MARK_START}\n{keys}\n{_CODEX_PERMS_MARK_END}\n"
     return f"{managed}\n{body}\n" if body.strip() else managed
 
@@ -895,7 +943,7 @@ def configure_codex_permissions(agent_user: Optional[dict], agent_id: Optional[s
         logger.info(
             f"[Codex Perms] default_permissions "
             f"{'pinned to :danger-full-access' if full_access else 'left to config'}, "
-            f"startup update check off for agent {(agent_id or '?')[:12]}"
+            f"startup update check and analytics off for agent {(agent_id or '?')[:12]}"
         )
     except OSError as e:
         logger.warning(f"[Codex Perms] failed to write {cfg_path}: {e}")

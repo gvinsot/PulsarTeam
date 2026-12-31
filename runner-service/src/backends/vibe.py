@@ -20,6 +20,10 @@ manages, so the user's own config.toml is never rewritten by us:
   - VIBE_BYPASS_TOOL_PERMISSIONS: mirrors the agent's "skip permissions" toggle.
   - VIBE_ENABLE_AUTO_UPDATE / VIBE_ENABLE_UPDATE_CHECKS: off — the image pins
     the CLI and a per-agent UID can't write the shared install anyway.
+  - VIBE_UTILITY_MODELS: background calls (session titles, smart-approve, prompt
+    suggestions) run on the session's model. Vibe otherwise sends them to a
+    small Mistral cloud model, even when the session runs on a local one.
+    Features the user set in config.toml are left out, so their choice wins.
   - VIBE_EXPERIMENTAL_SHARED_APP_SERVER: off — that server detaches from the
     terminal, outlives it, and rotates the login with nobody saving it.
 
@@ -30,6 +34,8 @@ pin VIBE_ACTIVE_MODEL from the Settings LLM config: the env layer outranks the
 user TOML, so a stale Settings pin would make /model impossible to change.
 The Settings config still supplies MISTRAL_API_KEY (see _PROVIDER_KEY_ENV).
 
+Telemetry is off for every CLI: see TELEMETRY_OPT_OUT_ENV in command_security.
+
 Base instructions go to ~/.vibe/AGENTS.md, Vibe's documented user-level
 instructions file.
 """
@@ -37,6 +43,7 @@ instructions file.
 import asyncio
 import json
 import os
+import tomllib
 import traceback
 from typing import Optional
 
@@ -52,6 +59,11 @@ from .runner_instructions_config import configure_vibe_instructions
 # Files under ~/.vibe that the user configures in the terminal (/model,
 # `vibe --setup`) and that we persist/restore across stateless restarts.
 _VIBE_PERSISTED_FILES = ("config.toml", ".env")
+
+# The keys of Vibe's [utility_models], and the value that selects the session's
+# active model.
+_UTILITY_FEATURES = ("title", "smart_approve", "prompt_suggestion")
+_ACTIVE_MODEL = "active"
 
 # Allow the first CLI to start and its credentials watcher to publish a
 # refresh (normally polled every 5 s). A failed spawn must not block login.
@@ -146,6 +158,7 @@ class VibeBackend(CliBackend):
         env["VIBE_ENABLE_UPDATE_CHECKS"] = "false"
         # Mistral turns this on remotely; the variable wins over the rollout.
         env["VIBE_EXPERIMENTAL_SHARED_APP_SERVER"] = "0"
+        env["VIBE_UTILITY_MODELS"] = json.dumps(self._utility_models(agent_user))
         # Key precedence: per-agent Settings config (already in env via
         # _PROVIDER_KEY_ENV) > key saved in the terminal (~/.vibe/.env, which
         # an env var would shadow) > the service-wide MISTRAL_API_KEY, which
@@ -160,6 +173,22 @@ class VibeBackend(CliBackend):
             skip = self._skip_permissions(self._get_permissions(agent_id))
             env["VIBE_BYPASS_TOOL_PERMISSIONS"] = "true" if skip else "false"
         return env
+
+    @staticmethod
+    def _utility_models(agent_user: Optional[dict]) -> dict[str, str]:
+        """Point every background feature the user did not configure at the
+        session's model."""
+        chosen = None
+        home = (agent_user or {}).get("home")
+        if home:
+            try:
+                with open(os.path.join(home, ".vibe", "config.toml"), "rb") as f:
+                    chosen = tomllib.load(f).get("utility_models")
+            except (OSError, ValueError):
+                pass  # missing or malformed: Vibe reports the latter itself
+        if not isinstance(chosen, dict):
+            chosen = {}
+        return {f: _ACTIVE_MODEL for f in _UTILITY_FEATURES if not chosen.get(f)}
 
     @staticmethod
     def _has_saved_key(agent_user: Optional[dict]) -> bool:

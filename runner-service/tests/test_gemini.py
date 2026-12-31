@@ -112,6 +112,7 @@ def test_settings_isolation_outage_and_revocation(backend, monkeypatch, tmp_path
     assert config["mcpServers"] == {"gw": {"httpUrl": "http://api/mcp"}}
     assert config["general"]["enableAutoUpdate"] is False
     assert config["general"]["enableAutoUpdateNotification"] is False
+    assert config["privacy"]["usageStatisticsEnabled"] is False
     assert config["context"]["fileName"] == ["GEMINI.md", "AGENTS.md"]
     assert "selectedType" not in config["security"]["auth"]
     assert json.loads(native.read_text())["model"]["name"] == "user-choice"

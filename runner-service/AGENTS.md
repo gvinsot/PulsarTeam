@@ -44,4 +44,5 @@ launch flags. Any failure is a regression, in or out of the image.
   of registry metadata per CLI). Never pin a CLI version or add a per-CLI
   cache-bust argument. A CLI must never update itself inside a runner, so turn
   its in-app updater off. See `../docs/cli-updates.md`.
+- Every CLI runs with its telemetry off. See `../docs/cli-telemetry.md`.
 - Never log tokens, OAuth codes, or prompts unredacted.

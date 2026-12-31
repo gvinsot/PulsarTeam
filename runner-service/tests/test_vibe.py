@@ -51,6 +51,25 @@ def test_agent_env_carries_mcp_and_permissions(monkeypatch):
     assert env["VIBE_ENABLE_AUTO_UPDATE"] == "false"
 
 
+def _utility_models(home):
+    env = VibeBackend()._agent_env({"username": "agent_test", "home": str(home)})
+    return json.loads(env["VIBE_UTILITY_MODELS"])
+
+
+def test_background_calls_run_on_the_session_model(tmp_path):
+    everything = {"title": "active", "smart_approve": "active", "prompt_suggestion": "active"}
+    assert _utility_models(tmp_path) == everything
+
+    config = tmp_path / ".vibe" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('[utility_models]\ntitle = "my-local"\nsmart_approve = ""\n')
+    # The env layer outranks config.toml, so the user's own pick is left out.
+    assert _utility_models(tmp_path) == {"smart_approve": "active", "prompt_suggestion": "active"}
+
+    config.write_text("[utility_models\n")
+    assert _utility_models(tmp_path) == everything
+
+
 def test_failed_mcp_fetch_keeps_last_known_servers(monkeypatch):
     backend = VibeBackend()
     monkeypatch.setattr(vibe_mod, "fetch_vibe_mcp_servers", lambda _id: [{"name": "x"}])

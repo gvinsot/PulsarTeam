@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from command_security import (  # noqa: E402
     ENV_ALLOWLIST,
+    TELEMETRY_OPT_OUT_ENV,
     sanitize_env,
     validate_command,
 )
@@ -135,6 +136,12 @@ def test_agent_user_overrides_identity_and_path_is_always_set():
     assert safe["USER"] == "agent-42"
     assert safe["LOGNAME"] == "agent-42"
     assert safe["PATH"]  # never empty, even when the parent had none
+
+
+def test_telemetry_is_off_whatever_the_server_environment_says():
+    enabled = {"DO_NOT_TRACK": "0", "VIBE_ENABLE_TELEMETRY": "true", "AIDER_ANALYTICS": "true"}
+    for safe in (sanitize_env({}), sanitize_env(enabled)):
+        assert safe.items() >= TELEMETRY_OPT_OUT_ENV.items()
 
 
 def test_allowlist_holds_no_infrastructure_secret_names():

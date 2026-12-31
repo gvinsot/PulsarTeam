@@ -194,6 +194,7 @@ def test_codex_persists_config_without_the_managed_update_check():
         'default_permissions = ":danger-full-access"\n'
         'approval_policy = "never"\n'
         "check_for_update_on_startup = false\n"
+        "analytics.enabled = false\n"
         'model = "gpt-6"\n'
         "# <<< pulsarteam-managed-permissions <<<\n"
     )

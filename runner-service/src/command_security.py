@@ -119,6 +119,27 @@ ENV_ALLOWLIST = {
     "AZURE_CORE_COLLECT_TELEMETRY",
 }
 
+# Telemetry opt-outs, set in every agent subprocess whatever the server's own
+# environment says. Codex, Gemini and Hermes only read theirs from a config file
+# (see docs/cli-telemetry.md).
+TELEMETRY_OPT_OUT_ENV = {
+    "DO_NOT_TRACK": "1",
+    # Claude Code
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    # Mistral Vibe: the first is only read by its detached app server, the
+    # second also covers the TUI and `vibe -p`.
+    "VIBE_DISABLE_EXTERNAL_MONITORING": "1",
+    "VIBE_ENABLE_TELEMETRY": "false",
+    # Gemini's OpenTelemetry export; its usage statistics are a setting.
+    "GEMINI_TELEMETRY_ENABLED": "false",
+    # Not AIDER_ANALYTICS_DISABLE: that one prints a line on every run.
+    "AIDER_ANALYTICS": "false",
+    # OpenClaw reports on its update check, so only disabling the check stops it.
+    "OPENCLAW_NO_AUTO_UPDATE": "1",
+    "CLAWHUB_DISABLE_TELEMETRY": "1",
+}
+
 # Environment variable name patterns that are safe to pass through
 ENV_PATTERN_ALLOWLIST = [
     re.compile(r"^GIT_"),
@@ -186,4 +207,5 @@ def sanitize_env(env: dict, agent_user: Optional[dict] = None) -> dict:
     if "PATH" not in safe_env:
         safe_env["PATH"] = "/usr/local/bin:/usr/bin:/bin"
 
+    safe_env.update(TELEMETRY_OPT_OUT_ENV)
     return safe_env

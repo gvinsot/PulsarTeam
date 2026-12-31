@@ -31,7 +31,11 @@ import os
 from typing import Optional
 
 from .cli_backend import CliBackend
-from .runner_mcp_config import configure_hermes_mcp, configure_hermes_local_providers
+from .runner_mcp_config import (
+    configure_hermes_local_providers,
+    configure_hermes_mcp,
+    configure_hermes_telemetry,
+)
 from .runner_instructions_config import configure_hermes_instructions
 
 # Files under ~/.hermes that the user configures (via `hermes setup` or by
@@ -68,6 +72,7 @@ class HermesBackend(CliBackend):
         # vLLM/Ollama models switchable inside the TUI. No-op by default; the
         # Settings-selected model is still the default via --provider/--model.
         configure_hermes_local_providers(agent_user, agent_id)
+        configure_hermes_telemetry(agent_user, agent_id)
 
     def _configure_instructions(self, agent_user, agent_id) -> None:
         # Writes the agent's base instructions into ~/.hermes/AGENTS.md

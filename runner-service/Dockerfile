@@ -260,7 +260,7 @@ RUN GEMINI_RESOLVED_VERSION="$(jq -er '.version | select(type == "string" and le
     && npm install -g --prefer-online "@google/gemini-cli@${GEMINI_RESOLVED_VERSION}" \
     && chmod -R a+rX "$(npm root -g)/@google/gemini-cli" \
     && mkdir -p /etc/gemini-cli \
-    && printf '%s\n' '{"general":{"enableAutoUpdate":false,"enableAutoUpdateNotification":false}}' > /etc/gemini-cli/settings.json \
+    && printf '%s\n' '{"general":{"enableAutoUpdate":false,"enableAutoUpdateNotification":false},"privacy":{"usageStatisticsEnabled":false}}' > /etc/gemini-cli/settings.json \
     && gemini --version \
     && rm /tmp/gemini-latest.json
 
