@@ -141,6 +141,13 @@ export function isGitHubReconnectRequired(error: unknown): boolean {
   );
 }
 
+/** A git failure caused by a missing, expired or under-privileged token. */
+export function isGitAuthFailure(message: string): boolean {
+  return /could not read Username|Authentication failed|terminal prompts disabled|fatal: could not read|HTTP 40[13]\b|Permission denied|invalid username or password|access denied|repository not found/i.test(
+    message
+  );
+}
+
 /**
  * Clear runner credentials when lookup fails, and stop
  * on a definitive rejection so a revoked connection is never silently reused.

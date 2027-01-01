@@ -196,6 +196,15 @@ export class ExecutionProvider {
   }
 
   /**
+   * Why the agent's last environment preparation failed, null when it succeeded
+   * or never ran. Tools quote it: without the cause, an agent can only report
+   * that "something" is unavailable.
+   */
+  getPreparationError(_agentId: string): string | null {
+    return null;
+  }
+
+  /**
    * Ensure the execution environment is ready for the given agent.
    * Idempotent — safe to call multiple times.
    *

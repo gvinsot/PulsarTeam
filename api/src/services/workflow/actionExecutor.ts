@@ -65,6 +65,7 @@ import { isValidRepoFullName } from '../taskRepos.js';
 import {
   ensureAgentWorkspace,
   resolveAgentGitCredentials,
+  isGitAuthFailure,
   isGitHubReconnectRequired,
   type AgentGitCredentials,
 } from '../execution/agentWorkspace.js';
@@ -752,11 +753,7 @@ export async function _ensureAgentOnTaskRepo(
     // user a repo-bound task can't run because GitHub isn't connected.
     const raw = errorMessage(switchErr);
     const reconnectRequired = isGitHubReconnectRequired(switchErr);
-    const isAuthFailure =
-      reconnectRequired ||
-      /could not read Username|Authentication failed|terminal prompts disabled|fatal: could not read|HTTP 40[13]\b|Permission denied|invalid username or password|access denied|repository not found/i.test(
-        raw
-      );
+    const isAuthFailure = reconnectRequired || isGitAuthFailure(raw);
     let taskError: string;
     let alertDescription: string;
     if (isAuthFailure) {

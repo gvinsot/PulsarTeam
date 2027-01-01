@@ -345,6 +345,10 @@ export class ExecutionManager {
     return this._providerFor(agentId).hasEnvironment(agentId);
   }
 
+  getPreparationError(agentId: string): string | null {
+    return this._providerFor(agentId).getPreparationError(agentId);
+  }
+
   getProject(agentId: string): string | null {
     return this._providerFor(agentId).getProject(agentId);
   }

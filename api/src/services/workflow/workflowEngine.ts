@@ -49,6 +49,7 @@ import {
   withEscalationInstructions,
 } from './columnAutoRetry.js';
 import type { AutoRetryKind } from './columnAutoRetry.js';
+import { workflowLoopError } from './loopBreaker.js';
 import {
   recoverPersistedCommitRun,
   sweepOrphanCommitRuns,
@@ -263,11 +264,19 @@ export async function processColumnEntry(
       (current.agentId ? agentManager.agents.get(current.agentId)?.ownerId : null) ||
       null;
 
+    // Find matching transitions for this column
+    const transitions = getMatchingTransitions(workflow, current.status);
+
+    // A task going round in circles with nobody involved is put in error before
+    // it starts another lap (workflow/loopBreaker.ts). A column without
+    // transitions ends the loop by itself.
+    if (transitions.length > 0 && (await _breakWorkflowLoop(current, workflow, agentManager))) {
+      return;
+    }
+
     // Auto-assign by column role
     await _autoAssignByColumn(current, workflow, agentManager, ownerId, io);
 
-    // Find matching transitions for this column
-    const transitions = getMatchingTransitions(workflow, current.status);
     if (transitions.length === 0) {
       console.log(
         `[WorkflowEngine] No transitions for status="${current.status}" task="${task.id}"`
@@ -364,6 +373,36 @@ export async function processColumnEntry(
   if (lastStatus && lastStatus !== enteredStatus) {
     _continueInNewColumn(task.id, enteredStatus, agentManager);
   }
+}
+
+/**
+ * Put a looping task in error and alert the board. Returns true when it did.
+ */
+async function _breakWorkflowLoop(
+  task: Task,
+  workflow: WorkflowConfig,
+  agentManager: AgentManager
+): Promise<boolean> {
+  const agentNames = new Set<string>();
+  for (const agent of agentManager.agents.values()) {
+    if (agent.name) agentNames.add(agent.name);
+  }
+  const message = workflowLoopError(task.history, task.status, { agentNames });
+  if (!message) return false;
+
+  console.error(`[WorkflowEngine] task="${task.id}": ${message}`);
+  await persistTaskError(agentManager, task.id, message, { by: 'workflow', workflow });
+  const agent = task.agentId ? agentManager.agents.get(task.agentId) : null;
+  agentManager._emit('agent:error:report', {
+    agentId: task.agentId ?? null,
+    agentName: agent?.name || 'Workflow',
+    project: task.project || null,
+    description: `[Workflow] "${(task.title || task.text || '').slice(0, 100)}": ${message}`,
+    timestamp: new Date().toISOString(),
+    isSystemError: true,
+    taskId: task.id,
+  });
+  return true;
 }
 
 /**

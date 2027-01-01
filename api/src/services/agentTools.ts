@@ -10,6 +10,7 @@ import {
   type SearchFilesOptions,
 } from './execution/executionProvider.js';
 import { FsError, closestMatchHint } from './execution/fsErrors.js';
+import { isGitAuthFailure } from './execution/agentWorkspace.js';
 import { formatReadFile, READ_FILE_MAX_LINES } from './readFileFormat.js';
 
 // Tool definitions that will be injected into agent prompts
@@ -160,6 +161,21 @@ export interface ToolResult {
 }
 
 /**
+ * The error every tool returns when the workspace could not be prepared. It
+ * names the cause, so the agent reports something the user can act on.
+ */
+function environmentUnavailableError(cause: string | null, project: string | null): string {
+  const hint =
+    cause && isGitAuthFailure(cause)
+      ? ` GitHub access to "${project || 'the repository'}" failed: GitHub must be connected (or reconnected) for this agent or its board.`
+      : '';
+  return (
+    `Execution environment is not available.${hint}${cause ? ` Cause: ${cause}.` : ''} ` +
+    'Retrying will not help until this is fixed. Please report this error.'
+  );
+}
+
+/**
  * Execute a tool command using the execution provider (sandbox or coder-service).
  * @param {string} toolName
  * @param {string[]} args
@@ -191,7 +207,7 @@ export async function executeTool(
     if (!provider.hasEnvironment(agentId)) {
       return {
         success: false,
-        error: 'Execution environment is not available. Please report this error.',
+        error: environmentUnavailableError(provider.getPreparationError(agentId), projectPath),
       };
     }
   }

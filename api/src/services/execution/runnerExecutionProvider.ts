@@ -32,6 +32,7 @@ import { globToRegExpSource } from '../codeSearch/pathFilter.js';
 import { readSecret } from '../../secrets.js';
 import { errorMessage } from '../../lib/errors.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
+import { redactSecrets } from '../secretFilter.js';
 import { FsError, isFsErrorCode, type EditFileResult } from './fsErrors.js';
 
 interface SecondaryRepo {
@@ -213,6 +214,8 @@ export class RunnerExecutionProvider extends ExecutionProvider {
    *  primary `project` and preserved (not pruned) by the runner. Sent on EVERY
    *  /projects/ensure so frequent primary-only ensures don't wipe them. */
   secondaryRepos: Map<string, SecondaryRepo[]>;
+  /** Why the last /projects/ensure failed, per agent. Cleared by a success. */
+  preparationErrors: Map<string, string>;
   /** Cached /health capability probe for the native file API. */
   _fsSupport: { value: boolean; readLines?: boolean; expiresAt: number } | null = null;
   _fsProbe: Promise<boolean> | null = null;
@@ -228,6 +231,7 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     this.permissions = new Map();
     this.llmConfigs = new Map();
     this.secondaryRepos = new Map();
+    this.preparationErrors = new Map();
   }
 
   /**
@@ -429,13 +433,19 @@ export class RunnerExecutionProvider extends ExecutionProvider {
         throw new Error(data.error || 'Project ensure failed');
       }
       this._agents.set(agentId, { project, ready: true, lastEnsuredAt: Date.now(), secondarySig });
+      this.preparationErrors.delete(agentId);
       console.log(`🤖 [Runner] Project "${project}" ready for agent ${agentId.slice(0, 8)}`);
 
       await this.refreshFileTree(agentId);
     } catch (err: any) {
       console.error(`🤖 [Runner] ensureProject failed: ${err.message}`);
+      this.preparationErrors.set(agentId, redactSecrets(errorMessage(err)).slice(0, 500));
       throw err;
     }
+  }
+
+  getPreparationError(agentId: string): string | null {
+    return this.preparationErrors.get(agentId) ?? null;
   }
 
   async switchProject(
@@ -463,6 +473,7 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     this.permissions.delete(agentId);
     this.llmConfigs.delete(agentId);
     this.secondaryRepos.delete(agentId);
+    this.preparationErrors.delete(agentId);
     console.log(`🗑️  [Runner] Cleared state for agent ${agentId.slice(0, 8)}`);
   }
 
@@ -474,6 +485,7 @@ export class RunnerExecutionProvider extends ExecutionProvider {
     this.permissions.clear();
     this.llmConfigs.clear();
     this.secondaryRepos.clear();
+    this.preparationErrors.clear();
     console.log('🗑️  [Runner] Cleared all agent states');
   }
 

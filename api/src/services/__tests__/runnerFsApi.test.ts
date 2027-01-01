@@ -463,3 +463,34 @@ test('a project switch prevents retrying a large batch item against another work
     }
   );
 });
+
+test('a tool without a workspace names the cause, until a preparation succeeds', async () => {
+  const token = 'ghp_' + 'a'.repeat(36);
+  let failure: string | null =
+    `git clone failed (exit=128): https://x:${token}@github.com/o/r\n` +
+    "fatal: could not read Username for 'https://github.com': terminal prompts disabled";
+  await withFetch(
+    url => {
+      if (url.endsWith('/projects/ensure')) {
+        return json(200, failure ? { status: 'error', error: failure } : { status: 'success' });
+      }
+      return json(200, { status: 'healthy' });
+    },
+    async () => {
+      const p = provider();
+      const git = 'https://github.com/o/r.git';
+      await assert.rejects(p.ensureProject('a1', 'o/r', git));
+
+      const res = await executeTool('list_dir', ['.'], 'o/r', p, 'a1');
+      assert.equal(res.success, false);
+      assert.match(res.error || '', /Execution environment is not available/);
+      assert.match(res.error || '', /GitHub must be connected \(or reconnected\)/);
+      assert.match(res.error || '', /could not read Username/);
+      assert.doesNotMatch(res.error || '', new RegExp(token));
+
+      failure = null;
+      await p.ensureProject('a1', 'o/r', git);
+      assert.equal(p.getPreparationError('a1'), null);
+    }
+  );
+});

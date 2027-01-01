@@ -154,6 +154,15 @@ Rules (engine: `api/src/services/workflow/columnAutoRetry.ts`, driven by the per
 
 The default board's workflow is read-only.
 
+### Loop protection
+
+A task that keeps coming back to the same column with nobody involved is put in error instead of starting another lap (engine: `api/src/services/workflow/loopBreaker.ts`). Typical case: an agent that cannot work sends its card back to `Todo`, whose on-enter action moves it straight to `In Progress` again.
+
+- **Limit**: 5 automatic entries into one column within 30 minutes. The next one puts the card in error, in that column, with the message "Workflow loop stopped…", and raises an agent error alert.
+- **What counts**: moves made by the workflow, by an agent, or through MCP on a board-level task. The count is read from the task history, so it survives a restart.
+- **What resets it**: a move by a user, a Stop, or any move out of the error state. Resuming the card after fixing the cause therefore starts a fresh count.
+- Columns without on-enter or conditional transitions never trigger it. Slower loops (code → review → code) stay under the limit.
+
 ### Agent selection on shared boards
 
 Workflow execution, automatic assignment and automatic role routing use agents

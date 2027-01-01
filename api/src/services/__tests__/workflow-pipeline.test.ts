@@ -680,6 +680,73 @@ test('decide action without instructions errors the task instead of retrying for
   }
 });
 
+test('an agent sending its card back to an auto-advancing column is stopped, and can be resumed', async () => {
+  const restore = replaceWorkflow({
+    columns: [
+      { id: 'todo', color: '#6b7280', label: 'Todo' },
+      { id: 'in_progress', color: '#3b82f6', label: 'In Progress' },
+      { id: 'done', color: '#22c55e', label: 'Done' },
+    ],
+    transitions: [
+      {
+        from: 'todo',
+        trigger: 'on_enter',
+        conditions: [],
+        actions: [{ type: 'change_status', target: 'in_progress' }],
+      },
+      {
+        from: 'in_progress',
+        trigger: 'on_enter',
+        conditions: [],
+        actions: [
+          { type: 'run_agent', mode: 'decide', role: 'assistant', instructions: 'Do the work' },
+        ],
+      },
+    ],
+  });
+
+  try {
+    const mgr = await setup([{ name: 'News Reporter', role: 'assistant' }]);
+    const { task, agentId } = createTask(mgr, 'Blocked by its environment');
+    let runs = 0;
+    mgr.sendMessage = async () => {
+      runs++;
+      await mgr.setTaskStatus(agentId, task.id, 'todo', { by: 'News Reporter' });
+      return '';
+    };
+    const reports: string[] = [];
+    const emit = mgr._emit.bind(mgr);
+    mgr._emit = (event, payload) => {
+      if (event === 'agent:error:report') reports.push(payload.description);
+      return emit(event, payload);
+    };
+
+    await mgr.setTaskStatus(agentId, task.id, 'todo', { by: 'user' });
+    const stopped = await waitForStatus(mgr, agentId, task.id, 'error');
+
+    assert.equal(runs, 5);
+    assert.match(stopped.error, /Workflow loop stopped/);
+    assert.equal(stopped.errorFromStatus, 'in_progress');
+    assert.equal(reports.length, 1);
+    assert.match(reports[0], /Workflow loop stopped/);
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(runs, 5, 'an errored task does not start another lap');
+
+    // Once the cause is fixed, a resume gets a fresh count and runs normally.
+    mgr.sendMessage = async () => {
+      runs++;
+      await mgr.setTaskStatus(agentId, task.id, 'done', { by: 'News Reporter' });
+      return '';
+    };
+    await mgr.setTaskStatus(agentId, task.id, 'in_progress', { by: 'user' });
+    const finished = await waitForStatus(mgr, agentId, task.id, 'done');
+    assert.equal(runs, 6);
+    assert.equal(finished.error ?? null, null);
+  } finally {
+    restore();
+  }
+});
+
 test('change_status to a missing column errors the task instead of retrying forever', async () => {
   const restore = replaceWorkflow({
     columns: [
