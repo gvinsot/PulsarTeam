@@ -190,12 +190,16 @@ test('an empty final summary leaves a visible fallback and a resumable trace', a
 test('terminal completion before the limit remains successful without forced summary', async () => {
   const { manager, agent, actions } = await setup();
   manager._streamAndContinue = async () =>
-    response('Finished', [{ id: 'done', name: 'update_task', arguments: {} }]);
+    response('Finished', [
+      { id: 'done', name: 'update_task', arguments: {} },
+      { id: 'late', name: 'write_file', arguments: { path: 'late' } },
+    ]);
   manager._processToolCalls = async () => [
     { toolCallId: 'done', success: true, isTerminal: true, result: 'done' },
   ];
   assert.equal(await manager.sendMessage(agent.id, 'Audit', () => {}), 'Finished');
   assert.equal(agent.conversationHistory.at(-1).interruption, undefined);
+  assert.equal(agent.conversationHistory.at(-1).nativeToolTrace.length, 1);
   assert.equal(actions(), 1);
 });
 
@@ -466,25 +470,86 @@ test('a bodyless 4xx near the window is classified as a context error', async ()
   assert.equal(manager._classifyLlmRequestError(auth, 117000, 1024, 131072), auth);
 });
 
-test('a context error after tool execution compacts and retries a workflow action once', async () => {
+test('a context error retries only the model request with compacted live tool results', async () => {
   const { manager, agent, calls } = await setup();
-  let compactions = 0;
-  manager._compactHistory = async () => {
-    compactions++;
-  };
   let turns = 0;
-  manager._streamAndContinue = async () => {
+  manager._streamAndContinue = async (
+    _agent: unknown,
+    _id: string,
+    messages: { role: string; content: string }[]
+  ) => {
     turns++;
     if (turns === 1)
-      return response('', [{ id: `r${turns}`, name: 'read_file', arguments: { path: 'a' } }]);
+      return response('', [
+        { id: 'w', name: 'append_file', arguments: { path: 'a', content: 'x'.repeat(10000) } },
+        { id: 'r', name: 'read_file', arguments: { path: 'b' } },
+      ]);
     if (turns === 2) throw new Error('LLM request rejected, context window likely exceeded');
+    const results = messages.filter(m => m.role === 'tool');
+    assert.equal(results.length, 2);
+    assert.match(results[0].content, /older result.*append_file a/);
+    assert.match(results[1].content, /checked b/);
+    assert.ok(JSON.stringify(messages).length < 10000);
     return response('Verified.');
   };
   const meta = { type: 'workflow-action', taskId: 't', mode: 'decide', currentStatus: 'verify' };
   assert.equal(await manager.sendMessage(agent.id, 'Verify', () => {}, 0, meta), 'Verified.');
-  assert.equal(compactions, 1);
-  assert.equal(calls.length, 1);
+  assert.equal(turns, 3);
+  assert.equal(calls.length, 2);
+  assert.equal(agent.conversationHistory.at(-1).nativeToolTrace.length, 2);
+  assert.equal(
+    agent.conversationHistory.filter((m: { role: string }) => m.role === 'user').length,
+    1
+  );
   assert.equal(agent._compactionRetried, undefined);
+});
+
+test('persistent context errors after tools cannot restart a workflow or reset its budget', async () => {
+  const { manager, agent, calls } = await setup();
+  let requests = 0;
+  manager._streamAndContinue = async () => {
+    if (++requests === 1)
+      return response('', [
+        { id: 'w', name: 'append_file', arguments: { path: 'a', content: 'x' } },
+      ]);
+    throw new Error('context window exceeded');
+  };
+  await assert.rejects(
+    manager.sendMessage(agent.id, 'Verify', null, 0, {
+      type: 'workflow-action',
+      taskId: 't',
+      mode: 'decide',
+      currentStatus: 'verify',
+    }),
+    /context window exceeded/
+  );
+  assert.equal(calls.length, 1);
+  assert.equal(requests, 3);
+  assert.equal(manager.abortControllers.size, 0);
+});
+
+test('duplicate provider ids keep distinct results within and across rounds and replay', async () => {
+  const { manager, agent, calls } = await setup();
+  const read = (path: string) => ({ id: 'call_0', name: 'read_file', arguments: { path } });
+  let requests = 0;
+  manager._streamAndContinue = async (
+    _agent: unknown,
+    _id: string,
+    messages: { role: string; content: string; toolCallId?: string }[]
+  ) => {
+    if (++requests === 1) return response('', [read('a'), read('b')]);
+    if (requests === 2) return response('', [read('c')]);
+    const tools = messages.filter(m => m.role === 'tool');
+    assert.deepEqual(
+      tools.map(m => JSON.parse(m.content).result),
+      ['checked a', 'checked b', 'checked c']
+    );
+    assert.equal(new Set(tools.map(m => m.toolCallId)).size, 3);
+    return response('Done');
+  };
+  await manager.sendMessage(agent.id, 'Check');
+  await manager.sendMessage(agent.id, 'Continue');
+  assert.equal(calls.length, 3);
 });
 
 test('a rejected request after tool execution fails once, without blind retries', async () => {

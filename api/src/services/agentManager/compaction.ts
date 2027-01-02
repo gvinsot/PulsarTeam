@@ -56,11 +56,12 @@ export const compactionMethods = {
     this: AgentManager,
     messages: any[],
     agent: LiveAgent,
-    llmConfig: any = null
+    llmConfig: any = null,
+    schemaTokens = 0
   ): number {
     const contextLength = llmConfig?.contextLength || agent.contextLength || 131072;
     const desiredMaxTokens = llmConfig?.maxTokens || agent.maxTokens || 4096;
-    const estimatedInput = this._estimateTokens(messages);
+    const estimatedInput = this._estimateTokens(messages) + schemaTokens;
     const safetyMargin = Math.ceil(contextLength * 0.15);
     const available = contextLength - estimatedInput - safetyMargin;
     if (available < desiredMaxTokens) {

@@ -2,7 +2,7 @@ import type { LiveAgent } from './types.js';
 import type { AgentManager } from './index.js';
 import { throwIfStopped } from './cancellation.js';
 // ─── Tools: _processToolCalls ────────────────────────────────────────────────
-import { executeTool } from '../agentTools.js';
+import { executeTool, type ToolResult } from '../agentTools.js';
 import type { TextReader } from '../execution/executionProvider.js';
 import { toExecutionToolCall, type NativeToolCall } from '../nativeTools.js';
 import { buildRepoCloneUrl } from '../repoUrl.js';
@@ -28,7 +28,12 @@ interface ToolCallOutput {
   durationMs?: number;
   [key: string]: unknown;
 }
-import { planToolBatches, mapWithConcurrency, READ_CONCURRENCY } from './parallelTools.js';
+import {
+  planToolBatches,
+  mapWithConcurrency,
+  READ_CONCURRENCY,
+  READ_ONLY_TOOLS,
+} from './parallelTools.js';
 
 /** @this {import('./index.js').AgentManager} */
 export const toolsMethods = {
@@ -311,6 +316,9 @@ export const toolsMethods = {
         ? await mapWithConcurrency(batch.calls, READ_CONCURRENCY, runOne)
         : [await runOne(batch.calls[0])];
       for (const out of batchResults) results.push(...out);
+      // A terminal handler runs alone. Never dispatch a later write or
+      // second decision after the task has already been handed off.
+      if (batchResults.some(out => out.some(result => result.isTerminal))) break;
     }
 
     return results;
@@ -392,26 +400,6 @@ export const toolsMethods = {
         return out;
       }
 
-      // Cross-turn dedup for list_dir: skip if the same path was listed recently (within 30s)
-      if (call.tool === 'list_dir') {
-        const dirPath = call.args[0] || '.';
-        const ldNow = Date.now();
-        if (!agent._lastListDirCache) agent._lastListDirCache = {};
-        const cached = agent._lastListDirCache[dirPath];
-        if (cached && ldNow - cached.at < 30000) {
-          console.log(
-            `[Dedup] Skipping list_dir(${dirPath}) from "${agent.name}" — listed ${Math.round((ldNow - cached.at) / 1000)}s ago`
-          );
-          out.push({
-            tool: 'list_dir',
-            args: call.args,
-            success: true,
-            result: cached.result,
-          });
-          return out;
-        }
-      }
-
       try {
         const toolLabels: Record<string, (a: string[]) => string> = {
           write_file: a => `Writing ${a[0] || ''}`,
@@ -459,15 +447,27 @@ export const toolsMethods = {
           console.log(`🛡️ ${hookResult.message}`);
         }
 
+        // Check the current hooks even on a cache hit. The same agent can
+        // switch repositories between two list_dir calls.
+        const listKey =
+          call.tool === 'list_dir' ? JSON.stringify([agent.project, call.args[0] || '.']) : null;
+        const cached = listKey && agent._lastListDirCache?.[listKey];
+        const cachedResult = cached && Date.now() - cached.at < 30000 ? cached.result : undefined;
+        const cacheHit = typeof cachedResult === 'string';
+        // Even a command that fails can have changed the working tree.
+        if (!READ_ONLY_TOOLS.has(call.tool)) delete agent._lastListDirCache;
+
         const commandCommitRun = getTaskCommitRun(this, agentId);
-        const result = await executeTool(
-          call.tool,
-          call.args,
-          agent.project,
-          this.executionManager,
-          agentId,
-          textReader
-        );
+        const result: ToolResult = cacheHit
+          ? { success: true, result: cachedResult }
+          : await executeTool(
+              call.tool,
+              call.args,
+              agent.project,
+              this.executionManager,
+              agentId,
+              textReader
+            );
 
         throwIfStopped(signal);
         // Schedule code index re-indexation for file modifications
@@ -503,9 +503,9 @@ export const toolsMethods = {
         out.push({ tool: call.tool, args: call.args, ...result });
 
         // Cache list_dir results for cross-turn dedup
-        if (call.tool === 'list_dir' && result.success) {
+        if (listKey && !cacheHit && result.success) {
           if (!agent._lastListDirCache) agent._lastListDirCache = {};
-          agent._lastListDirCache[call.args[0] || '.'] = {
+          agent._lastListDirCache[listKey] = {
             result: result.result,
             at: Date.now(),
           };

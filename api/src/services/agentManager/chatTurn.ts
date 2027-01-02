@@ -37,6 +37,7 @@ import {
   toolResultMaxChars,
   toolResultContent,
   capToolResultContent,
+  toolCallIdAllocator,
 } from './nativeToolHistory.js';
 import {
   getLastPromptBreakdown,
@@ -45,7 +46,12 @@ import {
 } from './promptBreakdown.js';
 import { taskPlanSection } from './promptSections.js';
 import { currentTaskPlan } from './taskPlan.js';
-import { capStoredTraceEntry, isLot2Enabled, type TraceEntryLike } from './toolTraceDigest.js';
+import {
+  capArguments,
+  capStoredTraceEntry,
+  isLot2Enabled,
+  type TraceEntryLike,
+} from './toolTraceDigest.js';
 import type { HistoryEntry, LiveAgent } from './types.js';
 
 type LoopResult = LoopObservation['result'];
@@ -94,6 +100,8 @@ export interface ChatTurn {
   readonly abortController: AbortController;
   /** The conversation sent to the model; the tool loop appends to it. */
   readonly messages: any[];
+  /** Remove only this entry on resend, even if a concurrent save merged more history. */
+  userEntry?: HistoryEntry;
   readonly systemContent: string;
   readonly lazySkills: boolean;
   readonly managesContext: boolean;
@@ -315,6 +323,7 @@ export async function recordUserMessage(turn: ChatTurn): Promise<HistoryEntry> {
     }));
   }
   agent.conversationHistory.push(historyEntry);
+  turn.userEntry = historyEntry;
 
   // Persist the user message immediately. Without this, a crash, restart,
   // or any unhandled error before the LLM stream completes (which can take
@@ -412,11 +421,18 @@ export async function runToolLoop(turn: ChatTurn, userEntry: HistoryEntry): Prom
   // (inLoopBudget.ts). null = off, every result stays in full.
   const slidingBudget = inLoopBudget();
   const traceById = new Map<string, TraceEntryLike>();
+  const reserveId = toolCallIdAllocator(messages);
+  let contextRetried = Boolean(agent._compactionRetried);
   while (!isCliRunner(agent) && loop.streamResult.toolCalls.length > 0) {
     loop.round++;
     turn.loopMetrics?.recordToolRound();
     turn.postProcessingStarted = true;
 
+    loop.streamResult.toolCalls = loop.streamResult.toolCalls.map(call => ({
+      ...call,
+      id: reserveId(call.id),
+    }));
+    const traceStart = loop.trace.length;
     const round = await executeToolRound(turn, loop);
     if (round.toolResults.some(result => result.isTerminal)) break;
     if (round.toolResults.some(r => r.tool === 'todo_write' && r.success)) applyTaskPlan(turn);
@@ -437,8 +453,8 @@ export async function runToolLoop(turn: ChatTurn, userEntry: HistoryEntry): Prom
       break;
     }
 
+    for (const entry of loop.trace.slice(traceStart)) if (entry.id) traceById.set(entry.id, entry);
     if (slidingBudget) {
-      for (const entry of loop.trace) if (entry?.id) traceById.set(entry.id, entry);
       const slid = slideToolResults(messages, slidingBudget, traceById);
       if (slid.digested > 0) {
         console.log(
@@ -446,9 +462,53 @@ export async function runToolLoop(turn: ChatTurn, userEntry: HistoryEntry): Prom
         );
       }
     }
-    loop.streamResult = await requestModel(turn, llmConfig, { lazySkills: turn.lazySkills });
+    const options = { lazySkills: turn.lazySkills };
+    try {
+      loop.streamResult = await requestModel(turn, llmConfig, options);
+    } catch (error) {
+      throwIfStopped(turn.abortController.signal);
+      if (
+        contextRetried ||
+        turn.managesContext ||
+        !(turn.isTaskExecution || turn.messageMeta?.type === 'workflow-action') ||
+        !(error instanceof Error) ||
+        !manager._isContextExceededError(error.message)
+      )
+        throw error;
+
+      // The durable history does not contain this turn's tools yet. Restarting
+      // sendMessage would forget their effects and reset the guard and budget.
+      contextRetried = true;
+      void manager.addActionLog(
+        id,
+        'warning',
+        'Context limit exceeded — reducing tool results and retrying'
+      );
+      reduceToolContext(messages, traceById);
+      loop.streamResult = await requestModel(turn, llmConfig, options);
+    }
   }
   return loop;
+}
+
+/** Shrink only the live prompt for a single retry. The trace used by
+ * completion checks and later turns must keep its original results. */
+function reduceToolContext(
+  messages: ChatTurn['messages'],
+  traceById: ReadonlyMap<string, TraceEntryLike>
+): void {
+  slideToolResults(messages, { keepFull: 1, slack: 0 }, traceById);
+  // A single large write or result can overflow the window by itself.
+  for (const message of messages) {
+    if (message.role === 'assistant' && Array.isArray(message.toolCalls)) {
+      message.toolCalls = message.toolCalls.map((call: NativeToolCall) => ({
+        ...call,
+        arguments: capArguments(call.arguments, 1000),
+      }));
+    } else if (message.role === 'tool') {
+      message.content = capToolResultContent(message.content, 4000);
+    }
+  }
 }
 
 /** Run every tool call of the model's last answer and store their trace. */
@@ -477,6 +537,13 @@ async function executeToolRound(turn: ChatTurn, loop: ToolLoop) {
   const resultsByCallId = new Map<string, any>(
     toolResults.map(result => [result.toolCallId, result])
   );
+  // Dispatch stops at a terminal result. Later calls never ran and must
+  // not be counted or replayed as if they had.
+  const terminal = streamResult.toolCalls.findIndex(
+    call => resultsByCallId.get(call.id)?.isTerminal
+  );
+  const executed =
+    terminal < 0 ? streamResult.toolCalls : streamResult.toolCalls.slice(0, terminal + 1);
   // Images (e.g. browser_screenshot) reach the model once, below; the
   // durable trace keeps a count, not megabytes of base64 per screenshot.
   const toolImages = toolResults.flatMap((result: { images?: unknown }) =>
@@ -486,7 +553,7 @@ async function executeToolRound(turn: ChatTurn, loop: ToolLoop) {
   // capped (head + tail) before it is persisted in the history.
   const capStored = isLot2Enabled();
   trace.push(
-    ...streamResult.toolCalls.map((call: NativeToolCall) => {
+    ...executed.map((call: NativeToolCall) => {
       const entry = {
         id: call.id,
         name: call.name,
@@ -499,9 +566,9 @@ async function executeToolRound(turn: ChatTurn, loop: ToolLoop) {
 
   const maxResultChars = toolResultMaxChars(
     llmConfig.contextLength || DEFAULT_CONTEXT_TOKENS,
-    streamResult.toolCalls.length
+    executed.length
   );
-  const roundResults = streamResult.toolCalls.map((call: NativeToolCall) => {
+  const roundResults = executed.map((call: NativeToolCall) => {
     const result = resultsByCallId.get(call.id) || {
       success: false,
       error: `No result returned for native tool call ${call.name}.`,
@@ -573,7 +640,9 @@ function checkForLoop(
     }))
   );
   if (loopVerdict.action !== 'none') {
-    const what = loopVerdict.repeats.map(r => `${r.kind}×${r.count} ${r.label}`).join(' | ');
+    // Labels contain raw tool arguments or error text. Keep them out of
+    // server and persisted action logs.
+    const what = loopVerdict.repeats.map(r => `${r.kind}×${r.count}`).join(' | ');
     console.warn(
       `🔁 [LoopGuard] "${agent.name}" round ${loop.round}: ${loopVerdict.action === 'nudge' ? 're-framing' : 'ending turn'} — ${what}`
     );
@@ -656,12 +725,16 @@ export function storeAssistantMessage(turn: ChatTurn, loop: ToolLoop): void {
   // every later turn 400s. Persist what the turn actually did instead.
   const assistantEntry: HistoryEntry = {
     role: 'assistant',
-    content: fullResponse || summarizeToolTrace(nativeToolTrace),
+    content: fullResponse.trim() ? fullResponse : summarizeToolTrace(nativeToolTrace),
     timestamp: new Date().toISOString(),
   };
   if (displayContent.trim()) assistantEntry.displayContent = displayContent;
   if (thinking.trim()) assistantEntry.thinking = thinking;
-  if (nativeToolTrace.length > 0) assistantEntry.nativeToolTrace = nativeToolTrace;
+  if (nativeToolTrace.length > 0) {
+    assistantEntry.nativeToolTrace = nativeToolTrace;
+    // Completion checks on a later reminder need the earlier test results.
+    if (turn.activeTaskId) assistantEntry.taskId = turn.activeTaskId;
+  }
   if (loop.budgetReached) assistantEntry.interruption = 'tool-budget';
   if (loop.stopped) assistantEntry.stopReason = 'loop';
   if (messageMeta?.type === 'workflow-action') {
@@ -696,7 +769,10 @@ export async function pruneHistory(agent: LiveAgent): Promise<void> {
     if (taskStartTime) {
       // Keep: compaction summary + all messages from current task + last N non-task messages up to cap
       const taskMessages = agent.conversationHistory.filter(
-        m => m.timestamp && new Date(m.timestamp).getTime() >= taskStartTime
+        m =>
+          m.type !== 'compaction-summary' &&
+          m.timestamp &&
+          new Date(m.timestamp).getTime() >= taskStartTime
       );
       const preTaskMessages = agent.conversationHistory.filter(
         m =>
@@ -705,7 +781,7 @@ export async function pruneHistory(agent: LiveAgent): Promise<void> {
       );
       // Keep enough pre-task messages to fill up to MAX, prioritizing recent ones
       const preTaskSlots = Math.max(0, MAX_HISTORY_ENTRIES - taskMessages.length);
-      const keptPreTask = preTaskMessages.slice(-preTaskSlots);
+      const keptPreTask = preTaskSlots ? preTaskMessages.slice(-preTaskSlots) : [];
       const pruned: HistoryEntry[] = [];
       if (summary) pruned.push(summary);
       pruned.push(...keptPreTask, ...taskMessages);
@@ -755,14 +831,13 @@ export async function concludeTurn(turn: ChatTurn, loop: ToolLoop): Promise<any>
   const { manager, agent, id, isTopLevel, messageMeta, abortController, delegationDepth } = turn;
   const { fullResponse } = turn;
   const { streamResult } = loop;
+  throwIfStopped(abortController.signal);
   if (loop.budgetReached) {
     manager._releaseChat(id, isTopLevel);
-    if (abortController.signal.aborted) throw new Error('Agent stopped by user');
     if (messageMeta?.type === 'workflow-action') throw new ToolBudgetReachedError();
     return fullResponse;
   }
 
-  throwIfStopped(abortController.signal);
   const responseForParsing = manager._cleanMarkdown(fullResponse);
   // A run that produced tokens but no parseable text is a silent dead end:
   // no text means no tool call, and the workflow only ever reports it as
@@ -774,24 +849,18 @@ export async function concludeTurn(turn: ChatTurn, loop: ToolLoop): Promise<any>
   if (!responseForParsing && (fullResponse.length > 0 || streamResult.thinkingBuffer.length > 0)) {
     console.warn(
       `⚠️  [Chat] "${agent.name}": response is empty after cleanup — ` +
-        `raw=${fullResponse.length} chars, thinking=${streamResult.thinkingBuffer.length} chars` +
-        (fullResponse ? ` | raw head: ${JSON.stringify(fullResponse.slice(0, 200))}` : '')
+        `raw=${fullResponse.length} chars, thinking=${streamResult.thinkingBuffer.length} chars`
     );
   }
-  turn.postProcessingStarted = true;
   const actionResult = await manager._processPostResponseActions(
     agent,
     id,
     fullResponse,
     delegationDepth
   );
-  if (actionResult.earlyReturn !== null) {
-    manager.setStatus(id, 'idle');
-    return actionResult.earlyReturn;
-  }
-
+  throwIfStopped(abortController.signal);
   manager._releaseChat(id, isTopLevel);
-  return fullResponse;
+  return actionResult.earlyReturn !== null ? actionResult.earlyReturn : fullResponse;
 }
 
 // ─── When the turn fails ────────────────────────────────────────────────────
@@ -815,6 +884,7 @@ export async function recoverFromTurnError(turn: ChatTurn, error: unknown): Prom
   const contextExceeded = manager._isContextExceededError(err.message);
   if (
     contextExceeded &&
+    !turn.postProcessingStarted &&
     !agent._compactionRetried &&
     !turn.managesContext &&
     (turn.isTaskExecution || messageMeta?.type === 'workflow-action')
@@ -908,6 +978,10 @@ async function pauseForRateLimit(turn: ChatTurn, err: TurnError): Promise<string
 
 /** Send the user message again as a fresh turn, which records it again. */
 function resend(turn: ChatTurn): Promise<any> {
+  const history = turn.agent.conversationHistory;
+  const index = turn.userEntry ? history.indexOf(turn.userEntry) : -1;
+  if (index >= 0) history.splice(index, 1);
+  if (turn.isTopLevel) turn.manager._chatLocks.delete(turn.id);
   return turn.manager.sendMessage(
     turn.id,
     turn.userMessage,
@@ -929,7 +1003,6 @@ async function compactAndRetry(turn: ChatTurn, err: TurnError): Promise<any> {
     'warning',
     'Context limit exceeded — compacting conversation and retrying'
   );
-  if (isTopLevel) manager._chatLocks.delete(id);
   try {
     if (streamCallback)
       streamCallback(`\n⚠️ *Context limit exceeded — compacting conversation and retrying...*\n`);
@@ -940,24 +1013,23 @@ async function compactAndRetry(turn: ChatTurn, err: TurnError): Promise<any> {
       Math.floor(manager._compactionThresholds(reactiveCtxLimit).maxRecent * 0.5)
     );
     await manager._compactHistory(agent, reactiveKeep);
+    throwIfStopped(turn.abortController.signal);
     agent._compactionArmed = false;
-    agent.conversationHistory.pop();
-    const retryResult = await resend(turn);
-    delete agent._compactionRetried;
-    return retryResult;
+    return await resend(turn);
   } catch (error) {
-    const retryErr = error as TurnError;
+    // A nested sendMessage owns its own teardown, including on failure.
+    if (turn.abortController.signal.aborted) throw stopTurn(turn);
+    if (manager.abortControllers.get(id) === turn.abortController) {
+      manager._failChat(agent, id, isTopLevel, (error as TurnError).message);
+    }
+    throw error;
+  } finally {
     delete agent._compactionRetried;
-    console.error(
-      `🗜️  [Reactive Compact] "${agent.name}": retry after compaction also failed: ${retryErr.message}`
-    );
-    manager._failChat(agent, id, isTopLevel, retryErr.message);
-    throw retryErr;
   }
 }
 
 async function retryStream(turn: ChatTurn, err: TurnError): Promise<any> {
-  const { manager, agent, id, isTopLevel, streamCallback, abortController } = turn;
+  const { manager, agent, id, streamCallback, abortController } = turn;
   const retryCount = agent._streamRetryCount || 0;
   agent._streamRetryCount = retryCount + 1;
   const delay = 2000 * Math.pow(2, retryCount);
@@ -980,19 +1052,12 @@ async function retryStream(turn: ChatTurn, err: TurnError): Promise<any> {
       () => new Promise<void>(resolve => setTimeout(resolve, delay))
     );
   } catch {
+    delete agent._streamRetryCount;
     throw stopTurn(turn);
   }
-  agent.conversationHistory.pop();
-  if (isTopLevel) manager._chatLocks.delete(id);
   try {
-    const retryResult = await resend(turn);
+    return await resend(turn);
+  } finally {
     delete agent._streamRetryCount;
-    return retryResult;
-  } catch (error) {
-    const retryErr = error as TurnError;
-    delete agent._streamRetryCount;
-    const isRetryUserStop = retryErr.message === 'Agent stopped by user';
-    manager._failChat(agent, id, isTopLevel, retryErr.message, isRetryUserStop ? 'idle' : 'error');
-    throw retryErr;
   }
 }

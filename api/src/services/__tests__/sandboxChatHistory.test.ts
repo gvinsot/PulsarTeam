@@ -106,8 +106,16 @@ test('Sandbox publishes and keeps the first trimmed request estimate across tool
   manager._consumeStream = async (
     _provider: unknown,
     messages: { content: string }[],
-    { tools }: { tools: unknown[] }
+    {
+      tools,
+      contextTokens,
+      maxTokens,
+    }: { tools: unknown[]; contextTokens: number; maxTokens: number }
   ) => {
+    const total =
+      Math.ceil(messages.map(m => m.content).join('').length / 3) +
+      Math.ceil(JSON.stringify(tools).length / 3);
+    assert.ok(total + maxTokens <= 8192, 'tool schemas and output must fit on every request');
     if (++calls === 1) {
       assert.ok(messages[1].content.length < history.length);
       assert.ok(tools.length > 0);
@@ -118,6 +126,7 @@ test('Sandbox publishes and keeps the first trimmed request estimate across tool
           Math.ceil(JSON.stringify(tools).length / 3),
       };
       assert.deepEqual(events, [{ agentId: agent.id, messageId: 'message-1', inputEstimate }]);
+      assert.equal(contextTokens, inputEstimate.contextTokens);
     }
     return {
       text: calls === 1 ? '' : 'Done',

@@ -117,6 +117,26 @@ test('a loop stop flags a workflow action as incomplete, like the round budget',
   assert.equal(calls.length, 4);
 });
 
+test('loop warnings do not persist arguments or tool errors in the action log', async () => {
+  const { manager, agent } = await setup();
+  const details: string[] = [];
+  manager.addActionLog = async (_id: string, type: string, _message: string, detail: string) => {
+    if (type === 'warning') details.push(detail);
+  };
+  let requests = 0;
+  manager._streamAndContinue = async () =>
+    ++requests <= 3
+      ? response('', [{ id: 'read', name: 'read_file', arguments: { path: 'private-path' } }])
+      : response('Stopped');
+  manager._processToolCalls = async (_id: string, tools: { id: string }[]) => [
+    { toolCallId: tools[0].id, success: false, error: 'private-message' },
+  ];
+  await manager.sendMessage(agent.id, 'Check');
+  assert.equal(details.length, 1);
+  assert.match(details[0], /call×3.*error×3/);
+  assert.doesNotMatch(details[0], /private/);
+});
+
 test('the same error 3 times is re-framed even with different arguments', async () => {
   const { manager, agent, calls } = await setup();
   manager._processToolCalls = async (_id: string, tools: any[]) => {

@@ -99,6 +99,27 @@ test('a retry sends and stores the images of the message again', async t => {
   assert.deepEqual(agent.conversationHistory[0].images, [image]);
 });
 
+test('resending leaves a message merged during compaction in the history', async () => {
+  let requests = 0;
+  const { manager, agent, id } = await setup(async () => {
+    if (++requests === 1) throw new Error('context window exceeded');
+    return answer('recovered');
+  });
+  manager._assembleMessages = async () => ({
+    managesContext: false,
+    isTaskExecution: true,
+    activeTaskId: null,
+  });
+  manager._compactHistory = async () => {
+    agent.conversationHistory.push({ role: 'assistant', content: 'merged' });
+  };
+  await manager.sendMessage(id, 'test');
+  assert.deepEqual(
+    agent.conversationHistory.map(m => m.content),
+    ['merged', 'test', 'recovered']
+  );
+});
+
 test('a connection that stays down fails after three retries', async t => {
   let attempts = 0;
   const { manager, agent, id } = await setup(async () => {
@@ -110,9 +131,45 @@ test('a connection that stays down fails after three retries', async t => {
     /socket hang up/
   );
   assert.equal(attempts, 4);
+  assert.equal(agent.metrics.errors, 1, 'only the failed turn records an error');
   assert.equal(agent.status, 'error');
   assert.equal(agent._streamRetryCount, undefined);
   assert.equal(manager._chatLocks.size, 0);
+});
+
+test('a failed prompt setup releases the lock and controller for the next turn', async () => {
+  const { manager, agent, id } = await setup(async () => answer('ok'));
+  manager._buildSystemPrompt = async () => {
+    throw new Error('prompt unavailable');
+  };
+  await assert.rejects(manager.sendMessage(id, 'first'), /prompt unavailable/);
+  assert.equal(manager.abortControllers.size, 0);
+  assert.equal(manager._chatLocks.size, 0);
+  assert.equal(agent.status, 'error');
+  manager._buildSystemPrompt = async () => 'system';
+  assert.equal(await manager.sendMessage(id, 'retry'), 'ok');
+});
+
+test('Stop during reactive compaction prevents resending and preserves the user message', async () => {
+  let requests = 0;
+  const { manager, agent, id } = await setup(async () => {
+    if (++requests === 1) throw new Error('context window exceeded');
+    return answer('unexpected');
+  });
+  manager._assembleMessages = async () => ({
+    managesContext: false,
+    isTaskExecution: true,
+    activeTaskId: null,
+  });
+  manager._compactHistory = async () => {
+    assert.equal(manager._chatLocks.get(id), 'first');
+    manager.abortControllers.get(id)?.abort();
+  };
+  await assert.rejects(manager.sendMessage(id, 'first'), /Agent stopped by user/);
+  assert.equal(requests, 1);
+  assert.equal(agent.conversationHistory.at(-1)?.content, 'first');
+  assert.equal(agent._compactionRetried, undefined);
+  assert.equal(agent.status, 'idle');
 });
 
 test('an authentication error fails at once', async () => {
@@ -203,4 +260,6 @@ test('a post-response action may replace the answer', async () => {
   manager._processPostResponseActions = async () => ({ earlyReturn: 'replaced' });
   assert.equal(await manager.sendMessage(id, 'hello'), 'replaced');
   assert.equal(agent.status, 'idle');
+  assert.equal(manager._chatLocks.size, 0);
+  assert.equal(manager.abortControllers.size, 0);
 });

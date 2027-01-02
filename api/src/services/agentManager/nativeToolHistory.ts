@@ -194,6 +194,28 @@ interface ToolCallLike {
   [key: string]: unknown;
 }
 
+/**
+ * Allocate once per prompt, including live rounds. A provider may restart
+ * numbering on every response or even repeat an id within the same batch.
+ * Reserve ids before dispatch so results can still be joined unambiguously.
+ */
+export function toolCallIdAllocator(history: HistoryMessage[] = []) {
+  const seen = new Set<string>();
+  for (const m of history) {
+    if (m.role === 'tool' && typeof m.toolCallId === 'string') seen.add(m.toolCallId);
+  }
+  let renamed = 0;
+  return (requested: string): string => {
+    let id = requested;
+    if (!id || seen.has(id) || FALLBACK_CALL_ID.test(id)) {
+      do id = `r${(renamed++).toString(36).padStart(8, '0')}`;
+      while (seen.has(id));
+    }
+    seen.add(id);
+    return id;
+  };
+}
+
 /** Make every assistant tool call carry exactly one result right after it.
  *  - a call with no result gets a synthetic failed result;
  *  - a result with no call just before it (orphan) is dropped;
@@ -203,14 +225,7 @@ interface ToolCallLike {
  *  Returns new message objects where it changes something; never mutates. */
 export function ensureToolPairing(messages: HistoryMessage[]): HistoryMessage[] {
   const out: HistoryMessage[] = [];
-  const seen = new Set<string>();
-  let renamed = 0;
-  const freshId = (): string => {
-    let id: string;
-    do id = `r${(renamed++).toString(36).padStart(8, '0')}`;
-    while (seen.has(id));
-    return id;
-  };
+  const reserveId = toolCallIdAllocator();
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     if (m.role === 'tool') continue; // reached only when orphaned: dropped
@@ -229,8 +244,7 @@ export function ensureToolPairing(messages: HistoryMessage[]): HistoryMessage[] 
     const toolMessages: HistoryMessage[] = [];
     for (const call of calls) {
       if (typeof call?.id !== 'string' || !call.id || typeof call.name !== 'string') continue;
-      const id = seen.has(call.id) || FALLBACK_CALL_ID.test(call.id) ? freshId() : call.id;
-      seen.add(id);
+      const id = reserveId(call.id);
       const result = results.get(call.id);
       results.delete(call.id);
       keptCalls.push(id === call.id ? call : { ...call, id });

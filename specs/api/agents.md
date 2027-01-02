@@ -95,6 +95,17 @@ Send a message to the agent.
 - **Response 200**: `{ ok: true }` — the actual reply streams via WebSocket (`agent:stream:*`).
 - **Side effects**: queues the prompt on the runner, marks the agent `busy`.
 
+The sandbox executes native tools in the API. Each call gets a unique ID across
+the prompt, including replayed history. A terminal task update ends the batch
+immediately. Later calls in that batch are skipped and excluded from history
+and metrics.
+
+The context estimate reserves room for tool schemas on each model request.
+If a task or workflow exceeds the context window after running tools, the API
+can retry the model request once with shorter tool outputs and arguments.
+The same turn keeps its tool results, repetition counters and round budget.
+This recovery applies when the API manages context.
+
 ### GET `/api/agents/:id/history`
 Full conversation history of the agent.
 

@@ -132,6 +132,59 @@ test('concurrency is capped', async () => {
   );
 });
 
+test('a terminal update_task stops the batch before later side effects', async () => {
+  const { manager } = makeManager({ project: null });
+  const results = await run(
+    {
+      ...manager,
+      _resolveTaskRef: async () => ({ task: { id: 't', text: 'Task' }, agentId: 'a1' }),
+      recordTaskCompletion: async () => ({ success: true, isTerminal: true }),
+    },
+    [
+      call('done', 'update_task', { task_id: 't', comment: 'Finished' }),
+      call('late', 'write_file', { path: 'late.ts', content: 'oops' }),
+    ]
+  );
+  assert.equal(results[0].isTerminal, true);
+  assert.deepEqual(log, []);
+  assert.equal(results.length, 1);
+});
+
+test('list_dir refreshes after a write, a command or a change of project', async () => {
+  const { manager } = makeManager();
+  const list = call('ls', 'list_dir', { path: 'src' });
+  await run(manager, [list, call('w', 'write_file', { path: 'src/a', content: 'x' }), list]);
+  await run(manager, [call('c', 'run_command', { command: 'touch src/b' }), list]);
+  const agent = manager.agents.get('a1');
+  assert.ok(agent);
+  agent.project = 'org/other';
+  await run(manager, [list]);
+  assert.equal(log.filter(entry => entry === 'start list_dir:src').length, 4);
+});
+
+test('a cached list_dir is subject to the current tool hooks', async () => {
+  const hooks = {
+    enabled: false,
+    rules: [
+      {
+        id: 'deny',
+        name: 'deny',
+        enabled: true,
+        pattern: 'src',
+        action: 'block',
+        tools: ['list_dir'],
+      },
+    ],
+  };
+  const { manager } = makeManager({ toolHooks: hooks });
+  const list = call('ls', 'list_dir', { path: 'src' });
+  await run(manager, [list]);
+  hooks.enabled = true;
+  const [blocked] = await run(manager, [list]);
+  assert.equal(blocked.success, false);
+  assert.match(blocked.error, /Blocked/);
+});
+
 test('tool hooks, errors and the list_dir cache still apply inside a parallel run', async () => {
   const { manager, events } = makeManager({
     toolHooks: {

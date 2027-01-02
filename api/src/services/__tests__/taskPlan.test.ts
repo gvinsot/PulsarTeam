@@ -364,6 +364,49 @@ test('the next task starts without the previous task plan', async () => {
   assert.match(system, /todo_write/, 'a task turn still hints at the tool');
 });
 
+test('a long running task keeps one summary and its own trace for completion checks', async () => {
+  const startedAt = '2026-01-01T01:00:00Z';
+  seedTask('t1', { startedAt });
+  const { agent, manager } = chatHarness({
+    activeTaskId: 't1',
+    rounds: [
+      [
+        {
+          type: 'tool_calls',
+          toolCalls: [{ id: 'check', name: 'run_command', arguments: { command: 'npm test' } }],
+        },
+      ],
+      [{ type: 'text', text: '   ' }],
+    ],
+    onTools: () => [{ toolCallId: 'check', success: false, meta: { exitCode: 1 } }],
+  });
+  const summary = {
+    role: 'assistant',
+    content: 'summary',
+    type: 'compaction-summary',
+    timestamp: startedAt,
+  };
+  agent.conversationHistory = [
+    summary,
+    { role: 'user', content: 'previous task' },
+    ...Array.from({ length: 30 }, () => ({
+      role: 'user',
+      content: 'current',
+      timestamp: startedAt,
+    })),
+  ];
+  await manager.sendMessage(agent.id, 'Run checks', null);
+  assert.equal(agent.conversationHistory.length, 33);
+  assert.equal(agent.conversationHistory[0], summary);
+  assert.equal(agent.conversationHistory[1].content, 'current');
+  const last = agent.conversationHistory.at(-1);
+  assert.equal(last.content, '(used tools: run_command)');
+  assert.equal(last.taskId, 't1');
+  const { taskTraceEntries, findLastTestRun } = await import('../agentManager/completionGuard.js');
+  assert.equal(findLastTestRun(taskTraceEntries(agent, 't1'))?.failed, true);
+  assert.equal(findLastTestRun(taskTraceEntries(agent, 't2')), null);
+});
+
 test('a todo_write round refreshes the plan for the next model call of the same turn', async () => {
   const { agent, manager, sentSystemPrompts } = chatHarness({
     rounds: [

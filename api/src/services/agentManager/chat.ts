@@ -138,94 +138,116 @@ export const chatMethods = {
     const isTopLevel = delegationDepth === 0 && !messageMeta;
     if (isTopLevel && !acquireChatLock(this, id, userMessage)) return null;
 
-    const abortController = new AbortController();
-    this.abortControllers.set(id, abortController);
-
     const agent = this.agents.get(id);
     if (!agent) {
       if (isTopLevel) this._chatLocks.delete(id);
       throw new Error('Agent not found');
     }
-    markTurnStarted(this, agent, userMessage, delegationDepth, messageMeta);
-    await syncExecutionEnvironment(this, agent);
+    const abortController = new AbortController();
+    this.abortControllers.set(id, abortController);
 
-    const messages: any[] = [];
-    const skills = await skillPrompt(agent, this.skillManager);
-    // The builder marks where the stable (cacheable) prefix ends; the marker is
-    // stripped here and only its offset travels on, see promptCache.ts.
-    const { content: systemContent, cachePrefixLength } = splitPromptCacheBoundary(
-      await this._buildSystemPrompt(agent, id, delegationDepth, skills)
-    );
-    messages.push({ role: 'system', content: systemContent, cachePrefixLength });
-    const { managesContext, isTaskExecution, activeTaskId } = await this._assembleMessages(
-      agent,
-      messages,
-      systemContent,
-      userMessage,
-      delegationDepth,
-      messageMeta,
-      streamCallback,
-      images
-    );
-    if (agent.loadedSkills && agent.loadedSkills.taskId !== activeTaskId) delete agent.loadedSkills;
-
-    const turn: ChatTurn = {
-      manager: this,
-      agent,
-      id,
-      userMessage,
-      delegationDepth,
-      messageMeta,
-      images,
-      isTopLevel,
-      abortController,
-      messages,
-      systemContent,
-      lazySkills: skills.lazy,
-      managesContext,
-      isTaskExecution,
-      activeTaskId,
-      loopMetrics:
-        activeTaskId && !isCliRunner(agent)
-          ? new LoopMetricsRecorder(
-              agent,
-              /^\s*\[SYSTEM REMINDER\]/.test(userMessage || ''),
-              activeLoopLots(),
-              replaySettings()
-            )
-          : null,
-      loopOutcome: 'error',
-      streamCallback,
-      fullResponse: '',
-      thinking: '',
-      displayContent: '',
-      postProcessingStarted: false,
-    };
-    applyTaskPlan(turn);
-    const userEntry = await recordUserMessage(turn);
-    // Sandbox streams mix model prose with tool progress/errors. Keep the
-    // displayed transcript separately from model content so finishing the turn
-    // does not replace everything the user saw with a tool-name placeholder.
-    // Capture headless runs too, so opening their history gives the same result.
-    if (!isCliRunner(agent)) {
-      turn.streamCallback = chunk => {
-        if (abortController.signal.aborted) return;
-        turn.displayContent += chunk;
-        streamCallback?.(chunk);
-      };
-    }
-
+    let started: ChatTurn | undefined;
     try {
+      markTurnStarted(this, agent, userMessage, delegationDepth, messageMeta);
+      await syncExecutionEnvironment(this, agent);
+      throwIfStopped(abortController.signal);
+
+      const messages: any[] = [];
+      const skills = await skillPrompt(agent, this.skillManager);
+      // The builder marks where the stable (cacheable) prefix ends; the marker is
+      // stripped here and only its offset travels on, see promptCache.ts.
+      const { content: systemContent, cachePrefixLength } = splitPromptCacheBoundary(
+        await this._buildSystemPrompt(agent, id, delegationDepth, skills)
+      );
+      messages.push({ role: 'system', content: systemContent, cachePrefixLength });
+      const { managesContext, isTaskExecution, activeTaskId } = await this._assembleMessages(
+        agent,
+        messages,
+        systemContent,
+        userMessage,
+        delegationDepth,
+        messageMeta,
+        streamCallback,
+        images
+      );
+      throwIfStopped(abortController.signal);
+      if (agent.loadedSkills && agent.loadedSkills.taskId !== activeTaskId)
+        delete agent.loadedSkills;
+
+      const turn: ChatTurn = {
+        manager: this,
+        agent,
+        id,
+        userMessage,
+        delegationDepth,
+        messageMeta,
+        images,
+        isTopLevel,
+        abortController,
+        messages,
+        systemContent,
+        lazySkills: skills.lazy,
+        managesContext,
+        isTaskExecution,
+        activeTaskId,
+        loopMetrics:
+          activeTaskId && !isCliRunner(agent)
+            ? new LoopMetricsRecorder(
+                agent,
+                /^\s*\[SYSTEM REMINDER\]/.test(userMessage || ''),
+                activeLoopLots(),
+                replaySettings()
+              )
+            : null,
+        loopOutcome: 'error',
+        streamCallback,
+        fullResponse: '',
+        thinking: '',
+        displayContent: '',
+        postProcessingStarted: false,
+      };
+      applyTaskPlan(turn);
+      const userEntry = await recordUserMessage(turn);
+      // Sandbox streams mix model prose with tool progress/errors. Keep the
+      // displayed transcript separately from model content so finishing the turn
+      // does not replace everything the user saw with a tool-name placeholder.
+      // Capture headless runs too, so opening their history gives the same result.
+      if (!isCliRunner(agent)) {
+        turn.streamCallback = chunk => {
+          if (abortController.signal.aborted) return;
+          turn.displayContent += chunk;
+          streamCallback?.(chunk);
+        };
+      }
+
+      started = turn;
+      throwIfStopped(abortController.signal);
       const loop = await runToolLoop(turn, userEntry);
+      turn.postProcessingStarted = true;
       storeAssistantMessage(turn, loop);
       await pruneHistory(agent);
       await saveTurn(turn);
       return await concludeTurn(turn, loop);
     } catch (err) {
-      return await recoverFromTurnError(turn, err);
+      if (started) return await recoverFromTurnError(started, err);
+      // Setup failed before a user entry was recorded. No turn to replay.
+      if (this.abortControllers.get(id) === abortController) {
+        const stopped = abortController.signal.aborted;
+        this._failChat(
+          agent,
+          id,
+          isTopLevel,
+          err instanceof Error ? err.message : 'Chat setup failed',
+          stopped ? 'idle' : 'error'
+        );
+      }
+      throw err;
     } finally {
-      if (turn.loopMetrics && activeTaskId && !turn.loopMetrics.isEmpty) {
-        this._recordLoopMetrics(activeTaskId, turn.loopMetrics.entry(turn.loopOutcome));
+      if (started?.loopMetrics && started.activeTaskId && !started.loopMetrics.isEmpty) {
+        this._recordLoopMetrics(
+          started.activeTaskId,
+          started.loopMetrics.entry(started.loopOutcome)
+        );
       }
     }
   },
@@ -1102,13 +1124,21 @@ export const chatMethods = {
     // so the chat history must not reflow them as markdown/text.
     const responseStartedAt = Date.now();
 
-    const contextLength = llmConfig.contextLength || DEFAULT_CONTEXT_TOKENS;
+    const tools =
+      useCliRunner || options.toolsEnabled === false
+        ? []
+        : nativeToolsForChat(options.lazySkills ?? agent.skillLoading === 'lazy');
+    // Tool schemas travel alongside the messages on every request.
+    const schemaTokens = tools.length
+      ? this._estimateTokens([{ content: JSON.stringify(tools) }])
+      : 0;
+    const contextLength = llmConfig.contextLength || agent.contextLength || DEFAULT_CONTEXT_TOKENS;
     const desiredMaxTokens = Math.min(
       llmConfig.maxTokens || agent.maxTokens || 4096,
       options.maxTokens ?? Infinity
     );
     const capMaxTokens = () =>
-      Math.min(this._safeMaxTokens(messages, agent, llmConfig), options.maxTokens ?? Infinity);
+      Math.min(this._safeMaxTokens(messages, agent, llmConfig, schemaTokens), desiredMaxTokens);
     // Provider errors carry no request size; attach it (see _classifyLlmRequestError).
     const consume = async (context: Parameters<AgentManager['_consumeStream']>[2]) => {
       try {
@@ -1134,12 +1164,12 @@ export const chatMethods = {
       safeMaxTokens,
       Math.min(desiredMaxTokens, MIN_USEFUL_OUTPUT_TOKENS)
     );
-    if (this._truncateMessagesToFit(messages, contextLength, outputReserve)) {
+    if (this._truncateMessagesToFit(messages, contextLength, outputReserve + schemaTokens)) {
       safeMaxTokens = capMaxTokens();
     }
 
     // Estimate context size (tokens in the messages array sent to the LLM)
-    const estimatedContextTokens = this._estimateTokens(messages);
+    const estimatedContextTokens = this._estimateTokens(messages) + schemaTokens;
 
     // CLI session ID (Claude Code's --resume UUID) is persisted on the agent,
     // keyed by task so the same agent can have parallel sessions across tasks.
@@ -1153,19 +1183,10 @@ export const chatMethods = {
       agent.runnerSessions = {};
     const initialRunnerSessionId: string | undefined = agent.runnerSessions[sessionKey];
 
-    const tools =
-      useCliRunner || options.toolsEnabled === false
-        ? []
-        : nativeToolsForChat(options.lazySkills ?? agent.skillLoading === 'lazy');
     if (!useCliRunner && options.onInputEstimate) {
-      // Use the same text estimator as compaction, after truncation. Tool
-      // schemas travel alongside messages. Image bytes aren't text tokens.
-      const schemaTokens = tools.length
-        ? this._estimateTokens([{ content: JSON.stringify(tools) }])
-        : 0;
       options.onInputEstimate({
         messageTokens: this._estimateTokens(messages.slice(-1)),
-        contextTokens: estimatedContextTokens + schemaTokens,
+        contextTokens: estimatedContextTokens,
       });
     }
     const first = await consume({
@@ -1228,32 +1249,36 @@ export const chatMethods = {
       }
 
       finishReason = null;
+      this._truncateMessagesToFit(messages, contextLength, capMaxTokens() + schemaTokens);
       const contMaxTokens = capMaxTokens();
-      this._truncateMessagesToFit(messages, contextLength, contMaxTokens);
       lastMaxTokens = contMaxTokens;
-      const contContextTokens = this._estimateTokens(messages);
-      const cont = await consume({
-        agent,
-        id,
-        useCliRunner,
-        streamCallback,
-        abortController,
-        contextTokens: contContextTokens,
-        activeTaskId,
-        sessionKey,
-        runnerSessionId: agent.runnerSessions?.[sessionKey],
-        maxTokens: contMaxTokens,
-        llmConfig,
-        isContinuation: true,
-        tools,
-      });
-      fullResponse += cont.text;
-      thinkingBuffer += cont.thinking;
-      totalInputTokens += cont.inputTokens;
-      totalOutputTokens += cont.outputTokens;
-      finishReason = cont.finishReason;
-      toolCalls = cont.toolCalls;
-      messages.splice(-pushed, pushed);
+      const contContextTokens = this._estimateTokens(messages) + schemaTokens;
+      try {
+        const cont = await consume({
+          agent,
+          id,
+          useCliRunner,
+          streamCallback,
+          abortController,
+          contextTokens: contContextTokens,
+          activeTaskId,
+          sessionKey,
+          runnerSessionId: agent.runnerSessions?.[sessionKey],
+          maxTokens: contMaxTokens,
+          llmConfig,
+          isContinuation: true,
+          tools,
+        });
+        fullResponse += cont.text;
+        thinkingBuffer += cont.thinking;
+        totalInputTokens += cont.inputTokens;
+        totalOutputTokens += cont.outputTokens;
+        finishReason = cont.finishReason;
+        toolCalls = cont.toolCalls;
+      } finally {
+        // A failed continuation may be retried with the same live prompt.
+        messages.splice(-pushed, pushed);
+      }
     }
 
     if (continuationCount > 0 && finishReason === 'length') {

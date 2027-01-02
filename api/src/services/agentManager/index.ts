@@ -577,7 +577,7 @@ export interface AgentManager {
     safetyRatio: number;
   };
   _estimateTokens(messages: any[]): number;
-  _safeMaxTokens(messages: any[], agent: LiveAgent, llmConfig?: any): number;
+  _safeMaxTokens(messages: any[], agent: LiveAgent, llmConfig?: any, schemaTokens?: number): number;
   _isContextExceededError(errMsg: string): boolean;
   _classifyLlmRequestError(
     err: LlmRequestError,
